@@ -103,8 +103,9 @@ The cascade:
 3. `formatter.simple_primitives()` lookup
 4. `formatter.third_party_types()` lookup — `AshDoubleEntry.ULID` → `z.string()`/`v.string()`;
    `AshMoney.Types.Money` → `z.object({ amount: z.string(), currency: z.string() })` (valibot mirror)
-5. `Introspection.is_custom_type?/1` → schema derived from `Ash.Type.storage_type/1`
-6. otherwise `formatter.any_schema()`
+5. `typescript_format_type/1` on the custom type, when implemented
+6. `Introspection.is_custom_type?/1` → schema derived from `Ash.Type.storage_type/1`
+7. otherwise `formatter.any_schema()`
 
 #### Controlling a custom type's schema
 
@@ -122,9 +123,29 @@ use Ash.Type.NewType,
 # → z.object({ lat: z.number().nullable().optional(), ... })
 ```
 
-**Second choice: config overrides**, for types that must stay hand-rolled (custom
+**Second choice: formatter-specific callback**, for a hand-rolled custom type
+that needs a library-specific schema, implement
+`typescript_format_type/1`. The callback receives the active formatter module
+and returns the schema expression as a string; the expression is inserted
+verbatim into that formatter's generated schema file.
+
+```elixir
+def typescript_format_type(AshTypescript.Codegen.ZodSchemaGenerator),
+  do: ~s{z.string().brand<"ObjectId">()}
+
+def typescript_format_type(AshTypescript.Codegen.ValibotSchemaGenerator),
+  do: "v.string()"
+```
+
+The callback controls runtime validation schemas only, not the generated
+TypeScript type. Implement a clause for each validation library the application
+uses, and return an expression that is valid in that library's generated schema
+file.
+
+**Third choice: config overrides**, for types that must stay hand-rolled (custom
 cast semantics, casting into a struct) or that come from a dependency. This is
-also the only way to emit raw library syntax such as a brand or `.refine()`:
+also useful when the type cannot be changed, or when the schema is authored in a
+separate TypeScript file:
 
 ```elixir
 config :ash_typescript,
@@ -158,11 +179,6 @@ targets `ash_types.ts` and the RPC file. Reusing it would inject unrelated
 modules (custom types, hooks) into the schema files and risk import cycles when a
 hooks file imports from `ash_zod.ts`. `SharedSchemaGenerator` resolves them via
 the shared `ImportResolver`, so paths are relative to the schema file.
-
-There is deliberately **no ash_typescript-specific callback** for this. Third-party
-types can't be expected to implement one, so commonly used official Ash libraries
-are carried in the in-tree `third_party_types()` accept-list instead; everyone else
-uses a NewType or config.
 
 #### Storage-derived fallback
 
