@@ -18,9 +18,18 @@ defmodule AshTypescript.RpcProfileTest do
              {AshRpc.DefaultErrorHandler, :handle_error, []}
   end
 
-  test "show_raised_errors?/1" do
+  defmodule ShowRaisedErrorsDomain do
+    use Ash.Domain, extensions: [AshTypescript.Rpc], validate_config_inclusion?: false
+
+    typescript_rpc do
+      show_raised_errors? true
+    end
+  end
+
+  test "show_raised_errors?/1 reads the typescript_rpc DSL" do
     assert RpcProfile.show_raised_errors?(nil) == false
     assert RpcProfile.show_raised_errors?(AshTypescript.Test.Domain) == false
+    assert RpcProfile.show_raised_errors?(ShowRaisedErrorsDomain) == true
   end
 
   test "show_policy_breakdowns?/0 reads config :ash_typescript, :policies" do
@@ -41,5 +50,18 @@ defmodule AshTypescript.RpcProfileTest do
       )
 
     assert error.details.hint == RpcProfile.stale_client_hint()
+  end
+
+  test "action_not_found_suggestion/0 is the details.suggestion of action_not_found" do
+    assert RpcProfile.action_not_found_suggestion() ==
+             "Check that the action is properly configured in your domain's rpc block"
+
+    error =
+      AshRpc.ErrorBuilder.build_error_response(
+        AshRpc.Runtime.new(RpcProfile),
+        {:action_not_found, "missing"}
+      )
+
+    assert error.details.suggestion == RpcProfile.action_not_found_suggestion()
   end
 end

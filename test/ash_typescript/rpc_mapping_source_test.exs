@@ -6,6 +6,7 @@ defmodule AshTypescript.RpcMappingSourceTest do
   use ExUnit.Case, async: true
 
   alias AshRpc.Manifest.Custom
+  alias AshTypescript.Test.{GeoPoint, InputParsing, Task, User}
 
   setup_all do
     %{manifest: AshTypescript.manifest()}
@@ -38,8 +39,171 @@ defmodule AshTypescript.RpcMappingSourceTest do
     refute Custom.exposed?(AshRpc.Manifest.resource_lookup(m)[AshTypescript.Test.NotExposed])
   end
 
-  test "field_names DSL overrides land in custom.ash_rpc", %{manifest: m} do
-    user = AshRpc.Manifest.resource_lookup(m)[AshTypescript.Test.User]
-    assert Custom.field_names(user)[:address_line_1] == "addressLine1"
+  describe "client names in custom.ash_rpc" do
+    test "argument_names become the wire input keys of their actions", %{manifest: m} do
+      actions = AshRpc.Manifest.action_lookup(m)
+      keys = &Custom.action_expected_input_keys(actions[&1])
+
+      assert keys.({InputParsing.Resource, :search}) == %{
+               "query" => :query,
+               "includeDeleted" => :include_deleted?,
+               "filterBy1" => :filter_by_1?
+             }
+
+      assert Map.take(keys.({InputParsing.Resource, :create_with_args}), [
+               "isUrgent",
+               "priority1"
+             ]) == %{"isUrgent" => :is_urgent?, "priority1" => :priority_1}
+
+      assert Map.take(keys.({Task, :mark_completed}), ["isCompleted"]) ==
+               %{"isCompleted" => :is_task_completed_now?}
+    end
+
+    test "field_names of Task and User, next to formatter-made names", %{manifest: m} do
+      resources = AshRpc.Manifest.resource_lookup(m)
+
+      assert Map.take(Custom.field_names(resources[Task]), [
+               :archived?,
+               :owner_1,
+               :owner_1_id,
+               :title
+             ]) == %{
+               archived?: "isArchived",
+               owner_1: "owner",
+               owner_1_id: "ownerId",
+               title: "title"
+             }
+
+      assert Map.take(Custom.field_names(resources[User]), [:address_line_1, :is_active?, :name]) ==
+               %{address_line_1: "addressLine1", is_active?: "isActive", name: "name"}
+    end
+
+    test "typescript_field_names/0 of the input-parsing NewTypes", %{manifest: m} do
+      types = AshRpc.Manifest.type_lookup(m)
+
+      expected = %{
+        InputParsing.Stats => %{
+          total_count_1: "totalCount1",
+          is_complete?: "isComplete",
+          last_updated_at: "lastUpdatedAt"
+        },
+        InputParsing.InputDataMap => %{item_name: "itemName", is_valid?: "isValid"},
+        InputParsing.Options => %{cache_enabled_1?: "cacheEnabled1", retry_limit: "retryLimit"},
+        InputParsing.LocationTuple => %{lat_1: "lat1", lng_1: "lng1", is_verified?: "isVerified"},
+        InputParsing.PreferencesKeyword => %{
+          theme_1: "theme1",
+          font_size: "fontSize",
+          is_dark_mode?: "isDarkMode"
+        },
+        InputParsing.DeepNestedSettings => %{
+          display_name: "displayName",
+          is_enabled_1?: "isEnabled1",
+          inner_config: "innerConfig"
+        },
+        InputParsing.InnerConfig => %{
+          max_retries_1: "maxRetries1",
+          is_cached?: "isCached",
+          timeout_ms: "timeoutMs"
+        },
+        InputParsing.DataContentMap => %{item_count: "itemCount", is_cached?: "isCached"}
+      }
+
+      assert Map.new(expected, fn {type, _} -> {type, Custom.type_field_names(types[type])} end) ==
+               expected
+    end
+
+    test "metadata_field_names become the entrypoint's client metadata names", %{manifest: m} do
+      entrypoints = AshRpc.Manifest.entrypoint_lookup(m)
+
+      assert entrypoints["read_tasks_with_mapped_metadata"].client_metadata_field_names == %{
+               "meta1" => :meta_1,
+               "isValid" => :is_valid?,
+               "field2" => :field_2
+             }
+
+      assert entrypoints["create_task_with_snake_mapped_metadata"].client_metadata_field_names ==
+               %{"some_string_value" => :some_string}
+    end
+  end
+
+  describe "rpc_action options on the wire entrypoint" do
+    test "enable_filter?, enable_sort? and read_action", %{manifest: m} do
+      entrypoints = AshRpc.Manifest.entrypoint_lookup(m)
+      options = &Map.take(entrypoints[&1], [:enable_filter?, :enable_sort?, :read_action])
+
+      assert options.("list_todos") ==
+               %{enable_filter?: true, enable_sort?: true, read_action: nil}
+
+      assert options.("list_todos_no_filter") ==
+               %{enable_filter?: false, enable_sort?: true, read_action: nil}
+
+      assert options.("list_todos_no_sort") ==
+               %{enable_filter?: true, enable_sort?: false, read_action: nil}
+
+      assert options.("update_todo_scoped") ==
+               %{enable_filter?: true, enable_sort?: true, read_action: :read_incomplete}
+    end
+
+    test "show_metadata nil, false, [] and a list become exposed_metadata_fields", %{manifest: m} do
+      entrypoints = AshRpc.Manifest.entrypoint_lookup(m)
+
+      expected = %{
+        "all" => [:some_string, :some_number, :some_boolean],
+        "false" => [],
+        "empty" => [],
+        "one" => [:some_string],
+        "two" => [:some_string, :some_number]
+      }
+
+      for prefix <- ~w(read_tasks_with_metadata create_task_metadata update_task_metadata
+                       destroy_task_metadata),
+          {suffix, fields} <- expected do
+        name = "#{prefix}_#{suffix}"
+        assert entrypoints[name].exposed_metadata_fields == fields, name
+      end
+    end
+  end
+
+  describe "AshTypescript.Manifest.redecorate/2" do
+    setup %{manifest: m} do
+      %{pascal: AshTypescript.Manifest.redecorate(m, output_formatter: :pascal_case)}
+    end
+
+    test "keeps the explicit client names and reformats the rest", %{pascal: p} do
+      resources = AshRpc.Manifest.resource_lookup(p)
+      actions = AshRpc.Manifest.action_lookup(p)
+      types = AshRpc.Manifest.type_lookup(p)
+      entrypoints = AshRpc.Manifest.entrypoint_lookup(p)
+
+      assert AshRpc.Manifest.output_formatter(p) == :pascal_case
+
+      assert Map.take(Custom.field_names(resources[User]), [:address_line_1, :is_active?, :name]) ==
+               %{address_line_1: "addressLine1", is_active?: "isActive", name: "Name"}
+
+      assert Custom.action_expected_input_keys(actions[{InputParsing.Resource, :search}]) == %{
+               "Query" => :query,
+               "includeDeleted" => :include_deleted?,
+               "filterBy1" => :filter_by_1?
+             }
+
+      assert Custom.custom_type?(types[GeoPoint])
+
+      assert Custom.type_field_names(types[GeoPoint]) == %{
+               lat: "Lat",
+               lng: "Lng"
+             }
+
+      assert Custom.type_field_names(types[InputParsing.Stats]) == %{
+               total_count_1: "totalCount1",
+               is_complete?: "isComplete",
+               last_updated_at: "LastUpdatedAt"
+             }
+
+      assert entrypoints["read_tasks_with_mapped_metadata"].client_metadata_field_names == %{
+               "meta1" => :meta_1,
+               "isValid" => :is_valid?,
+               "field2" => :field_2
+             }
+    end
   end
 end
