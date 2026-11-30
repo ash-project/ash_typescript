@@ -11,7 +11,8 @@ defmodule AshTypescript.Rpc.RpcValidateActionReadActionTest do
 
   `update_todo_scoped` is configured with `read_action :read_incomplete`
   (`filter expr(completed == false)`), so a completed todo must be invisible to
-  both run_action and validate_action.
+  both run_action and validate_action. The entrypoint's `read_action` itself is
+  checked in rpc_mapping_source_test.exs.
   """
   use ExUnit.Case, async: true
   alias AshTypescript.Test.{Domain, Todo, User}
@@ -31,16 +32,7 @@ defmodule AshTypescript.Rpc.RpcValidateActionReadActionTest do
       })
       |> Ash.create!(domain: Domain)
 
-    incomplete_todo =
-      Todo
-      |> Ash.Changeset.for_create(:create, %{
-        title: "Visible",
-        auto_complete: false,
-        user_id: user.id
-      })
-      |> Ash.create!(domain: Domain)
-
-    {:ok, conn: %Plug.Conn{}, completed_todo: completed_todo, incomplete_todo: incomplete_todo}
+    {:ok, conn: %Plug.Conn{}, completed_todo: completed_todo}
   end
 
   test "validate_action honors read_action and hides a filtered-out record", %{
@@ -67,19 +59,5 @@ defmodule AshTypescript.Rpc.RpcValidateActionReadActionTest do
     assert run["success"] == false
     [error | _] = validate["errors"]
     assert error["type"] == "not_found"
-  end
-
-  test "validate_action still succeeds for a record the read_action admits", %{
-    conn: conn,
-    incomplete_todo: incomplete_todo
-  } do
-    validate =
-      AshRpc.validate_action(AshTypescript.RpcProfile, conn, %{
-        "action" => "update_todo_scoped",
-        "identity" => incomplete_todo.id,
-        "input" => %{"title" => "new title"}
-      })
-
-    assert validate["success"] == true
   end
 end

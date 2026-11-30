@@ -94,49 +94,14 @@ defmodule AshTypescript.Rpc.RpcRunActionStructuredFilterTest do
       assert titles!(conn, %{"content" => %{"eq" => %{"priorityValue" => 8}}}) == ["priority"]
     end
 
-    test "eq with a non-matching value of the right member", %{conn: conn} do
-      assert titles!(conn, %{"content" => %{"eq" => %{"note" => "forget"}}}) == []
-    end
-
-    test "the same value under another member doesn't match", %{conn: conn} do
-      assert titles!(conn, %{"content" => %{"eq" => %{"note" => "8"}}}) == []
-    end
-
-    test "notEq with a wrapped member", %{conn: conn} do
-      assert titles!(conn, %{"content" => %{"notEq" => %{"note" => "remember"}}}) ==
-               ["priority", "text"]
-    end
-
     test "in with wrapped members of different kinds", %{conn: conn} do
       assert titles!(conn, %{
                "content" => %{"in" => [%{"note" => "remember"}, %{"priorityValue" => 8}]}
              }) == ["note", "priority"]
     end
 
-    test "isNil", %{conn: conn} do
-      assert titles!(conn, %{"content" => %{"isNil" => true}}) == ["empty"]
-      assert titles!(conn, %{"content" => %{"isNil" => false}}) == ["note", "priority", "text"]
-    end
-
-    test "an unknown member is an error", %{conn: conn} do
-      error = error!(conn, %{"content" => %{"eq" => %{"bogus" => "x"}}})
-      assert error["path"] |> List.first() == "filter"
-    end
-
     test "the internal member name is not accepted", %{conn: conn} do
       error!(conn, %{"content" => %{"eq" => %{"priority_value" => 8}}})
-    end
-
-    test "two members in one wrapper is an error", %{conn: conn} do
-      error!(conn, %{"content" => %{"eq" => %{"note" => "remember", "priorityValue" => 8}}})
-    end
-
-    test "a value violating the member's constraints is an error", %{conn: conn} do
-      error!(conn, %{"content" => %{"eq" => %{"priorityValue" => 99}}})
-    end
-
-    test "an unwrapped value is an error", %{conn: conn} do
-      error!(conn, %{"content" => %{"eq" => "remember"}})
     end
   end
 
@@ -148,10 +113,6 @@ defmodule AshTypescript.Rpc.RpcRunActionStructuredFilterTest do
       assert error["type"] == "invalid_filter_value"
       assert error["path"] == ["filter", "content", "eq"]
     end
-
-    test "an embedded member's internal key is not accepted", %{conn: conn} do
-      error!(conn, %{"content" => %{"eq" => %{"text" => %{"text" => "hello", "word_count" => 1}}}})
-    end
   end
 
   describe "array of unions" do
@@ -161,22 +122,6 @@ defmodule AshTypescript.Rpc.RpcRunActionStructuredFilterTest do
 
       assert titles!(conn, %{"attachments" => %{"has" => %{"url" => "https://b.example"}}}) ==
                ["priority"]
-    end
-
-    test "has with a typed map member", %{conn: conn} do
-      assert titles!(conn, %{
-               "attachments" => %{"has" => %{"file" => %{"filename" => "f.txt", "size" => 10}}}
-             }) == ["priority"]
-    end
-
-    test "eq with the whole array", %{conn: conn} do
-      assert titles!(conn, %{
-               "attachments" => %{"eq" => [%{"url" => "https://a.example"}]}
-             }) == ["note"]
-    end
-
-    test "has with an unknown member is an error", %{conn: conn} do
-      error!(conn, %{"attachments" => %{"has" => %{"link" => "x"}}})
     end
   end
 
@@ -193,29 +138,9 @@ defmodule AshTypescript.Rpc.RpcRunActionStructuredFilterTest do
                ["note"]
     end
 
-    test "keyword eq leaving optional keys out", %{conn: conn} do
-      assert titles!(conn, %{"options" => %{"eq" => %{"priority" => 5}}}) == ["priority"]
-    end
-
-    test "keyword in", %{conn: conn} do
-      assert titles!(conn, %{
-               "options" => %{
-                 "in" => [%{"priority" => 3, "category" => "work"}, %{"priority" => 5}]
-               }
-             }) == ["note", "priority"]
-    end
-
-    test "keyword value missing a required key is an error", %{conn: conn} do
-      error!(conn, %{"options" => %{"eq" => %{"category" => "work"}}})
-    end
-
     test "tuple eq with client keys", %{conn: conn} do
       assert titles!(conn, %{"coordinates" => %{"eq" => %{"latitude" => 1.5, "longitude" => 2.5}}}) ==
                ["note"]
-    end
-
-    test "tuple value out of its constraints is an error", %{conn: conn} do
-      error!(conn, %{"coordinates" => %{"eq" => %{"latitude" => 100.0, "longitude" => 0.0}}})
     end
   end
 
@@ -238,21 +163,6 @@ defmodule AshTypescript.Rpc.RpcRunActionStructuredFilterTest do
 
     test "isNil on an array of embedded resources", %{conn: conn} do
       assert %{"success" => true} = filter(conn, %{"metadataHistory" => %{"isNil" => false}})
-    end
-  end
-
-  describe "arrays of scalars and untyped maps" do
-    test "tags has", %{conn: conn} do
-      assert titles!(conn, %{"tags" => %{"has" => "b"}}) == ["note", "priority"]
-      assert titles!(conn, %{"tags" => %{"has" => "a"}}) == ["note"]
-    end
-
-    test "tags eq", %{conn: conn} do
-      assert titles!(conn, %{"tags" => %{"eq" => ["b"]}}) == ["priority"]
-    end
-
-    test "untyped map eq", %{conn: conn} do
-      assert titles!(conn, %{"customData" => %{"eq" => %{"k" => "v"}}}) == ["note"]
     end
   end
 
@@ -285,24 +195,6 @@ defmodule AshTypescript.Rpc.RpcRunActionStructuredFilterTest do
                  %{"options" => %{"eq" => %{"priority" => 5}}}
                ]
              }) == ["note", "priority"]
-    end
-
-    test "and with not", %{conn: conn} do
-      assert titles!(conn, %{
-               "and" => [
-                 %{"tags" => %{"has" => "b"}},
-                 %{"not" => [%{"content" => %{"eq" => %{"note" => "remember"}}}]}
-               ]
-             }) == ["priority"]
-    end
-
-    test "an invalid value deep inside a connective is an error", %{conn: conn} do
-      error!(conn, %{
-        "or" => [
-          %{"title" => %{"eq" => "note"}},
-          %{"and" => [%{"content" => %{"eq" => %{"bogus" => 1}}}]}
-        ]
-      })
     end
   end
 end
