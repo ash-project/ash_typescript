@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.CustomTypeFieldsRpcTest do
-  # Custom types with declared fields over RPC: they are typed maps, so the
-  # client selects their fields, input keys are client names, and output has
-  # only the declared fields, under client names.
+  # Each way ash_typescript declares a custom type's fields (the built-in
+  # Money, typescript_fields/0, a manifest `map` entry) reaches the runtime:
+  # input keys and selected output fields are the declared client names.
+  # ash_rpc's suite covers typed-map selection and input themselves.
   use ExUnit.Case, async: false
 
   alias AshTypescript.Rpc.CustomTypeFieldsRpcTest, as: T
@@ -107,35 +108,19 @@ defmodule AshTypescript.Rpc.CustomTypeFieldsRpcTest do
       assert %{"success" => true, "data" => %{"price" => price}} = result
       assert price == %{"currency" => "USD", "amount" => "10.50"}
     end
+  end
 
-    test "a stored key Money doesn't declare isn't returned" do
-      task =
-        AshTypescript.Test.Task
-        |> Ash.Changeset.for_create(:create, %{
-          title: "Formatted",
-          price: %{currency: "EUR", amount: "3", format_options: [fractional_digits: 2]}
-        })
-        |> Ash.create!(authorize?: false)
-
-      assert task.price.format_options == [fractional_digits: 2]
-
+  describe "a type's typescript_fields/0 (Task.theme)" do
+    test "input and output use its fields" do
       result =
         run(%{
-          "action" => "list_tasks",
-          "filter" => %{"id" => %{"eq" => task.id}},
-          "fields" => ["id", %{"price" => ["currency", "amount"]}]
+          "action" => "create_task",
+          "input" => %{"title" => "Themed", "theme" => %{"color" => "#000000", "code" => "A1"}},
+          "fields" => ["id", %{"theme" => ["color", "code"]}]
         })
 
-      assert %{"success" => true, "data" => [%{"price" => price}]} = result
-      assert price == %{"currency" => "EUR", "amount" => "3"}
-    end
-
-    test "selecting it bare is a requires_field_selection error" do
-      result = run(%{"action" => "list_tasks", "fields" => ["id", "price"]})
-
-      assert %{"success" => false, "errors" => [error]} = result
-      assert error["type"] == "requires_field_selection"
-      assert error["fields"] == ["price"]
+      assert %{"success" => true, "data" => %{"theme" => theme}} = result
+      assert theme == %{"color" => "#000000", "code" => "A1"}
     end
   end
 
@@ -151,22 +136,6 @@ defmodule AshTypescript.Rpc.CustomTypeFieldsRpcTest do
 
         assert %{"success" => true, "data" => %{"swatch" => swatch}} = result
         assert swatch == %{"hexCode" => "#ffffff", "label" => "White"}
-      end)
-    end
-
-    test "an input key that isn't a client name is unknown_input" do
-      AshTypescript.with_manifest(canvas_manifest(), fn ->
-        result =
-          run(%{
-            "action" => "create_fields_canvas",
-            "input" => %{"swatch" => %{"hex_code" => "#ffffff"}},
-            "fields" => ["id"]
-          })
-
-        assert %{"success" => false, "errors" => [error]} = result
-        assert error["type"] == "unknown_input"
-        assert error["fields"] == ["hex_code"]
-        assert error["path"] == ["swatch"]
       end)
     end
   end
