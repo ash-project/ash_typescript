@@ -112,6 +112,20 @@ defmodule AshTypescript.RpcMappingSourceTest do
                expected
     end
 
+    test "typescript_field_names/0 of TypedStructs", %{manifest: m} do
+      types = AshRpc.Manifest.type_lookup(m)
+
+      assert Map.take(Custom.type_field_names(types[AshTypescript.Test.TodoStatistics]), [
+               :all_completed?,
+               :view_count
+             ]) == %{all_completed?: "allCompleted", view_count: "viewCount"}
+
+      assert Map.take(Custom.type_field_names(types[AshTypescript.Test.TaskStats]), [
+               :completed?,
+               :is_urgent?
+             ]) == %{completed?: "completed", is_urgent?: "isUrgent"}
+    end
+
     test "metadata_field_names become the entrypoint's client metadata names", %{manifest: m} do
       entrypoints = AshRpc.Manifest.entrypoint_lookup(m)
 
