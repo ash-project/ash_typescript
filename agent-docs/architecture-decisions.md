@@ -20,7 +20,7 @@ Key architectural decisions and their reasoning for AI assistant context.
 - **A breadth guard.** `selection_agreement_test.exs` asserts the probes reach every kind of position, so fixture changes can't silently shrink what is checked.
 - **End-to-end execution is separate work.** A real server with Postgres and the generated client checks response agreement and data-layer behaviour. It is decided on its own.
 **First run** (31,960 probes over 75 rpc_action groups, 3,522 disagreeing; `parse_request` 0.5 s, `tsc` 8 s): known bugs `empty_nested_list` (types accept `[]`), `defaulted_calculation_args` (`args: {}` on all-defaulted arguments, ash_rpc), `loads_under_aggregate_values`, `loads_under_typed_values`, `restricted_union_member_typed_fields`; intended difference `bare_complex_typed_fields` (the types require nested selection of a typed value's complex field, the runtime also takes it bare).
-**Out of scope**: the `ts_runtime_validation_test.exs` gaps (it doesn't forward `filter`/`sort`/`page`, and its file list is kept by hand), fixed separately.
+**Out of scope**: `ts_runtime_validation_test.exs`'s file list is kept by hand. (It forwards `filter`, `sort` and `page` since 2026-11-30, and checks how many calls of each file the extractor can't read.)
 **Key Files**: `test/support/selection_agreement.ex`, `test/ash_typescript/selection_agreement_test.exs`, `test/ts/agreement/tsconfig.json`
 
 ## 2026-10: Runtime Extracted to ash_rpc

@@ -15,6 +15,18 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
 
   @ts_dir "test/ts/shouldPass"
 
+  # The request options of an extracted call that go on the wire as they are
+  @forwarded_options ~w(identity metadataFields getBy filter sort page)
+
+  # Calls the extractor can't read, per file: they pass variables (`money`,
+  # `todoId`, …) or call functions (`buildCSRFHeaders()`)
+  @unextractable_calls %{
+    "customTypes.ts" => 6,
+    "typedMaps.ts" => 2,
+    "untypedMaps.ts" => 4,
+    "embeddedResources.ts" => 3
+  }
+
   # Files to test (excluding channel-based, hook-based, and type-only tests)
   @test_files [
     "operations.ts",
@@ -71,6 +83,15 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
           },
           "fields" => ["id", "title", "status", "completed", "priority"]
         })
+
+      # A keyset cursor for the calls that pass a placeholder ("some-cursor")
+      [keyset_todo] =
+        AshTypescript.Test.Todo
+        |> Ash.get!(todo["id"], authorize?: false)
+        |> List.wrap()
+        |> Ash.Page.Keyset.data_with_keyset(AshTypescript.Test.Todo, id: :asc)
+
+      cursor = keyset_todo.__metadata__.keyset
 
       # Create test task for metadata tests
       %{"success" => true, "data" => task} =
@@ -150,7 +171,8 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
         content: content,
         subscription: subscription,
         tenant_setting: tenant_setting,
-        tenant_setting_to_destroy: tenant_setting_to_destroy
+        tenant_setting_to_destroy: tenant_setting_to_destroy,
+        cursor: cursor
       }
     end
 
@@ -163,31 +185,33 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
         content: content,
         subscription: subscription,
         tenant_setting: tenant_setting,
-        tenant_setting_to_destroy: tenant_setting_to_destroy
+        tenant_setting_to_destroy: tenant_setting_to_destroy,
+        cursor: cursor
       } do
         file_path = Path.join(@ts_dir, unquote(file))
         file_content = File.read!(file_path)
 
         calls = TsActionCallExtractor.extract_calls(file_content)
+        awaited = length(Regex.scan(~r/await\s+\w+\(/, file_content))
 
-        assert calls != [],
-               "Expected to extract at least one call from #{unquote(file)}"
+        assert length(calls) == awaited - Map.get(@unextractable_calls, unquote(file), 0),
+               "Extracted #{length(calls)} of the #{awaited} calls in #{unquote(file)}; " <>
+                 "the others are dropped unless @unextractable_calls lists them"
 
         # Execute each extracted call
         Enum.each(calls, fn extracted_call ->
           action_name = extracted_call.action_name
           config = extracted_call.config
 
-          # Build RPC request
+          # Build RPC request from every wire option the call passes
           request =
-            %{
+            config
+            |> Map.take(@forwarded_options)
+            |> Map.merge(%{
               "action" => action_name,
               "input" => config["input"] || %{},
               "fields" => config["fields"] || []
-            }
-            |> maybe_add_identity(config)
-            |> maybe_add_metadata_fields(config)
-            |> maybe_add_get_by(config)
+            })
 
           # Inject test data for actions that need it
           request =
@@ -296,6 +320,7 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
               true ->
                 request
             end
+            |> put_cursor(cursor)
 
           # Execute RPC call
           result = AshRpc.run_action(AshTypescript.RpcProfile, conn, request)
@@ -313,10 +338,12 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
             assert_has_requested_fields(result["data"], config["fields"])
           end
 
-          # Verify metadata fields if requested (they're merged into data)
-          if config["metadataFields"] && result["data"] do
+          # Verify metadata fields if requested: a mutation returns them in
+          # "metadata", a read merges them into each record
+          if config["metadataFields"] do
             data_to_check =
               cond do
+                is_map(result["metadata"]) -> result["metadata"]
                 is_list(result["data"]) && result["data"] != [] -> hd(result["data"])
                 is_map(result["data"]) -> result["data"]
                 true -> nil
@@ -325,7 +352,7 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
             if data_to_check do
               Enum.each(config["metadataFields"], fn field ->
                 assert Map.has_key?(data_to_check, field),
-                       "Expected metadata field '#{field}' to be present in data. Available keys: #{inspect(Map.keys(data_to_check))}"
+                       "Expected metadata field '#{field}' in the response. Available keys: #{inspect(Map.keys(data_to_check))}"
               end)
             end
           end
@@ -336,29 +363,18 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
 
   # Helper functions
 
-  defp maybe_add_identity(request, config) do
-    if config["identity"] do
-      Map.put(request, "identity", config["identity"])
-    else
-      request
-    end
+  # A placeholder keyset cursor in the TS file becomes a real one
+  defp put_cursor(%{"page" => page} = request, cursor) do
+    page =
+      Map.new(page, fn
+        {key, "some-cursor"} when key in ["after", "before"] -> {key, cursor}
+        entry -> entry
+      end)
+
+    Map.put(request, "page", page)
   end
 
-  defp maybe_add_metadata_fields(request, config) do
-    if config["metadataFields"] do
-      Map.put(request, "metadataFields", config["metadataFields"])
-    else
-      request
-    end
-  end
-
-  defp maybe_add_get_by(request, config) do
-    if config["getBy"] do
-      Map.put(request, "getBy", config["getBy"])
-    else
-      request
-    end
-  end
+  defp put_cursor(request, _cursor), do: request
 
   # Verify requested fields are present in response
   defp assert_has_requested_fields(data, fields) when is_list(data) do
