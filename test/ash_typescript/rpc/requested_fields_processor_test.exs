@@ -3,306 +3,168 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.RequestedFieldsProcessorTest do
+  # Field-selection cases ash_rpc's own suite does not reach yet. Every other
+  # processor test moved to ash_rpc (field_selector_test.exs and the
+  # per-feature files); these stay until ash_rpc has an equivalent.
   use ExUnit.Case
   import AshTypescript.Test.TestHelpers, only: [rpc_runtime: 0]
   alias AshRpc.RequestedFieldsProcessor
 
-  describe "atomize_requested_fields/2" do
-    test "preserves string fields without resource context" do
-      # Without resource context, strings are preserved for FieldSelector to handle
-      result =
-        RequestedFieldsProcessor.atomize_requested_fields(
-          ["id", "title", "isOverdue"],
-          nil,
-          rpc_runtime()
-        )
-
-      assert result == ["id", "title", "isOverdue"]
-    end
-
-    test "passes through atom fields unchanged" do
-      result =
-        RequestedFieldsProcessor.atomize_requested_fields(
-          [:id, :title, :is_overdue],
-          nil,
-          rpc_runtime()
-        )
-
-      assert result == [:id, :title, :is_overdue]
-    end
-
-    test "preserves nested structures without resource context" do
-      result =
-        RequestedFieldsProcessor.atomize_requested_fields(
-          [
-            "id",
-            %{"user" => ["id", "name"]},
-            %{"calc" => %{"args" => %{"count" => 5}, "fields" => ["value"]}}
-          ],
-          nil,
-          rpc_runtime()
-        )
-
-      # Map keys and nested values are all preserved as-is
-      assert result == [
-               "id",
-               %{"user" => ["id", "name"]},
-               %{"calc" => %{"args" => %{"count" => 5}, "fields" => ["value"]}}
-             ]
-    end
-
-    test "applies field_names DSL mapping when resource is provided" do
-      # User resource has field_names mapping: is_active? => "isActive"
-      result =
-        RequestedFieldsProcessor.atomize_requested_fields(
-          ["id", "isActive"],
-          AshTypescript.Test.User,
-          rpc_runtime()
-        )
-
-      # "isActive" should be mapped to :is_active? via the DSL
-      assert result == ["id", :is_active?]
-    end
-  end
-
-  describe "CRUD actions" do
-    test "processes valid fields for read actions correctly" do
-      {:ok, {select, load, extraction_template}} =
-        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
-          :id,
-          :title,
-          %{
-            user: [:id, :email]
-          }
-        ])
-
-      assert select == [:id, :title]
-      assert load == [{:user, [:id, :email]}]
-      assert extraction_template == [:id, :title, {:user, [:id, :email]}]
-    end
-
-    test "processes fields for create actions correctly" do
-      {:ok, {select, load, extraction_template}} =
-        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :create, [
-          :id,
-          :title,
-          :completed
-        ])
-
-      assert select == [:id, :title, :completed]
-      assert load == []
-      assert extraction_template == [:id, :title, :completed]
-    end
-
-    test "processes invalid fields for resources as expected" do
-      {:error, error} =
-        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
-          %{user: [:non_existing_field]}
-        ])
-
-      assert error ==
-               {:unknown_field, :non_existing_field, AshTypescript.Test.User, [:user]}
-    end
-  end
-
-  describe "generic actions with map return types" do
-    test "processes valid fields for map return type actions" do
-      {:ok, {select, load, extraction_template}} =
-        RequestedFieldsProcessor.process(
-          rpc_runtime(),
-          AshTypescript.Test.Todo,
-          :get_statistics,
-          [
-            :total,
-            :completed,
-            :pending
-          ]
-        )
-
-      # Map fields are not selected/loaded in Ash sense, just included in template
-      assert select == []
-      assert load == []
-      assert extraction_template == [:total, :completed, :pending]
-    end
-
-    test "rejects invalid fields for map return type actions" do
-      {:error, error} =
-        RequestedFieldsProcessor.process(
-          rpc_runtime(),
-          AshTypescript.Test.Todo,
-          :get_statistics,
-          [
-            :invalid_field
-          ]
-        )
-
-      assert error == {:unknown_field, :invalid_field, "map", []}
-    end
-  end
-
-  describe "generic actions with array return types" do
-    test "processes fields for array of UUIDs correctly" do
-      {:ok, {select, load, extraction_template}} =
-        RequestedFieldsProcessor.process(
-          rpc_runtime(),
-          AshTypescript.Test.Todo,
-          :bulk_complete,
-          []
-        )
-
-      # Array of primitives has no field selection
-      assert select == []
-      assert load == []
-      assert extraction_template == []
-    end
-
-    test "rejects field selection for array of primitive types" do
-      {:error, error} =
-        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :bulk_complete, [
-          :id
-        ])
-
-      assert {:invalid_field_selection, :primitive_type, %Ash.Info.Manifest.Type{kind: :uuid},
-              [:id], []} =
-               error
-    end
-
-    test "processes fields for array of structs correctly" do
-      {:ok, {select, load, extraction_template}} =
-        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :search, [
-          :id,
-          :title,
-          %{user: [:id, :name]}
-        ])
-
-      # Array of Todo structs - processes like regular resource fields
-      assert select == [:id, :title]
-      assert load == [{:user, [:id, :name]}]
-      assert extraction_template == [:id, :title, {:user, [:id, :name]}]
-    end
-  end
-
-  describe "action validation" do
-    test "returns error for non-existent action" do
-      {:error, error} =
-        RequestedFieldsProcessor.process(
-          rpc_runtime(),
-          AshTypescript.Test.Todo,
-          :non_existent_action,
-          []
-        )
-
-      assert error == {:action_not_found, :non_existent_action}
-    end
-  end
-
-  describe "complex nested field processing" do
-    test "handles deeply nested relationships correctly" do
+  describe "a calculation with arguments that returns a resource" do
+    test "processes calculation with nested relationship field selection" do
       {:ok, {select, load, extraction_template}} =
         RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
           :id,
           %{
-            user: [
-              :id,
-              :name,
-              %{
-                comments: [:id, :content]
-              }
-            ]
+            self: %{
+              args: %{prefix: "test"},
+              fields: [
+                :title,
+                :description,
+                %{user: [:id, :name]}
+              ]
+            }
           }
         ])
 
       assert select == [:id]
-      # Now properly includes nested relationship loads
-      assert load == [{:user, [:id, :name, {:comments, [:id, :content]}]}]
-      assert extraction_template == [:id, {:user, [:id, :name, {:comments, [:id, :content]}]}]
+
+      assert load == [
+               {:self, {%{prefix: "test"}, [:title, :description, {:user, [:id, :name]}]}}
+             ]
+
+      assert extraction_template == [:id, self: [:title, :description, user: [:id, :name]]]
     end
 
-    test "handles multiple nested relationships in same resource" do
+    test "processes calculation with complex nested relationships" do
       {:ok, {select, load, extraction_template}} =
         RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
-          :id,
-          :title,
           %{
-            user: [:id, :name],
-            comments: [:id, :content]
+            self: %{
+              args: %{prefix: "complex"},
+              fields: [
+                :id,
+                :title,
+                %{
+                  user: [
+                    :id,
+                    :name,
+                    %{comments: [:id, :content]}
+                  ]
+                }
+              ]
+            }
           }
         ])
 
-      assert select == [:id, :title]
-      # Multiple relationships at the same level
-      assert load == [{:user, [:id, :name]}, {:comments, [:id, :content]}]
+      assert select == []
+
+      assert load == [
+               {:self,
+                {%{prefix: "complex"},
+                 [:id, :title, {:user, [:id, :name, {:comments, [:id, :content]}]}]}}
+             ]
 
       assert extraction_template == [
-               :id,
-               :title,
-               {:user, [:id, :name]},
-               {:comments, [:id, :content]}
+               self: [:id, :title, user: [:id, :name, comments: [:id, :content]]]
              ]
     end
 
-    test "handles mixed simple fields and nested relationships" do
+    test "processes calculation selecting only relationships" do
       {:ok, {select, load, extraction_template}} =
         RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
-          :id,
-          :title,
-          :completed,
           %{
-            user: [
-              :id,
-              :email,
-              %{
-                comments: [:id, :content, :rating]
-              }
-            ]
-          },
-          :created_at
+            self: %{
+              args: %{prefix: "test"},
+              fields: [%{user: [:id, :name]}]
+            }
+          }
         ])
 
-      assert select == [:id, :title, :completed, :created_at]
-      assert load == [{:user, [:id, :email, {:comments, [:id, :content, :rating]}]}]
+      assert select == []
+      assert load == [{:self, {%{prefix: "test"}, [{:user, [:id, :name]}]}}]
+      assert extraction_template == [self: [user: [:id, :name]]]
+    end
 
-      assert extraction_template == [
-               :id,
-               :title,
-               :completed,
-               :created_at,
-               {:user, [:id, :email, {:comments, [:id, :content, :rating]}]}
-             ]
+    test "processes calculation selecting only other calculations" do
+      {:ok, {select, load, extraction_template}} =
+        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
+          %{
+            self: %{
+              args: %{prefix: "test"},
+              fields: [:is_overdue, :days_until_due]
+            }
+          }
+        ])
+
+      assert select == []
+      assert load == [{:self, {%{prefix: "test"}, [:is_overdue, :days_until_due]}}]
+      assert extraction_template == [self: [:is_overdue, :days_until_due]]
     end
   end
 
-  describe "relationship access restrictions" do
-    test "rejects relationships to resources without AshTypescript.Resource extension" do
-      # Try to access :not_exposed_items relationship which points to AshTypescript.Test.NotExposed
-      # that doesn't have the AshTypescript.Resource extension
-      {:error, error} =
-        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
-          :id,
-          :title,
-          %{
-            not_exposed_items: [:id, :name]
-          }
-        ])
-
-      assert error ==
-               {:unknown_field, :not_exposed_items, AshTypescript.Test.Todo, []}
-    end
-
-    test "allows relationships to resources with AshTypescript.Resource extension" do
-      # Verify that normal relationships to resources with the extension still work
+  describe "union members" do
+    test "processes mixed simple and complex union members in single map" do
       {:ok, {select, load, extraction_template}} =
         RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [
           :id,
-          :title,
           %{
-            comments: [:id, :content]
+            content: [
+              :note,
+              %{
+                text: [:id, :text, :formatting, :display_text],
+                checklist: [:id, :title, :total_items]
+              }
+            ]
           }
         ])
 
-      assert select == [:id, :title]
-      assert load == [{:comments, [:id, :content]}]
-      assert extraction_template == [:id, :title, {:comments, [:id, :content]}]
+      assert select == [:id, :content]
+      assert load == [{:content, [{:text, [:display_text]}, {:checklist, [:total_items]}]}]
+
+      assert [:id, {:content, content_fields}] = extraction_template
+      assert :note in content_fields
+      assert {:text, [:id, :text, :formatting, :display_text]} in content_fields
+      assert {:checklist, [:id, :title, :total_items]} in content_fields
+    end
+  end
+
+  describe "generic action returns" do
+    test "an unknown key given a nested selection on a typed-map return is unknown_field" do
+      {:error, error} =
+        RequestedFieldsProcessor.process(
+          rpc_runtime(),
+          AshTypescript.Test.Todo,
+          :get_statistics,
+          [
+            %{nested: [:field]}
+          ]
+        )
+
+      assert error == {:unknown_field, :nested, "map", []}
+    end
+
+    test "requires field selection for array of typed struct return types" do
+      {:error, error} =
+        RequestedFieldsProcessor.process(
+          rpc_runtime(),
+          AshTypescript.Test.Task,
+          :list_task_stats,
+          []
+        )
+
+      assert error == {:requires_field_selection, :field_constrained_type, []}
+    end
+  end
+
+  describe "an empty selection" do
+    test "on a resource read gives an empty select, load and template" do
+      {:ok, {select, load, extraction_template}} =
+        RequestedFieldsProcessor.process(rpc_runtime(), AshTypescript.Test.Todo, :read, [])
+
+      assert select == []
+      assert load == []
+      assert extraction_template == []
     end
   end
 end
