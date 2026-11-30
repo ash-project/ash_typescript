@@ -34,17 +34,17 @@ defmodule AshTypescript.Manifest.AccessInvariantTest do
     assert AshRpc.Manifest.ash_rpc!(a).entrypoints == AshRpc.Manifest.ash_rpc!(b).entrypoints
   end
 
-  test "a relationship to an unexposed resource stays unknown_field", %{
+  test "resources and their exposure are identical with and without typed modules", %{
     without: a,
     with_typed: b
   } do
-    params = %{"action" => "list_todos", "fields" => ["id", %{"notExposedItems" => ["id"]}]}
-    conn = AshTypescript.Test.TestHelpers.build_rpc_conn()
+    assert AshTypescript.resource_lookup(a) == AshTypescript.resource_lookup(b)
 
-    for manifest <- [a, b] do
-      assert %{"success" => false, "errors" => [%{"type" => "unknown_field"} | _]} =
-               AshRpc.run_action(AshTypescript.RpcProfile, conn, params, manifest: manifest)
-    end
+    # So a relationship to an unexposed resource stays unknown_field at runtime
+    # (ash_rpc's field_selector_test.exs)
+    refute AshRpc.Manifest.Custom.exposed?(
+             AshTypescript.resource_lookup(b)[AshTypescript.Test.NotExposed]
+           )
   end
 
   # A resource can't be brought in by a route or a publication: resource
