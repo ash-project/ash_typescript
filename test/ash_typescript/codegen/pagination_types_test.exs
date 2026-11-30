@@ -103,6 +103,23 @@ defmodule AshTypescript.Codegen.PaginationTypesTest do
     end
   end
 
+  describe "required pagination without a default limit" do
+    test "page.limit is required", %{content: content} do
+      # :list_offset_required has offset-only, required?: true pagination and no
+      # default_limit, so the runtime has no limit to fall back on.
+      assert function_config(content, "listOffsetRequiredTodos") =~
+               """
+                 page: {
+                   limit: number;
+                   offset?: number;
+                   after?: never;
+                   before?: never;
+                   count?: boolean;
+                 };
+               """
+    end
+  end
+
   # The members of an RPC function's config parameter.
   defp function_config(content, function) do
     [_, config] =

@@ -97,6 +97,10 @@ const paginatedResult = await listTodos({
 
 TypeScript automatically infers the correct return type.
 
+When an action's pagination is required (`required?: true`), `page` is required and
+the result is always a paginated response. If the action also sets no
+`default_limit`, `page.limit` is required too.
+
 ## Sorting
 
 Sort results using typed sort strings with direction prefixes. AshTypescript generates per-resource sort field types, so your IDE autocompletes valid field names and catches typos at compile time.

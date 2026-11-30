@@ -5,7 +5,11 @@
 // Required Pagination Tests - shouldFail
 // Actions whose pagination is required need a `page`
 
-import { listKeysetRequiredTodos, listMixedRequiredTodos } from "../generated";
+import {
+  listKeysetRequiredTodos,
+  listMixedRequiredTodos,
+  listOffsetRequiredTodos,
+} from "../generated";
 
 // @ts-expect-error - page is required
 export const testRequiredKeysetWithoutPage = await listKeysetRequiredTodos({
@@ -32,3 +36,9 @@ if (testRequiredKeysetResultIsAPage.success) {
   // @ts-expect-error - a required page is never a plain array
   const first = testRequiredKeysetResultIsAPage.data[0];
 }
+
+export const testRequiredOffsetWithoutLimit = await listOffsetRequiredTodos({
+  fields: ["id"],
+  // @ts-expect-error - limit is required when the action has no default limit
+  page: { offset: 20 },
+});

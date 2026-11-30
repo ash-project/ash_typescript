@@ -5,7 +5,11 @@
 // Required Pagination Tests - shouldPass
 // Actions whose pagination is required always return a page, never a plain array
 
-import { listKeysetRequiredTodos, listMixedRequiredTodos } from "../generated";
+import {
+  listKeysetRequiredTodos,
+  listMixedRequiredTodos,
+  listOffsetRequiredTodos,
+} from "../generated";
 
 // Keyset-only, required: the result is always a keyset page
 export const testRequiredKeyset = await listKeysetRequiredTodos({
@@ -40,4 +44,10 @@ if (testRequiredMixed.success) {
 export const testRequiredMixedKeyset = await listMixedRequiredTodos({
   fields: ["id"],
   page: { before: "cursor456" },
+});
+
+// Required without a default limit: the page needs a limit
+export const testRequiredOffsetWithLimit = await listOffsetRequiredTodos({
+  fields: ["id"],
+  page: { limit: 10, offset: 20 },
 });

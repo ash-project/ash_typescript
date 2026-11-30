@@ -829,6 +829,11 @@ defmodule AshTypescript.Test.Todo do
       pagination offset?: true, keyset?: true, required?: true, default_limit: 10
     end
 
+    # Required pagination without a default limit: the client must send `limit`
+    read :list_offset_required do
+      pagination offset?: true, required?: true
+    end
+
     # Read action with no pagination (should not have page field)
     read :list_high_priority do
       filter expr(priority in [:high, :urgent])

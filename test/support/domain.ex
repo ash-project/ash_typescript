@@ -65,6 +65,7 @@ defmodule AshTypescript.Test.Domain do
       rpc_action :list_recent_todos, :list_recent
       rpc_action :list_keyset_required_todos, :list_keyset_required
       rpc_action :list_mixed_required_todos, :list_mixed_required
+      rpc_action :list_offset_required_todos, :list_offset_required
       rpc_action :list_high_priority_todos, :list_high_priority
 
       # Test enable_filter? option - disables filter support for this read action
