@@ -63,8 +63,8 @@ defmodule AshTypescript.MixProject do
 
   # Read by `mix usage_rules.sync` (and its `--check` run in `mix check`):
   # link the usage rules relevant to developing this library into AGENTS.md as
-  # `@deps/...` references. App-building rules (phoenix, ash_postgres,
-  # ash_authentication, Ash migrations/generators) are left out on purpose.
+  # `@deps/...` references. App-building rules (phoenix, ash_postgres, Ash
+  # migrations/generators) are left out on purpose.
   defp usage_rules do
     [
       file: "AGENTS.md",
@@ -249,7 +249,6 @@ defmodule AshTypescript.MixProject do
     [
       {:ash, ash_version("~> 3.27")},
       {:ash_rpc, ash_rpc_version()},
-      {:ash_authentication, "~> 4.0", optional: true},
       {:phoenix, "~> 1.7"},
       {:ash_postgres, "~> 2.0", only: [:dev, :test]},
       {:git_ops, "~> 2.0", only: [:dev], runtime: false},

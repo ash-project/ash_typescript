@@ -321,7 +321,6 @@ runtime.entrypoints["list_todos"]
 | **An rpc_action's exported names (namespace re-exports, JSON manifest, function shapes)** | `lib/ash_typescript/rpc/codegen/action_exports.ex` (`ActionExports.build/3`, `exports/1`, `fields?/1`) |
 | **ash_typescript RPC profile** | `lib/ash_typescript/rpc_profile.ex` (`AshTypescript.RpcProfile`) |
 | **ash_typescript mapping source** | `lib/ash_typescript/rpc_mapping_source.ex` (`AshTypescript.RpcMappingSource`) |
-| **AshAuthentication error impls** | `lib/ash_typescript/rpc/ash_authentication_errors.ex` |
 | **Codegen client names (every emitted resource/type/action name, request and filter keys)** | `lib/ash_typescript/codegen/client_names.ex` (reads `custom.ash_rpc`, and ash_rpc's vocabulary through `vocabulary!/2,3`; guarded by `test/ash_typescript/codegen_name_source_guard_test.exs`) |
 | **Formatter-only names (response and client-only keys, TS identifiers)** | `lib/ash_typescript/field_formatter.ex` |
 | **Generated-name check (the walk: every client, binding and alias name the manifest gives codegen)** | `lib/ash_typescript/manifest/name_check.ex` (`NameCheck.check/2`, run by `DecorateManifest`; `slots/2`, `problems/2`, `describe/1`) |

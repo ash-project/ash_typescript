@@ -110,8 +110,8 @@ implement the protocol for your own error types and set one yourself.
 | `invalid_token` | Token was missing, expired or revoked (requires `ash_authentication`) |
 
 The last two are only produced when `ash_authentication` is a dependency of your
-app; AshTypescript declares it as an optional dependency and implements the error
-protocol for `AshAuthentication.Errors.AuthenticationFailed` and
+app; the `ash_rpc` runtime declares it as an optional dependency and implements
+the error protocol for `AshAuthentication.Errors.AuthenticationFailed` and
 `AshAuthentication.Errors.InvalidToken` when it is present. Without it those
 exceptions never occur in the first place.
 
