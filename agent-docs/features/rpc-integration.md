@@ -400,8 +400,8 @@ These tests exercise the DSL → Entrypoint → runtime path, `RpcProfile` and t
 
 | File | What it pins |
 |---|---|
-| `test/ash_typescript/rpc_mapping_source_test.exs` | `custom.ash_rpc` comes from `RpcMappingSource`; wire entrypoints mirror the `rpc_action` DSL; typed queries are off the wire; non-extended resources aren't exposed; `field_names` lands in `custom.ash_rpc` |
-| `test/ash_typescript/rpc_profile_test.exs` | `manifest/0`, `error_handler/1` (from the DSL; `nil` before resolution), `show_raised_errors?/1`, `show_policy_breakdowns?/0`, `stale_client_hint/0` |
+| `test/ash_typescript/rpc_mapping_source_test.exs` | `custom.ash_rpc` comes from `RpcMappingSource`; wire entrypoints mirror the `rpc_action` DSL; typed queries are off the wire; non-extended resources aren't exposed; `field_names`, `argument_names` (as the actions' wire input keys), `typescript_field_names/0` and `metadata_field_names` land in `custom.ash_rpc`; `enable_filter?`, `enable_sort?`, `read_action` and the `show_metadata` normalisation reach the wire entrypoint; `AshTypescript.Manifest.redecorate/2` keeps the explicit names |
+| `test/ash_typescript/rpc_profile_test.exs` | `manifest/0`, `error_handler/1` (from the DSL; `nil` before resolution), `show_raised_errors?/1` (from the DSL), `show_policy_breakdowns?/0`, `stale_client_hint/0`, `action_not_found_suggestion/0` |
 | `test/ash_typescript/with_manifest_test.exs` | `with_manifest/2` scoping and restoration; `CodegenTestHelper` honours `manifest:` |
 | `test/ash_typescript/rpc/entrypoint_resolution_test.exs` | Every `rpc_action` name resolves to exactly one decorated entrypoint |
 | `test/ash_typescript/rpc/run_typed_query_test.exs` | `run_typed_query/4`: not-found error; passing `input`/`page`/`filter`/`sort`; relationship envelopes in the preset fields |
