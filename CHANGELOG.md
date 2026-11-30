@@ -191,6 +191,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ### Improvements:
 
+* rpc: the `AshRpc.Error` impls for `AshAuthentication.Errors.AuthenticationFailed` and `InvalidToken` ship with `ash_rpc`, which declares `ash_authentication` as an optional dependency; ash_typescript no longer declares it
+
 * typed-controller, typed-channel: route argument names, route result types and channel payload types are decorated in the manifest, so the names codegen emits and the names the runtime accepts and sends always agree
 
 * codegen: warn about typed controller and typed channel modules of the app that aren't listed in the manifest module's `typed_controllers:` / `typed_channels:` option. Toggle with `config :ash_typescript, warn_on_unlisted_typed_modules: false` (default `true`)
@@ -198,6 +200,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 * codegen: every client name codegen emits (resource fields, calculation arguments, action inputs, type fields, union members, metadata) is read from the same `custom.ash_rpc` decoration the RPC runtime uses, so generated names and the names the runtime accepts can't disagree. A name missing from the decoration raises during codegen instead of falling back to the formatter. A guard test keeps every other codegen module from reading `field_names`, `argument_names` or `typescript_field_names/0` directly
 
 ### Bug Fixes:
+
+* codegen: a paginated read action with `required?: true` and no `default_limit` requires `page.limit` in its generated config; before, `limit` was optional, though the action has no limit to fall back on
 
 * rpc: resources with `domain: nil` listed in a domain's `resources` block work in every action type: read, create and generic actions, and `validate_action`, run in the entrypoint's domain
 
