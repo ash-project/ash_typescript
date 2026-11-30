@@ -370,6 +370,7 @@ runtime.entrypoints["list_todos"]
 | **Primary test resource** | `test/support/resources/todo.ex` |
 | **TypeScript validation** | `test/ts/shouldPass/` & `test/ts/shouldFail/` |
 | **Codegen variants (non-default settings, compiled)** | `test/support/codegen_variants.ex`, `test/ts/variants/<name>/usage.ts` |
+| **Selection agreement (generated probes, types vs runtime)** | `test/support/selection_agreement.ex` (rules: `known_bugs/0`, `intended_differences/0`), `test/ash_typescript/selection_agreement_test.exs` |
 | **TypeScript call extractor** | `test/support/ts_action_call_extractor.ex` |
 | **Codegen test helper** | `test/support/codegen_test_helper.ex` |
 | **Typed controller tests** | `test/ash_typescript/typed_controller/` |
@@ -385,6 +386,7 @@ runtime.entrypoints["list_todos"]
 mix test.codegen                      # Generate TypeScript (main command)
 mix test.codegen --dry-run           # Preview output
 mix test.codegen_variants            # Generate the non-default-settings variants into test/ts/variants/
+mix test.agreement                   # Check generated field-selection types against the runtime (after mix test.codegen)
 mix test                             # Run all tests (do NOT prefix with MIX_ENV=test)
 mix test test/ash_typescript/rpc/    # Test RPC functionality
 ```
@@ -659,6 +661,7 @@ npm run testValibot                  # Run generated Valibot schemas at runtime
 npm run testChannelHooks             # Run generated channel push helpers with the test hooks
 npm run testRouteHelpers             # Run generated route helpers
 mix test.codegen_variants && (cd test/ts && npm run compileVariants) # Non-default codegen settings compile
+mix test.agreement                   # Field-selection types agree with the runtime
 mix test                             # Run Elixir tests (do NOT prefix with MIX_ENV=test)
 ```
 

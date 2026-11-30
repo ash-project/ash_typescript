@@ -8,6 +8,21 @@ SPDX-License-Identifier: MIT
 
 Key architectural decisions and their reasoning for AI assistant context.
 
+## 2026-11: Generated Selection Agreement
+
+**Change**: A test that checks the generated field-selection types accept exactly the selections ash_rpc accepts, with the cases generated from the manifest instead of written by hand.
+**Why**: Line coverage and hand-written `shouldPass`/`shouldFail` samples miss combinations nobody wrote. After the ash_rpc `741a855` bump, the types still accepted calculations under typed-map fields and in an aggregate's union member, which the runtime rejects as `invalid_field_selection`. Every line involved was covered.
+**Decisions**:
+- **Field selection only in the first pass.** Each probe is checked as `[...] satisfies XFields`, the constraint every RPC function puts on `fields`, so no inputs, identities, `getBy` or pages are generated. Filters, sorts and calculation argument values need generated values and the `Config` types; they are a later step on the same harness.
+- **The runtime decides, the generator only enumerates.** `AshTypescript.Test.SelectionAgreement` walks each rpc_action's selection space in the manifest and emits single-path probes in client names; `Pipeline.parse_request/3` classifies them, so the rules are not copied into the generator.
+- **`tsc` gives the types' verdict per probe.** Every probe is one line of the gitignored `test/ts/agreement/probes.ts`, and each `tsc` error line names its probe. (The first design put rejected probes under `@ts-expect-error`. That only checks single probes, and the first run found over 3,000 disagreements in six categories, so the verdicts are read in Elixir and judged by rules.)
+- **Disagreements are judged by rules, one per category.** `known_bugs/0` (each names whether its fix belongs in the types or in ash_rpc) only shrinks: a rule explaining no disagreement fails the check, so a fix removes its rule. `intended_differences/0` holds deliberate differences, and only where the types are stricter than the runtime, the harmless direction. An unexplained disagreement and a probe two rules explain fail too. `mix test.agreement` runs it, in `mix check`.
+- **A breadth guard.** `selection_agreement_test.exs` asserts the probes reach every kind of position, so fixture changes can't silently shrink what is checked.
+- **End-to-end execution is separate work.** A real server with Postgres and the generated client checks response agreement and data-layer behaviour. It is decided on its own.
+**First run** (31,960 probes over 75 rpc_action groups, 3,522 disagreeing; `parse_request` 0.5 s, `tsc` 8 s): known bugs `empty_nested_list` (types accept `[]`), `defaulted_calculation_args` (`args: {}` on all-defaulted arguments, ash_rpc), `loads_under_aggregate_values`, `loads_under_typed_values`, `restricted_union_member_typed_fields`; intended difference `bare_complex_typed_fields` (the types require nested selection of a typed value's complex field, the runtime also takes it bare).
+**Out of scope**: the `ts_runtime_validation_test.exs` gaps (it doesn't forward `filter`/`sort`/`page`, and its file list is kept by hand), fixed separately.
+**Key Files**: `test/support/selection_agreement.ex`, `test/ash_typescript/selection_agreement_test.exs`, `test/ts/agreement/tsconfig.json`
+
 ## 2026-10: Runtime Extracted to ash_rpc
 
 **Change**: The server-side RPC runtime (pipeline, field selection, input/output formatting, errors, HTTP and channel transports) moved to the separate `ash_rpc` package (`AshRpc.*`). ash_typescript keeps the DSL, the manifest and codegen.

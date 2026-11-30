@@ -18,7 +18,8 @@
     "testValibot": "tsc runValibotTests.ts --lib DOM,es2022 --module commonjs --target es2022 --strict --moduleResolution node --esModuleInterop --skipLibCheck --rootDir . --outDir build/valibot && node build/valibot/runValibotTests.js",
     "testChannelHooks": "tsc runChannelHookTests.ts --lib DOM,es2022 --module commonjs --target es2022 --strict --moduleResolution node --esModuleInterop --skipLibCheck --rootDir . --outDir build/channel_hooks && node build/channel_hooks/runChannelHookTests.js",
     "testRouteHelpers": "tsc runRouteHelperTests.ts --lib DOM,es2022 --module commonjs --target es2022 --strict --moduleResolution node --esModuleInterop --skipLibCheck --rootDir . --outDir build/route_helpers && node build/route_helpers/runRouteHelperTests.js",
-    "compileVariants": "tsc -p variants/tsconfig.json"
+    "compileVariants": "tsc -p variants/tsconfig.json",
+    "compileAgreement": "tsc -p agreement/tsconfig.json"
   },
   "devDependencies": {
     "@types/phoenix": "^1.6.6",

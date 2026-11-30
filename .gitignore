@@ -43,6 +43,7 @@ test/ts/build/
 test/ts/variants/*/*
 !test/ts/variants/*/usage.ts
 !test/ts/variants/*/*Hooks.ts
+test/ts/agreement/*.ts
 test/ts/MANIFEST.md
 test/ts/generated_routes.ts
 test/ts/generated_typed_channels.ts

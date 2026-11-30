@@ -47,7 +47,10 @@
     # own `test/ts/build/<name>/`, so they can run in parallel.
     {:test_codegen_variants, "mix test.codegen_variants"},
     {:compile_variants, "mix cmd --cd test/ts npm run compileVariants",
-     deps: [:test_codegen_variants]}
+     deps: [:test_codegen_variants]},
+    # Generates the field-selection probes and checks the types against the
+    # runtime (`AshTypescript.Test.SelectionAgreement`).
+    {:selection_agreement, "mix test.agreement", deps: [:test_codegen]}
 
     ## custom new tools may be added (mix tasks or arbitrary commands)
     # {:my_mix_task, command: "mix release", env: %{"MIX_ENV" => "prod"}},

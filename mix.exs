@@ -83,6 +83,7 @@ defmodule AshTypescript.MixProject do
       preferred_envs: [
         "test.codegen": :test,
         "test.codegen_variants": :test,
+        "test.agreement": :test,
         "test.test_valibot": :test,
         tidewave: :test
       ]
@@ -275,6 +276,7 @@ defmodule AshTypescript.MixProject do
     [
       "test.codegen": "ash_typescript.codegen",
       "test.codegen_variants": "run -e 'AshTypescript.Test.CodegenVariants.generate!()'",
+      "test.agreement": "run -e 'AshTypescript.Test.SelectionAgreement.check!()'",
       "test.compile_generated": "cmd cd test/ts && npm run compileGenerated",
       "test.compile_should_pass": "cmd cd test/ts && npm run compileShouldPass",
       "test.compile_should_fail": "cmd cd test/ts && npm run compileShouldFail",

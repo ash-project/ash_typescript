@@ -53,6 +53,9 @@ npm run testRouteHelpers
 cd ../.. && mix test.codegen_variants
 cd test/ts && npm run compileVariants
 
+# Field-selection types agree with the runtime (after mix test.codegen)
+cd ../.. && mix test.agreement
+
 # Run Elixir tests (do NOT prefix with MIX_ENV=test)
 mix test
 ```
@@ -111,6 +114,38 @@ calls that must type-check and `@ts-expect-error` calls that must not.
 flags). To add a variant, add it to `variants/0`, write
 its `usage.ts`, and run both commands.
 
+### Selection agreement
+
+`mix test.agreement` (`AshTypescript.Test.SelectionAgreement`,
+`test/support/selection_agreement.ex`) checks that each generated
+`<Action>Fields` type accepts exactly the field selections ash_rpc accepts,
+with the selections generated from the manifest instead of written by hand.
+It walks the selection space of every rpc_action with a `Fields` type
+(rpc_actions with the same root, action type and load restrictions share one
+sample) through embedded resources, typed maps and structs, union members,
+relationships (one hop) and calculation and aggregate values, and emits
+single-path probes: each child bare, each complex child nested one child at a
+time, an empty nested list, an unknown name and a nested list on a scalar.
+Calculations with a required argument are left out.
+
+Each probe gets two verdicts. The runtime's comes from
+`AshRpc.Pipeline.parse_request/3`; an error that isn't a field-selection
+error raises. The types' comes from `npm run compileAgreement` over the
+gitignored `test/ts/agreement/probes.ts`, where each probe is one line,
+`<selection> satisfies <Action>Fields`, so each `tsc` error names its probe.
+
+Disagreements are judged against rules, one per category of probe:
+`known_bugs/0` (each names where its fix belongs, `:types` or `:ash_rpc`)
+and `intended_differences/0` (the types deliberately stricter than the
+runtime). The check fails on a disagreement no rule explains, a rule that
+explains none (its fix landed: remove the rule), an intended difference where
+the types accept what the runtime rejects, and a probe two rules explain. The
+summary prints each rule's count. `known_bugs/0` only shrinks: fixing a
+category removes its rule, and the check failing without that rule is the
+red test for the fix. `selection_agreement_test.exs` tests the harness (how
+`tsc` output and rules are read) and that the probes still reach every kind
+of position.
+
 ## Test Categories
 
 Representative files (not exhaustive — `ls` the directories for the full set):
@@ -158,6 +193,7 @@ cd test/ts && npm run testValibot      # Valibot schemas execute against fixture
 cd test/ts && npm run testChannelHooks # Channel push helpers run with channelHooks.ts
 cd test/ts && npm run testRouteHelpers # Route helpers build URLs and requests
 mix test.codegen_variants && (cd test/ts && npm run compileVariants) # Non-default settings compile
+mix test.agreement                     # Field-selection types agree with the runtime
 ```
 
 **If any baseline check fails, STOP and fix before proceeding.**
@@ -540,6 +576,7 @@ inventing fixtures:
 - [ ] `cd test/ts && npm run testChannelHooks` - Channel push helpers run with `channelHooks.ts`
 - [ ] `cd test/ts && npm run testRouteHelpers` - Route helpers build URLs and requests
 - [ ] `mix test.codegen_variants` then `cd test/ts && npm run compileVariants` - Codegen variants compile
+- [ ] `mix test.agreement` - Field-selection types agree with the runtime (no unexplained disagreements or stale rules)
 - [ ] `mix format --check-formatted` - Code formatting maintained
 - [ ] `mix credo --strict` - No linting issues
 - [ ] Every generated-output delta classified as intentional
