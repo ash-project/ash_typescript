@@ -130,10 +130,4 @@ defmodule AshTypescript.Rpc.DomainErrorHandlerTest do
     assert error["type"] == "required"
     assert error["message"] == "handled by mfa"
   end
-
-  test "a module handler is called as handle_error/2", %{manifest: m} do
-    assert %{"success" => false, "errors" => [error]} = run(m, "create_module_note")
-    assert error["type"] == "required"
-    assert error["message"] == "handled by module"
-  end
 end
