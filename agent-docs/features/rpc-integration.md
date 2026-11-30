@@ -415,7 +415,7 @@ These tests exercise the DSL → Entrypoint → runtime path, `RpcProfile` and t
 | `test/ash_typescript/rpc/restricted_schema_agreement_test.exs` | Restricted schemas agree with the runtime: the TS agreement samples through `Pipeline.parse_request` |
 | `test/ash_typescript/rpc/union_load_restrictions_test.exs` | Restrictions through union members: verifier, runtime, restricted schema of array members and calculations with arguments |
 | `test/ash_typescript/rpc/rpc_get_actions_test.exs` | `get?`, `get_by`, `not_found_error?` through the DSL; `redecorate/2` for the global setting |
-| `test/ash_typescript/rpc/rpc_run_action_user_test.exs` | `field_names` mappings under `pascal_case`/`snake_case` via `redecorate/2` + `manifest:` |
+| `test/ash_typescript/rpc/rpc_run_action_user_test.exs` | A `field_names` mapping under `pascal_case` via `redecorate/2` + `manifest:`, over the wire |
 | `test/ash_typescript/rpc/runtime_source_of_truth_guard_test.exs` | ash_rpc's runtime files (`pipeline.ex`, `field_selector.ex`, …) contain no `AshTypescript.Resource.Info` / `AshTypescript.Rpc.Info` reads |
 
 The other files in `test/ash_typescript/rpc/` duplicate ash_rpc's own suite and are slated

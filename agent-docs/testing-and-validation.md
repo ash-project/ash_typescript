@@ -558,8 +558,8 @@ CodegenTestHelper.generate_all_content(:ash_typescript, manifest: manifest)
 
 For unconstrained/untyped map coverage, follow the existing suites rather than
 inventing fixtures:
-- `test/ash_typescript/rpc/rpc_run_action_untyped_maps_test.exs`
-- `test/ts/shouldPass/untypedMaps.ts`
+- `test/ts/shouldPass/untypedMaps.ts` (the generated types)
+- ash_rpc's `unconstrained_map_test.exs` (the runtime)
 
 ## Final Validation Checklist
 
