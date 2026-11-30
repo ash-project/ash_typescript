@@ -50,10 +50,11 @@ defmodule AshTypescript.Test.TsActionCallExtractor do
     pattern
     |> Regex.scan(content, capture: :all, return: :index)
     |> Enum.map(fn [{match_start, match_len}, {func_start, func_len}] ->
-      function_name = String.slice(content, func_start, func_len)
+      function_name = binary_part(content, func_start, func_len)
 
-      # Position right after the opening parenthesis
-      start_pos = match_start + match_len
+      # Position right after the opening parenthesis. Regex.scan/3 gives byte
+      # offsets; extract_until_closing/2 walks graphemes (String.at/2).
+      start_pos = String.length(binary_part(content, 0, match_start + match_len))
 
       # Extract until we find ");" accounting for nesting
       case extract_until_closing(content, start_pos) do
@@ -183,9 +184,23 @@ defmodule AshTypescript.Test.TsActionCallExtractor do
     string
     # Remove multi-line comments first (they can span multiple lines)
     |> String.replace(~r/\/\*.*?\*\//s, "")
-    # Remove single-line comments (from // to end of line)
-    |> String.replace(~r/\/\/.*$/m, "")
+    # Remove single-line comments (from // to end of line), but not a // inside
+    # a string literal ("https://…")
+    |> String.split("\n")
+    |> Enum.map_join("\n", &remove_line_comment(&1, "", false))
   end
+
+  defp remove_line_comment("", acc, _in_string), do: acc
+  defp remove_line_comment("//" <> _rest, acc, false), do: acc
+
+  defp remove_line_comment("\\" <> <<c::utf8, rest::binary>>, acc, true),
+    do: remove_line_comment(rest, acc <> "\\" <> <<c::utf8>>, true)
+
+  defp remove_line_comment("\"" <> rest, acc, in_string),
+    do: remove_line_comment(rest, acc <> "\"", not in_string)
+
+  defp remove_line_comment(<<c::utf8, rest::binary>>, acc, in_string),
+    do: remove_line_comment(rest, acc <> <<c::utf8>>, in_string)
 
   # Remove trailing commas before closing braces or brackets.
   #

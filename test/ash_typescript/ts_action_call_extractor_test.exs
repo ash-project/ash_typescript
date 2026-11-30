@@ -152,6 +152,32 @@ defmodule AshTypescript.Test.TsActionCallExtractorTest do
       assert call.config["fields"] == ["id"]
     end
 
+    test "keeps // inside a string" do
+      ts_code = """
+      await listTodos({
+        fields: ["id"], // a comment
+        filter: { attachments: { has: { url: "https://a.example" } } },
+      });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+
+      assert call.config["filter"] == %{
+               "attachments" => %{"has" => %{"url" => "https://a.example"}}
+             }
+    end
+
+    test "extracts calls after a non-ASCII character" do
+      ts_code = """
+      // ❌ not this — nor this
+      await listTodos({ fields: ["id"] });
+      await listTodos({ fields: ["title"] });
+      """
+
+      assert [%{config: %{"fields" => ["id"]}}, %{config: %{"fields" => ["title"]}}] =
+               TsActionCallExtractor.extract_calls(ts_code)
+    end
+
     test "strips multi-line comments" do
       ts_code = """
       await createTodo({
