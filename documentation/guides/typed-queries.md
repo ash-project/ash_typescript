@@ -149,7 +149,7 @@ end
 - Pattern match on `%{"success" => true, "data" => data}`
 - NOT `{:ok, data}` (common mistake!)
 
-`AshTypescript.run_typed_query(name, params, conn, opts \\ [])` takes:
+`AshTypescript.run_typed_query/4` (`name, params, conn, opts \\ []`) takes:
 
 - `name`: the typed query's name, as an atom.
 - `params`: a map with any of `:input`, `:page`, `:filter` and `:sort`. It is
