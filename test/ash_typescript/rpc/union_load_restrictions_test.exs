@@ -122,7 +122,6 @@ defmodule AshTypescript.Rpc.UnionLoadRestrictionsTest do
   # union names its members (`content: [text: [:display_text]]`), checked when
   # the manifest compiles and enforced by ash_rpc's field selection.
   use ExUnit.Case, async: false
-  import AshTypescript.Test.TestHelpers, only: [parse_selection: 2]
 
   @moduletag :ash_typescript
 
@@ -208,77 +207,6 @@ defmodule AshTypescript.Rpc.UnionLoadRestrictionsTest do
                ~s(  relatedTexts: { __type: "ComplexCalculation"; ) <>
                  "__returnType: Array<ListUnionPostsDenyTextsSchemaRelatedTexts> | null; " <>
                  "__args: { limit?: number | null }; };\n"
-    end
-  end
-
-  describe "the runtime" do
-    test "a denied member field is load_denied through the member" do
-      assert {:error, {:load_denied, [[:content, :text, :display_text]]}} =
-               parse_selection("list_todos_deny_union_member", [
-                 "id",
-                 %{"content" => [%{"text" => ["displayText"]}]}
-               ])
-    end
-
-    test "other fields and members stay selectable under a denied member field" do
-      assert {:ok, request} =
-               parse_selection("list_todos_deny_union_member", [
-                 "id",
-                 %{"content" => [%{"text" => ["text", "isFormatted"]}, "note"]}
-               ])
-
-      assert {:content, [text: [:is_formatted]]} in request.load
-    end
-
-    test "the allowed member field is selectable" do
-      assert {:ok, request} =
-               parse_selection("list_todos_allow_union_member", [
-                 "id",
-                 %{"content" => [%{"text" => ["displayText"]}, "note"]}
-               ])
-
-      assert {:content, [text: [:display_text]]} in request.load
-    end
-
-    test "another field of the member is load_not_allowed" do
-      assert {:error, {:load_not_allowed, [[:content, :text, :is_formatted]]}} =
-               parse_selection("list_todos_allow_union_member", [
-                 "id",
-                 %{"content" => [%{"text" => ["isFormatted"]}]}
-               ])
-    end
-
-    test "a field of another member is load_not_allowed" do
-      assert {:error, {:load_not_allowed, [[:content, :checklist, :total_items]]}} =
-               parse_selection("list_todos_allow_union_member", [
-                 "id",
-                 %{"content" => [%{"checklist" => ["title", "totalItems"]}]}
-               ])
-    end
-
-    test "an array of unions is denied through the member" do
-      assert {:error, {:load_denied, [[:blocks, :text, :display_text]]}} =
-               parse_selection("list_todos_deny_block_member", [
-                 "id",
-                 %{"blocks" => [%{"text" => ["displayText"]}]}
-               ])
-
-      assert {:ok, _request} =
-               parse_selection("list_todos_deny_block_member", [
-                 "id",
-                 %{"blocks" => [%{"text" => ["text"]}, "note"]}
-               ])
-    end
-
-    test "run_action answers a denied member field with a load_denied error" do
-      result =
-        AshRpc.run_action(AshTypescript.RpcProfile, %Plug.Conn{}, %{
-          "action" => "list_todos_deny_union_member",
-          "fields" => ["id", %{"content" => [%{"text" => ["displayText"]}]}]
-        })
-
-      assert %{"success" => false, "errors" => [error | _]} = result
-      assert error["type"] == "load_denied"
     end
   end
 

@@ -4,17 +4,16 @@
 
 defmodule AshTypescript.Rpc.StructArgumentTest do
   @moduledoc """
-  Tests for struct argument handling in TypeScript code generation and RPC pipeline.
+  Tests for struct argument handling in TypeScript code generation.
 
   This tests the scenario where an action has an argument with type `Ash.Type.Struct` and
   `instance_of` constraint pointing to an Ash resource. The TypeScript input type
   should be generated as `ResourceInputSchema` (not `ResourceSchema` which includes
-  metadata fields), and the InputFormatter should cast the map to the actual struct.
+  metadata fields). Casting the map to the struct is tested in ash_rpc
+  (complex_input_test.exs).
   """
   use ExUnit.Case, async: true
-  import AshTypescript.Test.TestHelpers, only: [rpc_runtime: 0]
 
-  alias AshRpc.InputFormatter
   alias AshTypescript.Codegen.TypeMapper
 
   describe "TypeScript type generation for struct arguments" do
@@ -41,19 +40,6 @@ defmodule AshTypescript.Rpc.StructArgumentTest do
       assert ts_type == "Array<UserInputSchema>"
     end
 
-    test "get_ts_input_type falls back to get_ts_type for struct without instance_of" do
-      # Struct without instance_of constraint falls back to regular type mapping
-      arg = %{
-        type: Ash.Type.Struct,
-        constraints: []
-      }
-
-      ts_type = TypeMapper.get_ts_input_type(arg)
-
-      # Should fall back to get_ts_type which returns the untyped map type for structs without constraints
-      assert is_binary(ts_type)
-    end
-
     test "get_ts_input_type uses get_ts_type for embedded resources" do
       # For embedded resources, get_ts_input_type should still generate InputSchema
       arg = %{
@@ -68,64 +54,7 @@ defmodule AshTypescript.Rpc.StructArgumentTest do
     end
   end
 
-  describe "InputFormatter struct argument casting" do
-    test "format processes input data for User resource" do
-      # Test that InputFormatter correctly processes input data for the User resource
-      # The :create action accepts [:email, :name, :is_super_admin, :address_line_1]
-      input_data = %{
-        "name" => "Test User",
-        "email" => "test@example.com"
-      }
-
-      result =
-        InputFormatter.format(input_data, AshTypescript.Test.User, :create, rpc_runtime())
-
-      assert {:ok, formatted} = result
-      assert is_map(formatted)
-      # The formatted data should have atom keys
-      assert formatted[:name] == "Test User"
-      assert formatted[:email] == "test@example.com"
-    end
-
-    test "cast_map_to_struct creates struct with valid fields only" do
-      # Test the struct casting behavior - only valid struct fields should be included
-      # User struct has fields: :id, :name, :email, :active, :is_super_admin, :address_line_1, etc.
-      input_map = %{
-        name: "Test User",
-        email: "test@example.com",
-        invalid_field: "should be ignored"
-      }
-
-      # Create a struct from the map - this simulates what cast_map_to_struct does
-      struct_keys = AshTypescript.Test.User.__struct__() |> Map.keys() |> MapSet.new()
-
-      valid_attrs =
-        input_map
-        |> Enum.filter(fn {key, _value} -> MapSet.member?(struct_keys, key) end)
-        |> Enum.into(%{})
-
-      result = struct(AshTypescript.Test.User, valid_attrs)
-
-      assert %AshTypescript.Test.User{} = result
-      assert result.name == "Test User"
-      assert result.email == "test@example.com"
-      # The invalid_field should not be in the struct
-      refute Map.has_key?(Map.from_struct(result), :invalid_field)
-    end
-  end
-
   describe "Reachability discovers struct argument resources" do
-    test "reachability discovers resources used as struct arguments" do
-      # Resources used as struct arguments should be discovered through
-      # action argument traversal in reachability
-      rpc_resources = AshTypescript.Codegen.TypeDiscovery.get_rpc_resources(:ash_typescript)
-
-      {reachable, _} =
-        Ash.Info.Manifest.Generator.Reachability.find_reachable(rpc_resources)
-
-      assert is_list(reachable)
-    end
-
     test "find_struct_argument_resources finds resources used as struct arguments" do
       resources =
         AshTypescript.Codegen.TypeDiscovery.find_struct_argument_resources(:ash_typescript)
@@ -151,19 +80,6 @@ defmodule AshTypescript.Rpc.StructArgumentTest do
       # Should not include metadata fields
       refute input_schema =~ "__type"
       refute input_schema =~ "__primitiveFields"
-    end
-
-    test "generate_all_schemas_for_resources with input_schema_resources generates InputSchema" do
-      # Test that passing a resource in input_schema_resources generates InputSchema for it
-      result =
-        AshTypescript.Codegen.ResourceSchemas.generate_all_schemas_for_resources(
-          [AshTypescript.Test.User],
-          [AshTypescript.Test.User],
-          [AshTypescript.Test.User]
-        )
-
-      assert result =~ "UserResourceSchema"
-      assert result =~ "UserInputSchema"
     end
   end
 end

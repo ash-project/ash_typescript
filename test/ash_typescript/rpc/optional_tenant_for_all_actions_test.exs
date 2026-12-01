@@ -10,7 +10,6 @@ defmodule AshTypescript.Rpc.OptionalTenantForAllActionsTest do
   regardless of action type (read, create, update, destroy).
   """
   use ExUnit.Case
-  import AshTypescript.Test.TestHelpers, only: [rpc_runtime: 0]
 
   @moduletag :ash_typescript
 
@@ -124,39 +123,6 @@ defmodule AshTypescript.Rpc.OptionalTenantForAllActionsTest do
       assert ts_output =~
                ~r/listTodosChannel[\s\S]*?\.\.\.\(config\.tenant\s*!==\s*undefined\s*&&\s*\{\s*tenant:\s*config\.tenant\s*\}\)/,
              "Channel function should conditionally include tenant in payload"
-    end
-  end
-
-  describe "optional tenant - pipeline behavior" do
-    alias AshRpc.Pipeline
-
-    test "tenant from params is used when provided for non-multitenancy resource" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "tenant" => "org_123"
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.tenant == "org_123"
-    end
-
-    test "tenant is nil when not provided for non-multitenancy resource" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.tenant == nil
     end
   end
 end

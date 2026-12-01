@@ -4,9 +4,7 @@
 
 defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   use ExUnit.Case
-  import AshTypescript.Test.TestHelpers, only: [rpc_runtime: 0]
 
-  alias AshRpc.Pipeline
   alias AshTypescript.Codegen.{FilterTypes, SortTypes}
 
   @moduletag :ash_typescript
@@ -172,70 +170,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   end
 
   # ──────────────────────────────────────────────────
-  # Pipeline — list sort input
-  # ──────────────────────────────────────────────────
-
-  describe "pipeline parse_request with list sort" do
-    test "list sort is joined and formatted" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "sort" => ["-createdAt", "+title"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.sort == "-created_at,+title"
-    end
-
-    test "single-element list sort" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "sort" => ["--dueDate"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.sort == "--due_date"
-    end
-
-    test "list sort errors when enable_sort?: false" do
-      params = %{
-        "action" => "list_todos_no_sort",
-        "fields" => ["id", "title"],
-        "sort" => ["-createdAt", "+title"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:error, {:sort_not_supported, :top_level, :disabled}} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-    end
-
-    test "string sort still works" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "sort" => "-createdAt,+title"
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.sort == "-created_at,+title"
-    end
-  end
-
-  # ──────────────────────────────────────────────────
   # isNil filter operator
   # ──────────────────────────────────────────────────
 
@@ -326,63 +260,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
     end
   end
 
-  describe "isNil filter in pipeline" do
-    test "isNil filter is passed through correctly" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"dueDate" => %{"isNil" => true}}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.filter == %{due_date: %{is_nil: true}}
-    end
-
-    test "isNil false value is passed through" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"dueDate" => %{"isNil" => false}}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.filter == %{due_date: %{is_nil: false}}
-    end
-
-    test "isNil combined with other operators" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{
-          "and" => [
-            %{"dueDate" => %{"isNil" => false}},
-            %{"completed" => %{"eq" => false}}
-          ]
-        }
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.filter == %{
-               and: [
-                 %{due_date: %{is_nil: false}},
-                 %{completed: %{eq: false}}
-               ]
-             }
-    end
-  end
-
   # ──────────────────────────────────────────────────
   # Generic config interfaces
   # ──────────────────────────────────────────────────
@@ -423,69 +300,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   # ──────────────────────────────────────────────────
   # Combined scenarios
   # ──────────────────────────────────────────────────
-
-  describe "combined sort + filter + pagination" do
-    test "all three work together with list sort" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{
-          "completed" => %{"eq" => false},
-          "dueDate" => %{"isNil" => false}
-        },
-        "sort" => ["--dueDate", "+title"],
-        "page" => %{"limit" => 20, "offset" => 0}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.filter == %{
-               completed: %{eq: false},
-               due_date: %{is_nil: false}
-             }
-
-      assert request.sort == "--due_date,+title"
-      assert request.pagination == %{limit: 20, offset: 0}
-    end
-
-    test "filter with isNil + string sort + keyset pagination" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"description" => %{"isNil" => true}},
-        "sort" => "-createdAt",
-        "page" => %{"limit" => 10, "after" => "cursor123"}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.filter == %{description: %{is_nil: true}}
-      assert request.sort == "-created_at"
-      assert request.pagination == %{limit: 10, after: "cursor123"}
-    end
-
-    test "list sort with filter disabled" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "sort" => ["++priority", "-createdAt"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} =
-               Pipeline.parse_request(rpc_runtime(), AshRpc.Context.from_source(conn), params)
-
-      assert request.filter == nil
-      assert request.sort == "++priority,-created_at"
-    end
-  end
 
   # ──────────────────────────────────────────────────
   # Filter field as const arrays

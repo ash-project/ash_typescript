@@ -7,14 +7,13 @@ defmodule AshTypescript.Test.TestHelpers do
   Common test helpers and utilities for AshTypescript test suite.
 
   This module provides reusable functions for:
-  - Phoenix.Conn setup for RPC testing
-  - Common test data creation through RPC actions (users, todos, content)
-  - Common assertion patterns
+  - Phoenix.Conn and runtime setup for RPC testing
+  - Snapshotting and restoring application config
+  - The comments the typed-query tests run against
   """
 
   import Phoenix.ConnTest
   import Plug.Conn
-  import ExUnit.Assertions
 
   @doc """
   Creates a properly configured Plug.Conn for RPC testing.
@@ -47,140 +46,6 @@ defmodule AshTypescript.Test.TestHelpers do
       AshRpc.Context.from_source(%Plug.Conn{}),
       %{"action" => action, "fields" => fields}
     )
-  end
-
-  @doc """
-  Creates a test user through the `create_user` RPC action.
-
-  Options:
-  - `:name` - User name (default: "Test User")
-  - `:email` - User email (default: "test@example.com")
-  - `:fields` - Fields to return (default: ["id", "name", "email"])
-
-  Returns the created user data.
-  """
-  def create_test_user(conn, opts \\ []) when is_struct(conn) do
-    opts =
-      Keyword.merge(
-        [name: "Test User", email: "test@example.com", fields: ["id", "name", "email"]],
-        opts
-      )
-
-    create_user_via_rpc(conn, opts)
-  end
-
-  @doc """
-  Creates a test todo through the `create_todo` RPC action.
-
-  Options:
-  - `:title` - Todo title (default: "Test Todo")
-  - `:user_id` - User ID (required)
-  - `:completed` - Completion status (default: false)
-  - `:fields` - Fields to return (default: ["id", "title"])
-
-  Returns the created todo data.
-  """
-  def create_test_todo(conn, opts \\ []) when is_struct(conn) do
-    opts = Keyword.merge([title: "Test Todo", completed: false, fields: ["id", "title"]], opts)
-
-    unless opts[:user_id] do
-      raise ArgumentError, "user_id is required for creating test todos"
-    end
-
-    create_todo_via_rpc(conn, opts)
-  end
-
-  @doc """
-  Creates a user and a todo of theirs through RPC actions.
-
-  Options:
-  - `:user_name` - User name (default: "Test User")
-  - `:user_email` - User email (default: "test@example.com")
-  - `:todo_title` - Todo title (default: "Test Todo")
-  - `:todo_completed` - Todo completion status (default: false)
-
-  Returns `{user, todo}` tuple.
-  """
-  def create_test_scenario(conn, opts \\ []) when is_struct(conn) do
-    opts =
-      Keyword.merge(
-        [
-          user_name: "Test User",
-          user_email: "test@example.com",
-          todo_title: "Test Todo",
-          todo_completed: false
-        ],
-        opts
-      )
-
-    user = create_test_user(conn, name: opts[:user_name], email: opts[:user_email])
-
-    todo =
-      create_test_todo(conn,
-        title: opts[:todo_title],
-        completed: opts[:todo_completed],
-        user_id: user["id"]
-      )
-
-    {user, todo}
-  end
-
-  @doc """
-  Creates a test content item with an article through the `create_content` RPC action.
-
-  Options:
-  - `:title` - Content title (default: "Test Content")
-  - `:user_id` - User ID (author) (required)
-  - `:thumbnail_url` - Thumbnail URL (default: "https://example.com/thumb.jpg")
-  - `:thumbnail_alt` - Thumbnail alt text (default: "Thumbnail")
-  - `:published_at` - Published timestamp (default: nil)
-  - `:category` - Content category (default: :nutrition)
-  - `:article_hero_image_url` - Article hero image URL (default: "https://example.com/hero.jpg")
-  - `:article_hero_image_alt` - Article hero image alt text (default: "Hero Image")
-  - `:article_summary` - Article summary (default: "Test summary")
-  - `:article_body` - Article body (default: "Test body content")
-  - `:fields` - Fields to return (default: ["id", "title"])
-
-  Returns the created content data.
-  """
-  def create_test_content(conn, opts \\ []) when is_struct(conn) do
-    opts =
-      Keyword.merge(
-        [
-          title: "Test Content",
-          thumbnail_url: "https://example.com/thumb.jpg",
-          thumbnail_alt: "Thumbnail",
-          published_at: nil,
-          category: :nutrition,
-          article_hero_image_url: "https://example.com/hero.jpg",
-          article_hero_image_alt: "Hero Image",
-          article_summary: "Test summary",
-          article_body: "Test body content",
-          fields: ["id", "title"]
-        ],
-        opts
-      )
-
-    unless opts[:user_id] do
-      raise ArgumentError, "user_id is required for creating test content"
-    end
-
-    create_content_via_rpc(conn, opts)
-  end
-
-  @doc """
-  Validates that an RPC action result has the expected success structure.
-
-  Args:
-  - `result` - RPC action result
-  - `expected_data_check` - Optional function to validate the data (default: &is_map/1)
-
-  Returns the data portion of the result.
-  """
-  def assert_rpc_success(result, expected_data_check \\ &is_map/1) do
-    assert %{"success" => true, "data" => data} = result
-    assert expected_data_check.(data), "Data validation failed for: #{inspect(data)}"
-    data
   end
 
   @rpc_hook_config_keys [
@@ -238,80 +103,6 @@ defmodule AshTypescript.Test.TestHelpers do
     end)
 
     :ok
-  end
-
-  # Private helper functions
-
-  defp create_user_via_rpc(conn, opts) do
-    user_params = %{
-      "action" => "create_user",
-      "fields" => opts[:fields],
-      "input" => %{
-        "name" => opts[:name],
-        "email" => opts[:email]
-      }
-    }
-
-    result = AshRpc.run_action(AshTypescript.RpcProfile, conn, user_params)
-    assert_rpc_success(result)
-  end
-
-  defp create_todo_via_rpc(conn, opts) do
-    # Build base input
-    input = %{
-      "title" => opts[:title],
-      "autoComplete" => opts[:completed],
-      "userId" => opts[:user_id]
-    }
-
-    # Add any additional input fields (like custom_data)
-    input =
-      if opts[:custom_data], do: Map.put(input, "customData", opts[:custom_data]), else: input
-
-    todo_params = %{
-      "action" => "create_todo",
-      "fields" => opts[:fields],
-      "input" => input
-    }
-
-    result = AshRpc.run_action(AshTypescript.RpcProfile, conn, todo_params)
-    assert_rpc_success(result)
-  end
-
-  defp create_content_via_rpc(conn, opts) do
-    # Build article input - nested keys are the article's client names, which
-    # RPC maps back to attribute names before manage_relationship sees them
-    article_input = %{
-      "heroImageUrl" => opts[:article_hero_image_url],
-      "heroImageAlt" => opts[:article_hero_image_alt],
-      "summary" => opts[:article_summary],
-      "body" => opts[:article_body]
-    }
-
-    # Build content input - use camelCase for top-level fields
-    input = %{
-      "type" => "article",
-      "title" => opts[:title],
-      "thumbnailUrl" => opts[:thumbnail_url],
-      "thumbnailAlt" => opts[:thumbnail_alt],
-      "category" => to_string(opts[:category]),
-      "userId" => opts[:user_id],
-      "item" => article_input
-    }
-
-    input =
-      if opts[:published_at],
-        do: Map.put(input, "publishedAt", opts[:published_at]),
-        else: input
-
-    content_params = %{
-      "action" => "create_content",
-      "fields" => opts[:fields],
-      "input" => input
-    }
-
-    result = AshRpc.run_action(AshTypescript.RpcProfile, conn, content_params)
-    assert_rpc_success(result)
   end
 
   @doc """
