@@ -11,15 +11,27 @@ if Code.ensure_loaded?(Igniter) do
 
     ## Options
 
+    Each option left out is asked for interactively where it applies; with
+    `--yes`, the defaults are used instead (no framework, esbuild, npm, no
+    Inertia).
+
     * `--framework` - The frontend framework to use (react, vue, svelte, solid).
-      If omitted, you'll be prompted to choose interactively.
+      If omitted, you'll be prompted to choose one, or none (TypeScript RPC only).
 
-    * `--bundler` - The bundler to use (esbuild, vite). Default: esbuild.
+    * `--bundler` - The bundler to use (esbuild, vite). Default: esbuild. Only
+      used with a framework, and only asked for then.
+      Vite is set up by `phoenix_vite`, which the installer only adds when
+      `--bundler vite` is given here; choosing Vite at the prompt in a project
+      without `phoenix_vite` stops the install and asks you to rerun with the flag.
 
-    * `--bun` - Use Bun instead of npm for package management.
+    * `--bun` - Use Bun instead of npm for package management. If omitted,
+      you'll be asked when a framework is set up with esbuild (the only setup
+      that runs package installs).
 
     * `--inertia` - Install with Inertia.js support for SSR.
-      Requires a framework other than solid and `--bundler esbuild`.
+      Requires a framework other than solid and `--bundler esbuild`; any other
+      combination stops the install with an error. If omitted, you'll be asked
+      when the framework and bundler support it.
 
     ## Examples
 
@@ -45,7 +57,9 @@ if Code.ensure_loaded?(Igniter) do
         group: :ash,
         installs: installs,
         schema: [framework: :string, bundler: :string, bun: :boolean, inertia: :boolean],
-        defaults: [framework: nil, bundler: nil, bun: false, inertia: false],
+        # No defaults for `bun` and `inertia`: Igniter merges defaults into the
+        # options, and an unset flag is what makes the installer ask.
+        defaults: [framework: nil, bundler: nil],
         composes: [],
         extra_args?: true
       }
@@ -66,14 +80,25 @@ if Code.ensure_loaded?(Igniter) do
       # Resolve options: CLI flags take precedence, otherwise prompt interactively
       framework = resolve_framework(igniter, yes?)
       bundler = resolve_bundler(igniter, framework, yes?)
-      use_bun = resolve_package_manager(igniter, yes?)
+      use_bun = resolve_package_manager(igniter, framework, bundler, yes?)
       use_inertia = resolve_inertia(igniter, framework, bundler, yes?)
 
-      # Validate
-      igniter = Framework.validate_framework(igniter, framework)
-      igniter = Framework.validate_bundler(igniter, bundler)
-      igniter = validate_inertia_constraints(igniter, framework, bundler, use_inertia)
+      validated =
+        igniter
+        |> Framework.validate_framework(framework)
+        |> Framework.validate_bundler(bundler)
+        |> validate_inertia_constraints(framework, bundler, use_inertia)
+        |> validate_vite_setup(framework, bundler)
 
+      # An unsupported option stops the install before anything is set up.
+      if length(validated.issues) > length(igniter.issues) do
+        validated
+      else
+        install(igniter, app_name, web_module, framework, bundler, use_bun, use_inertia)
+      end
+    end
+
+    defp install(igniter, app_name, web_module, framework, bundler, use_bun, use_inertia) do
       # Core setup (always runs)
       # Note: phoenix_vite is installed via `installs` in info/2 when --bundler vite
       igniter =
@@ -154,18 +179,28 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
-    defp resolve_package_manager(igniter, yes?) do
+    # Bun only runs the esbuild setup's installs, so it's only asked for there.
+    defp resolve_package_manager(igniter, framework, bundler, yes?) do
       case Keyword.get(igniter.args.options, :bun) do
         nil ->
-          if yes?, do: false, else: Igniter.Util.IO.yes?("Use Bun instead of npm?")
+          if yes? or is_nil(framework) or bundler != "esbuild",
+            do: false,
+            else: Igniter.Util.IO.yes?("Use Bun instead of npm?")
 
         value ->
           value
       end
     end
 
+    # An explicit `--inertia` is kept, so `validate_inertia_constraints/4` can
+    # report a combination it doesn't support; it's only asked for where it applies.
     defp resolve_inertia(igniter, framework, bundler, yes?) do
+      inertia = Keyword.get(igniter.args.options, :inertia)
+
       cond do
+        inertia == true ->
+          true
+
         is_nil(framework) ->
           false
 
@@ -175,8 +210,8 @@ if Code.ensure_loaded?(Igniter) do
         bundler == "vite" ->
           false
 
-        Keyword.get(igniter.args.options, :inertia) != nil ->
-          Keyword.get(igniter.args.options, :inertia)
+        inertia != nil ->
+          inertia
 
         yes? ->
           false
@@ -201,6 +236,23 @@ if Code.ensure_loaded?(Igniter) do
           igniter
       end
     end
+
+    # phoenix_vite is added by `installs` in `info/2`, which only sees the command
+    # line, so a Vite chosen at the prompt finds no `assets/vite.config.mjs`.
+    defp validate_vite_setup(igniter, framework, "vite") do
+      if Igniter.exists?(igniter, "assets/vite.config.mjs") do
+        igniter
+      else
+        Igniter.add_issue(
+          igniter,
+          "Vite needs phoenix_vite, which the installer only adds when the bundler is " <>
+            "given on the command line. Rerun with " <>
+            "`mix igniter.install ash_typescript --framework #{framework} --bundler vite`."
+        )
+      end
+    end
+
+    defp validate_vite_setup(igniter, _framework, _bundler), do: igniter
 
     # -- Framework dispatch --
 

@@ -177,6 +177,141 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
     refute source =~ "json("
   end
 
+  # What phoenix_vite's installer creates; `compose_task` doesn't run the
+  # `installs` of `info/2`, so a Vite install in a test brings its own.
+  @vite_config """
+  import { defineConfig } from 'vite'
+
+  export default defineConfig({
+    plugins: [
+    ],
+  })
+  """
+
+  defp install(argv, files \\ %{}),
+    do: Igniter.compose_task(phx_test_project(files: files), "ash_typescript.install", argv)
+
+  describe "--bundler vite" do
+    test "without phoenix_vite's config tells the user to rerun with the flag" do
+      igniter = install(["--yes", "--framework", "react", "--bundler", "vite"])
+
+      assert igniter.issues == [
+               "Vite needs phoenix_vite, which the installer only adds when the bundler is " <>
+                 "given on the command line. Rerun with " <>
+                 "`mix igniter.install ash_typescript --framework react --bundler vite`."
+             ]
+
+      refute_creates(igniter, "lib/test_web/controllers/ash_typescript_rpc_controller.ex")
+    end
+
+    test "with phoenix_vite's config adds the framework's plugin" do
+      igniter =
+        install(["--yes", "--framework", "react", "--bundler", "vite"], %{
+          "assets/vite.config.mjs" => @vite_config
+        })
+
+      assert igniter.issues == []
+
+      assert igniter.rewrite
+             |> Rewrite.source!("assets/vite.config.mjs")
+             |> Rewrite.Source.get(:content) =~ "react()"
+    end
+  end
+
+  describe "--inertia" do
+    test "without a framework reports that Inertia needs one and sets nothing up" do
+      igniter = install(["--yes", "--inertia"])
+
+      assert igniter.issues == ["Inertia requires a framework to be specified."]
+      refute_creates(igniter, "lib/test_web/controllers/ash_typescript_rpc_controller.ex")
+    end
+
+    test "with solid reports that Solid is not supported" do
+      igniter = install(["--yes", "--framework", "solid", "--inertia"])
+
+      assert igniter.issues == ["Solid is not currently supported with Inertia."]
+    end
+
+    test "with vite reports that Inertia needs esbuild" do
+      igniter =
+        install(["--yes", "--framework", "react", "--bundler", "vite", "--inertia"], %{
+          "assets/vite.config.mjs" => @vite_config
+        })
+
+      assert igniter.issues == ["Inertia currently only supports esbuild."]
+    end
+
+    test "with a supported framework and esbuild sets up Inertia" do
+      igniter = install(["--yes", "--framework", "react", "--inertia"])
+
+      assert igniter.issues == []
+      assert_creates(igniter, "assets/js/ssr.tsx")
+    end
+
+    test "is not asked for without the flag where it can't apply" do
+      for argv <- [
+            ["--yes"],
+            ["--yes", "--framework", "solid"],
+            ["--yes", "--framework", "react", "--bundler", "vite"]
+          ] do
+        igniter = install(argv, %{"assets/vite.config.mjs" => @vite_config})
+        assert igniter.issues == [], inspect(argv)
+      end
+    end
+  end
+
+  describe "prompts" do
+    setup do
+      shell = Mix.shell()
+      Mix.shell(Mix.Shell.Process)
+      on_exit(fn -> Mix.shell(shell) end)
+    end
+
+    test "without --bun and --inertia asks for both" do
+      send(self(), {:mix_shell_input, :prompt, "n"})
+      send(self(), {:mix_shell_input, :prompt, "y"})
+
+      igniter = install(["--framework", "react", "--bundler", "esbuild"])
+
+      assert_received {:mix_shell, :prompt, ["Use Bun instead of npm? [Y/n]"]}
+      assert_received {:mix_shell, :prompt, ["Use Inertia.js for server-side rendering? [Y/n]"]}
+      assert igniter.issues == []
+      assert_creates(igniter, "assets/js/ssr.tsx")
+    end
+
+    test "with solid asks for Bun but not for Inertia" do
+      send(self(), {:mix_shell_input, :prompt, "n"})
+
+      igniter = install(["--framework", "solid", "--bundler", "esbuild"])
+
+      assert igniter.issues == []
+      assert_received {:mix_shell, :prompt, ["Use Bun instead of npm? [Y/n]"]}
+      refute_received {:mix_shell, :prompt, _}
+    end
+
+    test "with vite asks for neither Bun nor Inertia" do
+      igniter =
+        install(["--framework", "react", "--bundler", "vite"], %{
+          "assets/vite.config.mjs" => @vite_config
+        })
+
+      assert igniter.issues == []
+      refute_received {:mix_shell, :prompt, _}
+    end
+
+    test "without a framework asks for neither Bun nor Inertia" do
+      # Enter picks the framework prompt's default, "None".
+      send(self(), {:mix_shell_input, :prompt, ""})
+
+      igniter = install([])
+
+      assert igniter.issues == []
+      assert_received {:mix_shell, :prompt, [framework_prompt]}
+      assert framework_prompt =~ "framework"
+      refute_received {:mix_shell, :prompt, _}
+    end
+  end
+
   defp generated_controller do
     test_project()
     |> Igniter.compose_task("ash_typescript.install", ["--yes"])
