@@ -1004,7 +1004,7 @@ These are built-in declarations now. See
 | `AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection.get_action!/2` | `Ash.Info.Manifest.get_action(Ash.Info.Manifest.action_lookup(manifest), resource, action)` (`nil` on a miss instead of raising) |
 | `ActionIntrospection.format_input_name/4,5`, `accepted_attribute?/3` | none (ash_rpc reports input name collisions) |
 | `AshTypescript.Helpers.camel_to_snake_case/1`, `formatted_args_field/0` | none |
-| `AshTypescript.Rpc.output_field_formatter/0` | `AshTypescript.output_field_formatter/0` |
+| `AshTypescript.Rpc.output_field_formatter/0` | the `output_field_formatter` config key ([Configuration](../reference/configuration.md#quick-reference)), fixed when the manifest compiles |
 | `AshTypescript.Rpc.Codegen.RpcConfigCollector.entrypoint_for/2` | the wire `AshRpc.Entrypoint`, from `AshRpc.Manifest.entrypoint_lookup/1` |
 | `AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes.get_exposed_metadata_fields/2` | `AshRpc.Introspection.get_exposed_metadata_fields/2` |
 

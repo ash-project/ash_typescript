@@ -155,12 +155,10 @@ defmodule AshTypescript.MixProject do
         "CHANGELOG.md",
         "documentation/upgrading/upgrading-to-0.20.md"
       ],
-      # Internal modules and functions (`AshTypescript` itself is hidden) that
-      # module docs name on purpose: shown as code, not linked.
+      # Internal modules and functions that module docs name on purpose:
+      # shown as code, not linked.
       skip_code_autolink_to: [
-        "AshTypescript.manifest/0",
         "AshTypescript.resource_lookup/0",
-        "AshTypescript.with_manifest/2",
         "AshTypescript.Codegen.ClientNames",
         "AshTypescript.CustomTypes.check_alias_names/2",
         "AshTypescript.CustomTypes.check_renamed_callbacks/1",
