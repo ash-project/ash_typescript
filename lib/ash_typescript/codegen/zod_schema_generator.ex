@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.ZodSchemaGenerator do
-  @moduledoc """
-  Generates Zod validation schemas for Ash resources and actions.
-
-  This module is a thin formatter adapter over `AshTypescript.Codegen.SchemaCore`.
-  It implements `AshTypescript.Codegen.SchemaFormatter` with Zod-specific output
-  syntax (method chaining, `z.enum`, `.optional()`, etc.).
-  """
+  @moduledoc false
+  # Generates Zod validation schemas for Ash resources and actions.
+  #
+  # This module is a thin formatter adapter over `AshTypescript.Codegen.SchemaCore`.
+  # It implements `AshTypescript.Codegen.SchemaFormatter` with Zod-specific output
+  # syntax (method chaining, `z.enum`, `.optional()`, etc.).
 
   @behaviour AshTypescript.Codegen.SchemaFormatter
 

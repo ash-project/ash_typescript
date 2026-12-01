@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.HttpRenderer do
-  @moduledoc """
-  Renders HTTP-specific TypeScript functions (Promise-based, fetch).
-
-  Takes the function "shape" from FunctionCore and renders it as an
-  HTTP function using executeActionRpcRequest.
-  """
+  @moduledoc false
+  # Renders HTTP-specific TypeScript functions (Promise-based, fetch).
+  #
+  # Takes the function "shape" from FunctionCore and renders it as an
+  # HTTP function using executeActionRpcRequest.
 
   import AshTypescript.Helpers
 

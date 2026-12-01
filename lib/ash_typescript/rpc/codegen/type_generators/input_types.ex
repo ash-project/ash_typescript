@@ -3,14 +3,13 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.InputTypes do
-  @moduledoc """
-  Generates TypeScript input types for RPC actions.
-
-  Input types describe the shape of data passed to RPC actions. With the
-  Ash.Info.Manifest unified `inputs` list (action arguments + accepted
-  attributes), all entries are handled uniformly here. Their client names are the
-  action's decorated expected input keys (`Codegen.ClientNames.action_input/3`).
-  """
+  @moduledoc false
+  # Generates TypeScript input types for RPC actions.
+  #
+  # Input types describe the shape of data passed to RPC actions. With the
+  # Ash.Info.Manifest unified `inputs` list (action arguments + accepted
+  # attributes), all entries are handled uniformly here. Their client names are the
+  # action's decorated expected input keys (`Codegen.ClientNames.action_input/3`).
 
   import AshTypescript.Codegen
 

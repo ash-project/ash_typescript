@@ -3,14 +3,13 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SharedTypesGenerator do
-  @moduledoc """
-  Generates the shared TypeScript types file (`ash_types.ts`).
-
-  Assembles type aliases, resource schemas, filter types, and utility types
-  into a single file that both the RPC and typed controller files import from
-  (`generate/1`). A project without RPC output gets only what its routes and
-  typed channels files reference (`generate_standalone/1`).
-  """
+  @moduledoc false
+  # Generates the shared TypeScript types file (`ash_types.ts`).
+  #
+  # Assembles type aliases, resource schemas, filter types, and utility types
+  # into a single file that both the RPC and typed controller files import from
+  # (`generate/1`). A project without RPC output gets only what its routes and
+  # typed channels files reference (`generate_standalone/1`).
 
   import AshTypescript.Codegen
   import AshTypescript.Codegen.FilterTypes

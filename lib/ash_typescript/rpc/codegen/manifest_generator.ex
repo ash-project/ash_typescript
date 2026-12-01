@@ -3,15 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
-  @moduledoc """
-  Generates a Markdown manifest of all RPC actions for discoverability.
-
-  The manifest provides an overview of all available RPC functions, their types,
-  and associated TypeScript artifacts (validation functions, Zod schemas, channel functions).
-
-  Supports grouping by namespace when namespaces are configured, and includes
-  detailed information like descriptions, deprecation notices, and related action references.
-  """
+  @moduledoc false
+  # Generates a Markdown manifest of all RPC actions and typed controller
+  # routes for discoverability.
+  #
+  # The manifest provides an overview of all available RPC functions, their types,
+  # and associated TypeScript artifacts (validation functions, Zod schemas, channel functions).
+  #
+  # Supports grouping by namespace when namespaces are configured, and includes
+  # detailed information like descriptions, deprecation notices, and related action references.
 
   @tc_mutation_methods [:post, :patch, :put, :delete]
 
@@ -22,7 +22,7 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
   alias AshTypescript.Rpc.Codegen.RpcConfigCollector
 
   @doc """
-  Generates a Markdown manifest of all RPC actions.
+  Generates a Markdown manifest of all RPC actions and typed controller routes.
 
   Returns a string containing the complete manifest in Markdown format.
 

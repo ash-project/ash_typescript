@@ -3,16 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
-  @moduledoc """
-  Generates static TypeScript code for typed controller routes.
-
-  This includes:
-  - Import statements (Zod, custom imports)
-  - Hook context type definitions
-  - TypedControllerConfig interface
-  - TypedControllerResponse type (for routes declaring `returns`)
-  - executeTypedControllerRequest helper function
-  """
+  @moduledoc false
+  # Generates static TypeScript code for typed controller routes.
+  #
+  # This includes:
+  # - Import statements (the configured custom imports)
+  # - Hook context type definitions
+  # - TypedControllerConfig interface
+  # - TypedControllerResponse type (for routes declaring `returns`)
+  # - executeTypedControllerRequest helper function
 
   import AshTypescript.Helpers
 
@@ -22,11 +21,14 @@ defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
   Generates all static TypeScript code for typed controller routes.
 
   Returns a string containing imports, config interface, and helper function.
-  Only generates content when `typed_controller_mode() == :full`.
+  Called only in `:full` mode (the caller checks `typed_controller_mode/0`).
 
   ## Options
 
-    * `:skip_zod` - When true, omits the Zod import (for split-file mode)
+    * `:skip_zod` - When true, omits the Zod import (the only caller always
+      passes it: validation schemas live in the schema files)
+    * `:base_path` - Base URL prefix; a non-empty one adds a `_basePath` constant
+    * `:output_file` - Output file path, for resolving the custom import paths
   """
   def generate_static_code(opts \\ []) do
     imports = generate_imports(opts)

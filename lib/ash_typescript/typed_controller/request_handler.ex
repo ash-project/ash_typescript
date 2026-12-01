@@ -51,6 +51,12 @@ defmodule AshTypescript.TypedController.RequestHandler do
   `message` keeps its `%{var}` placeholders and `vars` carries the values, as
   in RPC — interpolation is left to the client. All keys are run through the
   configured `output_field_formatter` before being sent.
+
+  A raised exception, or a handler that doesn't return a `%Plug.Conn{}`, is a
+  500 with one `internal_error`. Its message is "Internal server error" unless
+  `config :ash_typescript, typed_controller_show_raised_errors: true`. Every
+  error passes through `typed_controller_error_handler` when one is configured
+  (it can rewrite an error, or drop it by returning `nil`).
   """
 
   import Plug.Conn
@@ -66,11 +72,10 @@ defmodule AshTypescript.TypedController.RequestHandler do
 
   @reserved_keys ["_format", "action", "controller"]
 
-  @doc """
-  Handles a route request by resolving, formatting, casting and validating
-  arguments, then dispatching to the configured handler. `params` (Phoenix's
-  merged params) is not read: keys are resolved from the conn per source.
-  """
+  @doc false
+  # Handles a route request by resolving, formatting, casting and validating
+  # arguments, then dispatching to the configured handler. `params` (Phoenix's
+  # merged params) is not read: keys are resolved from the conn per source.
   def handle(conn, source_module, route_name, _params) do
     error_context = %{route: route_name, source_module: source_module}
     manifest = AshTypescript.manifest()

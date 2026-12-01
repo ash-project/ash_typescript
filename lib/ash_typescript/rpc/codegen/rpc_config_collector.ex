@@ -3,9 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.RpcConfigCollector do
-  @moduledoc """
-  Collects RPC configuration from domains including resources, actions, and typed queries.
-  """
+  @moduledoc false
+  # Collects RPC configuration from domains including resources, actions, and typed queries.
 
   @doc """
   Gets RPC action entrypoint configs for building the spec with extension-specific metadata.

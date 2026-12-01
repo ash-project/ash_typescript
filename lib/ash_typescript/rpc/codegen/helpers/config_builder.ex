@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
-  @moduledoc """
-  Builds TypeScript configuration field definitions for RPC functions.
-
-  Configuration fields define the parameters that can be passed to RPC functions,
-  including tenant, primary key, input, pagination, filters, and metadata fields.
-  """
+  @moduledoc false
+  # Builds TypeScript configuration field definitions for RPC functions.
+  #
+  # Configuration fields define the parameters that can be passed to RPC functions,
+  # including tenant, primary key, input, pagination, filters, and metadata fields.
 
   import AshTypescript.Helpers
 
@@ -112,16 +111,8 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
 
   A list of TypeScript field definition strings, or an empty list if pagination is not supported.
 
-  ## Examples
-
-      # Offset pagination only
-      ["  page?: {", "    limit?: number;", "    offset?: number;", "  };"]
-
-      # Keyset pagination only
-      ["  page?: {", "    limit?: number;", "    after?: string;", "    before?: string;", "  };"]
-
-      # Mixed pagination (both offset and keyset)
-      ["  page?: (", "    {", "      limit?: number;", "      offset?: number;", "    } | {", ...]
+  The `page` fields of the list actions in `test/ts/generated.ts` show the
+  output for each kind (offset, keyset, both).
   """
   def generate_pagination_config_fields(action) do
     supports_offset = ActionIntrospection.action_supports_offset_pagination?(action)

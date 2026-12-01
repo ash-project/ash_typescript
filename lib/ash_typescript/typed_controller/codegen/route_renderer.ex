@@ -3,22 +3,21 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
-  @moduledoc """
-  Generates TypeScript functions for typed controller routes.
-
-  - Every route generates a path helper function.
-  - Mutation routes (POST/PATCH/PUT/DELETE) generate typed action functions
-    with input types derived from route arguments.
-  - Routes declaring `returns` get an exported result type; their action
-    functions resolve to a `TypedControllerResponse` typed by it. GET routes
-    declaring `returns` also get a fetch function (see `Codegen.fetch_function?/1`).
-
-  Argument names and types come from the manifest route
-  (`route_info.manifest_route`): each `RouteArgument`'s `client_name` and
-  decorated `type`, so generated names match what the runtime resolves. The
-  router supplies paths, methods and path params; the DSL route
-  (`route_info.route`) supplies rendering-only options.
-  """
+  @moduledoc false
+  # Generates TypeScript functions for typed controller routes.
+  #
+  # - Every route generates a path helper function.
+  # - Mutation routes (POST/PATCH/PUT/DELETE) generate typed action functions
+  #   with input types derived from route arguments.
+  # - Routes declaring `returns` get an exported result type; their action
+  #   functions resolve to a `TypedControllerResponse` typed by it. GET routes
+  #   declaring `returns` also get a fetch function (see `Codegen.fetch_function?/1`).
+  #
+  # Argument names and types come from the manifest route
+  # (`route_info.manifest_route`): each `RouteArgument`'s `client_name` and
+  # decorated `type`, so generated names match what the runtime resolves. The
+  # router supplies paths, methods and path params; the DSL route
+  # (`route_info.route`) supplies rendering-only options.
 
   import AshTypescript.Helpers, only: [format_output_field: 1]
   import AshTypescript.Codegen.TypeMapper, only: [get_ts_input_type: 1]

@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries do
-  @moduledoc """
-  Generates TypeScript typed query types and field constants.
-
-  Typed queries provide compile-time type safety for server-side rendered data
-  and allow the same field selections to be used for client-side refetching.
-  """
+  @moduledoc false
+  # Generates TypeScript typed query types and field constants.
+  #
+  # Typed queries provide compile-time type safety for server-side rendered data
+  # and allow the same field selections to be used for client-side refetching.
 
   import AshTypescript.Codegen
   import AshTypescript.Helpers

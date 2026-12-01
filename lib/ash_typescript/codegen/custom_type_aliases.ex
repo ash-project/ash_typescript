@@ -3,37 +3,36 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.CustomTypeAliases do
-  @moduledoc """
-  TypeScript aliases for declared custom types (`manifest.types` definitions
-  with `AshRpc.Manifest.Custom.custom_type?/1`) and aliased field-bearing
-  NewTypes (TypedStructs and NewTypes over `:map`, `:keyword`, `:tuple` or
-  `:struct` that opt in: a field-less `map` entry or
-  `typescript_type_alias/0`).
-
-  Every definition with a decorated name gets an exported alias in the shared
-  types file, named by its `typescript` name
-  (`AshTypescript.Manifest.Custom.type_alias_names/1`); NewTypes that don't
-  opt in have none and stay inline everywhere:
-
-    * the plain alias (`Money`), every key present, nullable members typed
-      `T | null`: the shape the runtime sends. Route results, channel payloads
-      and the alias bodies themselves reference it;
-    * an input alias, referenced at input positions: the plain alias itself
-      when the definition's input rendering equals its plain rendering, else a
-      second alias named `<Name>Input` (`ThemeInput`) whose nullable members
-      are optional. A definition whose fields reach a non-embedded resource
-      (`reaches_resource?/1`) has none: its input uses render inline.
-
-  The bodies are rendered from the definition's own fields
-  (`TypeMapper.expand_plain/1`, `TypeMapper.expand_input/1`), so a definition
-  never maps to its own alias; nested aliased types reference their aliases.
-  Schema positions (resource schemas, field selection, generic action results)
-  keep their inline form.
-
-  Definitions are read from the configured manifest
-  (`AshTypescript.with_manifest/2` applies); the names were fixed when the
-  manifest was decorated.
-  """
+  @moduledoc false
+  # TypeScript aliases for declared custom types (`manifest.types` definitions
+  # with `AshRpc.Manifest.Custom.custom_type?/1`) and aliased field-bearing
+  # NewTypes (TypedStructs and NewTypes over `:map`, `:keyword`, `:tuple` or
+  # `:struct` that opt in: a field-less `map` entry or
+  # `typescript_type_alias/0`).
+  #
+  # Every definition with a decorated name gets an exported alias in the shared
+  # types file, named by its `typescript` name
+  # (`AshTypescript.Manifest.Custom.type_alias_names/1`); NewTypes that don't
+  # opt in have none and stay inline everywhere:
+  #
+  #   * the plain alias (`Money`), every key present, nullable members typed
+  #     `T | null`: the shape the runtime sends. Route results, channel payloads
+  #     and the alias bodies themselves reference it;
+  #   * an input alias, referenced at input positions: the plain alias itself
+  #     when the definition's input rendering equals its plain rendering, else a
+  #     second alias named `<Name>Input` (`ThemeInput`) whose nullable members
+  #     are optional. A definition whose fields reach a non-embedded resource
+  #     (`reaches_resource?/1`) has none: its input uses render inline.
+  #
+  # The bodies are rendered from the definition's own fields
+  # (`TypeMapper.expand_plain/1`, `TypeMapper.expand_input/1`), so a definition
+  # never maps to its own alias; nested aliased types reference their aliases.
+  # Schema positions (resource schemas, field selection, generic action results)
+  # keep their inline form.
+  #
+  # Definitions are read from the configured manifest
+  # (`AshTypescript.with_manifest/2` applies); the names were fixed when the
+  # manifest was decorated.
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.TypeMapper

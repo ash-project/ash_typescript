@@ -3,25 +3,24 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.LoadPaths do
-  @moduledoc """
-  The one walk over `allowed_loads` / `denied_loads` paths, over the manifest's
-  resource and type lookups.
-
-  `AshTypescript.Manifest.Verifiers.VerifyRpc` rejects the paths `invalid_paths/4`
-  returns, and `AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema`
-  renders each step `step/4` classifies, so the verifier accepts exactly the
-  paths the restricted schemas render.
-
-  A load path names, at each level, a public relationship, an attribute or
-  aggregate holding an embedded resource (or an array of one), a calculation
-  returning a resource, a union (an attribute, calculation or aggregate holding
-  an `Ash.Type.Union`, or an array of one, also behind a NewType), or a leaf:
-  any other aggregate or calculation, with nothing under it.
-
-  The level under a union names its members, as client field selection does
-  (`content: [text: [:display_text]]`): a member holding a resource (or an
-  array of one) descends into it, and a scalar member has nothing under it.
-  """
+  @moduledoc false
+  # The one walk over `allowed_loads` / `denied_loads` paths, over the manifest's
+  # resource and type lookups.
+  #
+  # `AshTypescript.Manifest.Verifiers.VerifyRpc` rejects the paths `invalid_paths/4`
+  # returns, and `AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema`
+  # renders each step `step/4` classifies, so the verifier accepts exactly the
+  # paths the restricted schemas render.
+  #
+  # A load path names, at each level, a public relationship, an attribute or
+  # aggregate holding an embedded resource (or an array of one), a calculation
+  # returning a resource, a union (an attribute, calculation or aggregate holding
+  # an `Ash.Type.Union`, or an array of one, also behind a NewType), or a leaf:
+  # any other aggregate or calculation, with nothing under it.
+  #
+  # The level under a union names its members, as client field selection does
+  # (`content: [text: [:display_text]]`): a member holding a resource (or an
+  # array of one) descends into it, and a scalar member has nothing under it.
 
   alias Ash.Info.Manifest
   alias Ash.Info.Manifest.Resource

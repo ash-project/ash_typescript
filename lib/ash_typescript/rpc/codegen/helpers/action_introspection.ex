@@ -3,17 +3,16 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection do
-  @moduledoc """
-  Provides helper functions for analyzing Ash actions.
-
-  This module contains utilities for determining action characteristics like:
-  - Pagination support (offset, keyset, required, countable)
-  - Input requirements
-  - Return type field selectability
-
-  The return type classification comes from ash_rpc
-  (`AshRpc.Introspection.compute_return_classification/2`).
-  """
+  @moduledoc false
+  # Provides helper functions for analyzing Ash actions.
+  #
+  # This module contains utilities for determining action characteristics like:
+  # - Pagination support (offset, keyset, required, countable)
+  # - Input requirements
+  # - Return type field selectability
+  #
+  # The return type classification comes from ash_rpc
+  # (`AshRpc.Introspection.compute_return_classification/2`).
 
   defdelegate action_supports_pagination?(action), to: AshRpc.Introspection
   defdelegate action_supports_offset_pagination?(action), to: AshRpc.Introspection

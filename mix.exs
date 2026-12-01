@@ -153,17 +153,16 @@ defmodule AshTypescript.MixProject do
       # These name removed and internal functions on purpose.
       skip_undefined_reference_warnings_on: [
         "CHANGELOG.md",
-        "documentation/upgrading/upgrading-to-0.20.md"
+        "documentation/upgrading/upgrading-to-0.20.md",
+        # Their specs name types of the internal AshTypescript.CustomTypes.
+        "t:AshTypescript.Manifest.Custom.type_custom/0",
+        "AshTypescript.Manifest.Custom.type_alias_names/1",
+        "AshTypescript.Manifest.Custom.custom_types/1"
       ],
       # Internal modules and functions that module docs name on purpose:
       # shown as code, not linked.
       skip_code_autolink_to: [
-        "AshTypescript.resource_lookup/0",
-        "AshTypescript.Codegen.ClientNames",
-        "AshTypescript.CustomTypes.check_alias_names/2",
-        "AshTypescript.CustomTypes.check_renamed_callbacks/1",
-        "AshTypescript.Manifest.PlainData",
-        "AshTypescript.Manifest.TypedRoutes"
+        "AshTypescript.Manifest.PlainData"
       ],
       logo: "logos/small-logo.png",
       extra_section: "GUIDES",

@@ -3,17 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen do
-  @moduledoc """
-  Main code generation module for TypeScript types and schemas from Ash resources.
-
-  This module serves as the primary entry point for code generation. It delegates
-  to specialized submodules in `AshTypescript.Codegen.*` for specific tasks:
-
-  - `TypeAliases` - Generates TypeScript type aliases for Ash types
-  - `ResourceSchemas` - Generates resource schemas (output and input)
-  - `TypeMapper` - Maps Ash types to TypeScript types
-  - `Helpers` - Shared utility functions
-  """
+  @moduledoc false
+  # Delegates a few codegen helpers (used by SharedTypesGenerator, FunctionCore,
+  # InputTypes and tests); the entry point is
+  # `AshTypescript.Codegen.Orchestrator.generate/2`. It delegates to:
+  #
+  # - `TypeAliases` - Generates TypeScript type aliases for Ash types
+  # - `ResourceSchemas` - Generates resource schemas (output and input)
+  # - `TypeMapper` - Maps Ash types to TypeScript types
+  # - `Helpers` - Shared utility functions
 
   alias AshTypescript.Codegen.{
     Helpers,

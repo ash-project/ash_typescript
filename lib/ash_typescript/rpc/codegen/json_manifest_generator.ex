@@ -3,23 +3,23 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
-  @moduledoc """
-  Generates a machine-readable JSON manifest of all RPC actions.
-
-  The JSON manifest provides structured metadata about every generated RPC function,
-  its types, pagination support, and variants. This enables third-party packages
-  (e.g., TanStack Query integrations) to introspect the generated API surface and
-  build typed wrappers without coupling to ash_typescript internals.
-
-  ## Schema version
-
-  The manifest includes a `version` field (currently `"1.1"`, semver) so
-  consumers can detect breaking changes to the manifest format.
-
-  1.1 adds a top-level `resources` object exposing per-relationship query
-  capabilities (pagination/filterable/sortable) for nested relationship
-  query options.
-  """
+  @moduledoc false
+  # Generates a machine-readable JSON manifest of all RPC actions and typed
+  # controller routes.
+  #
+  # The JSON manifest provides structured metadata about every generated RPC function,
+  # its types, pagination support, and variants. This enables third-party packages
+  # (e.g., TanStack Query integrations) to introspect the generated API surface and
+  # build typed wrappers without coupling to ash_typescript internals.
+  #
+  # ## Schema version
+  #
+  # The manifest includes a `version` field (currently `"1.1"`, semver) so
+  # consumers can detect breaking changes to the manifest format.
+  #
+  # 1.1 adds a top-level `resources` object exposing per-relationship query
+  # capabilities (pagination/filterable/sortable) for nested relationship
+  # query options.
 
   @manifest_version "1.1"
 
@@ -35,7 +35,8 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
   alias AshTypescript.Rpc.Codegen.RpcConfigCollector
 
   @doc """
-  Generates a JSON manifest of all RPC actions for the given OTP application.
+  Generates a JSON manifest of all RPC actions and typed controller routes
+  for the given OTP application.
 
   Returns a pretty-printed JSON string.
   """

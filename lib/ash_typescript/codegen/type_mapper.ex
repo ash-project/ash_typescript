@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.TypeMapper do
-  @moduledoc """
-  Maps Ash types to TypeScript types using unified type-driven dispatch.
-
-  This module provides a unified approach to type mapping with a single core
-  dispatcher (`map_type/3`) that handles both input and output directions.
-
-  An aliased scalar (`AshTypescript.Codegen.ScalarAliases`) renders as its
-  alias name at every position; `expand_scalar/2` gives its TypeScript.
-  """
+  @moduledoc false
+  # Maps Ash types to TypeScript types using unified type-driven dispatch.
+  #
+  # This module provides a unified approach to type mapping with a single core
+  # dispatcher (`map_type/3`) that handles both input and output directions.
+  #
+  # An aliased scalar (`AshTypescript.Codegen.ScalarAliases`) renders as its
+  # alias name at every position; `expand_scalar/2` gives its TypeScript.
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.ClientNames

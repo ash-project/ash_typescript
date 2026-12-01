@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.Helpers.EntrypointOptions do
-  @moduledoc """
-  The per-rpc_action options codegen uses, read from the `%AshRpc.Entrypoint{}`
-  the runtime uses (built by the `entrypoint` callback of
-  `AshTypescript.RpcMappingSource`), so the generated types follow what the
-  runtime does.
-
-  Codegen reads these options only through this module
-  (`test/ash_typescript/codegen_entrypoint_source_guard_test.exs`).
-  """
+  @moduledoc false
+  # The per-rpc_action options codegen uses, read from the `%AshRpc.Entrypoint{}`
+  # the runtime uses (built by the `entrypoint` callback of
+  # `AshTypescript.RpcMappingSource`), so the generated types follow what the
+  # runtime does.
+  #
+  # Codegen reads these options only through this module
+  # (`test/ash_typescript/codegen_entrypoint_source_guard_test.exs`).
 
   alias AshTypescript.Codegen.ClientNames
 

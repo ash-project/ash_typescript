@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Resource.Verifiers.VerifyUniqueTypeNames do
-  @moduledoc """
-  Checks that all resources using AshTypescript.Resource have unique type_name values.
-  """
+  @moduledoc false
+  # Checks that all resources using AshTypescript.Resource have unique type_name values.
+
   use Spark.Dsl.Verifier
 
   @impl true

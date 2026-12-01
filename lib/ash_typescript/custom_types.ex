@@ -3,40 +3,39 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.CustomTypes do
-  @moduledoc """
-  The fields a custom `use Ash.Type` module declares, as the field specs
-  `AshRpc.Manifest.Decorator.decorate/3` takes (`custom_type_fields:`).
-
-  `fields_for/3` checks, in order:
-
-    1. the manifest module's `custom_types` entry for the module: a `map`
-       entry's fields (with their `client_name`), or `nil` for a `scalar` or
-       a field-less `map` entry (one that opts a field-bearing NewType into
-       an alias and declares no fields);
-    2. the type's `typescript_fields/0`, named by its
-       `typescript_field_names/0`;
-    3. the built-in `map` entry (`AshTypescript.CustomTypes.Builtin`), named by
-       `typescript_field_names/0` first and the entry's `client_name` second;
-    4. for a NewType with none of these, steps 1-3 for
-       `Ash.Type.NewType.subtype_of/1` (the NewType's `typescript_field_names/0`
-       win over the subtype's);
-    5. when `composite?/1` is true at the default constraints
-       (`Ash.Type.init(module, [])`), `composite_types/1` at those constraints,
-       as non-null fields named by `typescript_field_names/0` (a NewType's
-       over its subtype's);
-    6. otherwise `nil`.
-
-  Whichever step supplies them, a field typed by a module with a `scalar`
-  entry (the manifest's, else a built-in) gets the entry's constraints merged
-  under its own (`Keyword.merge/2`, the field winning per key; under `items:`
-  for an array). A `typescript_fields/0` result that isn't a list of
-  `{name, opts}` specs is passed on as it is, for ash_rpc's decoration to
-  reject with an `ArgumentError` naming the module.
-
-  `AshTypescript.Manifest.Transformers.DecorateManifest` passes the manifest's
-  entries and the built-ins; `AshTypescript.RpcMappingSource` passes only the
-  built-ins.
-  """
+  @moduledoc false
+  # The fields a custom `use Ash.Type` module declares, as the field specs
+  # `AshRpc.Manifest.Decorator.decorate/3` takes (`custom_type_fields:`).
+  #
+  # `fields_for/3` checks, in order:
+  #
+  #   1. the manifest module's `custom_types` entry for the module: a `map`
+  #      entry's fields (with their `client_name`), or `nil` for a `scalar` or
+  #      a field-less `map` entry (one that opts a field-bearing NewType into
+  #      an alias and declares no fields);
+  #   2. the type's `typescript_fields/0`, named by its
+  #      `typescript_field_names/0`;
+  #   3. the built-in `map` entry (`AshTypescript.CustomTypes.Builtin`), named by
+  #      `typescript_field_names/0` first and the entry's `client_name` second;
+  #   4. for a NewType with none of these, steps 1-3 for
+  #      `Ash.Type.NewType.subtype_of/1` (the NewType's `typescript_field_names/0`
+  #      win over the subtype's);
+  #   5. when `composite?/1` is true at the default constraints
+  #      (`Ash.Type.init(module, [])`), `composite_types/1` at those constraints,
+  #      as non-null fields named by `typescript_field_names/0` (a NewType's
+  #      over its subtype's);
+  #   6. otherwise `nil`.
+  #
+  # Whichever step supplies them, a field typed by a module with a `scalar`
+  # entry (the manifest's, else a built-in) gets the entry's constraints merged
+  # under its own (`Keyword.merge/2`, the field winning per key; under `items:`
+  # for an array). A `typescript_fields/0` result that isn't a list of
+  # `{name, opts}` specs is passed on as it is, for ash_rpc's decoration to
+  # reject with an `ArgumentError` naming the module.
+  #
+  # `AshTypescript.Manifest.Transformers.DecorateManifest` passes the manifest's
+  # entries and the built-ins; `AshTypescript.RpcMappingSource` passes only the
+  # built-ins.
 
   alias Ash.Info.Manifest
   alias AshTypescript.Codegen

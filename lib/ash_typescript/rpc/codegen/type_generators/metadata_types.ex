@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes do
-  @moduledoc """
-  Generates TypeScript metadata types for RPC actions.
-
-  Metadata types define the shape of metadata that can be returned from RPC actions.
-  Actions can expose specific metadata fields via the `show_metadata` option.
-  """
+  @moduledoc false
+  # Generates TypeScript metadata types for RPC actions.
+  #
+  # Metadata types define the shape of metadata that can be returned from RPC actions.
+  # Actions can expose specific metadata fields via the `show_metadata` option.
 
   alias AshTypescript.Codegen.{ClientNames, TypeMapper}
   alias AshTypescript.Rpc.Codegen.FunctionNames

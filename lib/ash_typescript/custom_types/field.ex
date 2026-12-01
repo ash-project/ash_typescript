@@ -8,8 +8,8 @@ defmodule AshTypescript.CustomTypes.Field do
 
   `type` is normalized with `Ash.Type.get_type/1`, and `constraints` have
   their regexes converted like a scalar's. When `type` is a module with a
-  `scalar` entry, `AshTypescript.Manifest.Transformers.NormalizeCustomTypes`
-  merges `constraints` over the scalar's (the field wins per key).
+  `scalar` entry, the manifest merges `constraints` over the scalar's when
+  it compiles (the field wins per key).
   `allow_nil?` defaults to `true`. `client_name` replaces the formatter-made
   client name of the field.
   """

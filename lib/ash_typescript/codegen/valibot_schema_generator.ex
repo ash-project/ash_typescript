@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
-  @moduledoc """
-  Generates Valibot validation schemas for Ash resources and actions.
-
-  This module is a thin formatter adapter over `AshTypescript.Codegen.SchemaCore`.
-  It implements `AshTypescript.Codegen.SchemaFormatter` with Valibot-specific output
-  syntax (`v.pipe()` composition, `v.picklist`, `v.optional(schema)`, etc.).
-  """
+  @moduledoc false
+  # Generates Valibot validation schemas for Ash resources and actions.
+  #
+  # This module is a thin formatter adapter over `AshTypescript.Codegen.SchemaCore`.
+  # It implements `AshTypescript.Codegen.SchemaFormatter` with Valibot-specific output
+  # syntax (`v.pipe()` composition, `v.picklist`, `v.optional(schema)`, etc.).
 
   @behaviour AshTypescript.Codegen.SchemaFormatter
 

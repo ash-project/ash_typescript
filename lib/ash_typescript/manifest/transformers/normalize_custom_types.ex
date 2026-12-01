@@ -3,43 +3,42 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Transformers.NormalizeCustomTypes do
-  @moduledoc """
-  Validates the manifest module's `custom_types` section and persists it,
-  with the built-in entries, as `:custom_types`:
-  `%{declared: %{module => entry}, builtin: %{module => entry}}`.
-
-  Runs before `BuildManifest`. It rejects, with a `Spark.Error.DslError`:
-
-    * a module declared more than once;
-    * a `map` with no fields for a module that isn't a field-bearing NewType
-      (an `Ash.TypedStruct`, or a NewType over `:map`, `:keyword`, `:tuple`
-      or `:struct` with `fields`), or with a field name declared twice;
-    * a `map` with fields for a field-bearing NewType: its fields come from
-      the type, and a field-less entry opts it into an alias;
-    * a field-less `map` with `zod` or `valibot`, which it would never use;
-    * a field-less `map` entry for a module exporting `typescript_type/0`
-      (a field-bearing NewType's TypeScript comes from its fields);
-    * a `scalar` whose base type isn't an Ash type, or a `field` whose type is
-      neither an Ash type nor a module with an entry (declared or built-in);
-    * a `scalar` for a module codegen types without it: an `Ash.Type.Enum`,
-      a field-bearing NewType (point to a field-less `map` entry) or a module
-      of `TypeMapper`'s primitive table (`Ash.Type.String`, …);
-    * a `scalar` whose base type isn't a scalar: a `:map`, `:keyword`,
-      `:tuple` or `:struct` (with or without fields), a `:union`, an embedded
-      resource, a NewType over one of these, or an array of any of them;
-    * constraints the type rejects (`Ash.Type.init/2`). A field typed by a
-      module with a `scalar` entry is checked against the scalar's base type,
-      with its constraints merged over the scalar's (`Keyword.merge/2`, the
-      field winning per key). A field typed by a `map` entry isn't checked;
-    * a `scalar` string `ts_alias` equal to its string `ts_type` (the alias
-      would alias itself);
-    * a `scalar` with an MFA `ts_alias` and a `ts_type` that isn't an MFA
-      (or none).
-
-  The persisted constraints are the user's (regexes already converted by the
-  entity transforms), merged for scalar-typed fields. `Ash.Type.init/2` only
-  validates them.
-  """
+  @moduledoc false
+  # Validates the manifest module's `custom_types` section and persists it,
+  # with the built-in entries, as `:custom_types`:
+  # `%{declared: %{module => entry}, builtin: %{module => entry}}`.
+  #
+  # Runs before `BuildManifest`. It rejects, with a `Spark.Error.DslError`:
+  #
+  #   * a module declared more than once;
+  #   * a `map` with no fields for a module that isn't a field-bearing NewType
+  #     (an `Ash.TypedStruct`, or a NewType over `:map`, `:keyword`, `:tuple`
+  #     or `:struct` with `fields`), or with a field name declared twice;
+  #   * a `map` with fields for a field-bearing NewType: its fields come from
+  #     the type, and a field-less entry opts it into an alias;
+  #   * a field-less `map` with `zod` or `valibot`, which it would never use;
+  #   * a field-less `map` entry for a module exporting `typescript_type/0`
+  #     (a field-bearing NewType's TypeScript comes from its fields);
+  #   * a `scalar` whose base type isn't an Ash type, or a `field` whose type is
+  #     neither an Ash type nor a module with an entry (declared or built-in);
+  #   * a `scalar` for a module codegen types without it: an `Ash.Type.Enum`,
+  #     a field-bearing NewType (point to a field-less `map` entry) or a module
+  #     of `TypeMapper`'s primitive table (`Ash.Type.String`, …);
+  #   * a `scalar` whose base type isn't a scalar: a `:map`, `:keyword`,
+  #     `:tuple` or `:struct` (with or without fields), a `:union`, an embedded
+  #     resource, a NewType over one of these, or an array of any of them;
+  #   * constraints the type rejects (`Ash.Type.init/2`). A field typed by a
+  #     module with a `scalar` entry is checked against the scalar's base type,
+  #     with its constraints merged over the scalar's (`Keyword.merge/2`, the
+  #     field winning per key). A field typed by a `map` entry isn't checked;
+  #   * a `scalar` string `ts_alias` equal to its string `ts_type` (the alias
+  #     would alias itself);
+  #   * a `scalar` with an MFA `ts_alias` and a `ts_type` that isn't an MFA
+  #     (or none).
+  #
+  # The persisted constraints are the user's (regexes already converted by the
+  # entity transforms), merged for scalar-typed fields. `Ash.Type.init/2` only
+  # validates them.
 
   use Spark.Dsl.Transformer
 

@@ -3,22 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SchemaFormatter do
-  @moduledoc """
-  Behaviour defining the output-format interface for schema generators.
-
-  Implement this behaviour to add a new validation library target (e.g. Zod, Valibot).
-  `AshTypescript.Codegen.SchemaCore` handles all resource introspection, topological
-  sorting, and structural generation; implementations only provide the output syntax.
-
-  ## Implementing a new formatter
-
-      defmodule MyLib.SchemaFormatter do
-        @behaviour AshTypescript.Codegen.SchemaFormatter
-
-        def any_schema, do: "ml.any()"
-        # ...
-      end
-  """
+  @moduledoc false
+  # The output-syntax interface of the two built-in schema generators (Zod,
+  # Valibot). `AshTypescript.Codegen.SchemaCore` handles all resource
+  # introspection, topological sorting, and structural generation; the
+  # generators only provide the output syntax. The set is closed: the
+  # Orchestrator lists both, and `library/0` is `:zod | :valibot`.
 
   @doc "Fallback schema for unknown/any type"
   @callback any_schema() :: String.t()
@@ -108,7 +98,7 @@ defmodule AshTypescript.Codegen.SchemaFormatter do
   @doc "Build a float schema, applying min/max/gt/lt constraints if present."
   @callback format_float(constraints :: keyword()) :: String.t()
 
-  @doc ~S'The schema variable name suffix (e.g. `"Schema"` or `"ValibotSchema"`).'
+  @doc ~S'The schema variable name suffix (e.g. `"ZodSchema"` or `"ValibotSchema"`).'
   @callback schema_suffix() :: String.t()
 
   @doc "Whether schema generation is enabled in the current project config."

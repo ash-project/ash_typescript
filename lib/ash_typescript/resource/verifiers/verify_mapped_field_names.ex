@@ -3,18 +3,18 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Resource.Verifiers.VerifyMappedFieldNames do
-  @moduledoc """
-  Verifies that field_names configuration is valid.
+  @moduledoc false
+  # Verifies that field_names configuration is valid.
+  #
+  # Ensures that:
+  # 1. All keys in field_names reference existing public fields on the resource
+  # 2. All keys in field_names need a mapping (contain _+\d or ?, or aren't
+  #    TypeScript identifiers)
+  # 3. All values in field_names are strings (the exact client name to use)
+  #
+  # Whether a value is a TypeScript identifier is checked with every other
+  # client name when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
 
-  Ensures that:
-  1. All keys in field_names reference existing fields on the resource
-  2. All keys in field_names need a mapping (contain _+\\d or ?, or aren't
-     TypeScript identifiers)
-  3. All values in field_names are strings (the exact client name to use)
-
-  Whether a value is a TypeScript identifier is checked with every other
-  client name when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
-  """
   use Spark.Dsl.Verifier
   import AshTypescript.NameValidation, only: [field_names_key?: 1]
   alias Spark.Dsl.Verifier

@@ -3,12 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Transformers.GenerateController do
-  @moduledoc """
-  Spark transformer that generates a Phoenix controller module at compile time.
+  @moduledoc false
+  # Spark transformer that generates a Phoenix controller module at compile time.
+  #
+  # Each route in the DSL becomes a controller action that delegates to
+  # `AshTypescript.TypedController.RequestHandler.handle/4`.
 
-  Each route in the DSL becomes a controller action that delegates to
-  `AshTypescript.TypedController.RequestHandler.handle/4`.
-  """
   use Spark.Dsl.Transformer
 
   def transform(dsl_state) do

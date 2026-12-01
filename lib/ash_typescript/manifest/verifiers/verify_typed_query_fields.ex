@@ -3,23 +3,23 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Verifiers.VerifyTypedQueryFields do
-  @moduledoc """
-  Verifies that every typed query's `fields` selection references valid, public fields
-  on its resource.
+  @moduledoc false
+  # Verifies that every typed query's `fields` selection references valid, public fields
+  # on its resource.
+  #
+  # Reads typed_queries from the persisted `rpc_configs` and routes each one through
+  # `RequestedFieldsProcessor.process/5` — the same machinery that handles field
+  # selection at runtime. The result is that compile-time validation and runtime
+  # parsing share one source of truth: if the verifier passes, the typed query is
+  # callable; if it fails, the field selection is structurally wrong. A
+  # relationship's `filter` and `sort` are checked as the runtime checks them
+  # when it builds the relationship's query (`AshRpc.FilterInput`), so one the
+  # runtime would reject is reported here too.
+  #
+  # Missing or non-public referenced actions are reported by
+  # `AshTypescript.Manifest.Verifiers.VerifyRpc`; we skip them here to avoid
+  # duplicating that diagnostic against the same root cause.
 
-  Reads typed_queries from the persisted `rpc_configs` and routes each one through
-  `RequestedFieldsProcessor.process/5` — the same machinery that handles field
-  selection at runtime. The result is that compile-time validation and runtime
-  parsing share one source of truth: if the verifier passes, the typed query is
-  callable; if it fails, the field selection is structurally wrong. A
-  relationship's `filter` and `sort` are checked as the runtime checks them
-  when it builds the relationship's query (`AshRpc.FilterInput`), so one the
-  runtime would reject is reported here too.
-
-  Missing or non-public referenced actions are reported by
-  `AshTypescript.Manifest.Verifiers.VerifyRpc`; we skip them here to avoid
-  duplicating that diagnostic against the same root cause.
-  """
   use Spark.Dsl.Verifier
   alias AshRpc.RequestedFieldsProcessor
   alias Spark.Dsl.Verifier

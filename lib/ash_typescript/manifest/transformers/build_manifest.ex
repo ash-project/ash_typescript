@@ -3,26 +3,25 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Transformers.BuildManifest do
-  @moduledoc """
-  Spark transformer that builds a unified `%Ash.Info.Manifest{}` from all domains'
-  RPC configurations and persists it on the DSL state.
-
-  Collects RPC configs from ALL domains via `TypeDiscovery` and
-  `RpcConfigCollector`, generates a single spec via
-  `Ash.Info.Manifest.Generator.generate/1`, and persists the result. Lookups
-  (`:resource_lookup`, `:action_lookup`, `:type_lookup`) are derived afterward
-  by `AshTypescript.Manifest.Transformers.DecorateManifest`, which runs next and
-  also annotates the manifest with ash_typescript-specific data under
-  `custom.ash_typescript`.
-
-  Typed controller routes and typed channel publications come from the manifest
-  module's `typed_controllers:` and `typed_channels:` options (the only source).
-  `TypedRouteCollector` reads them into undecorated structs, persisted as
-  `:typed_routes` and `:typed_publications` for `DecorateManifest`. The named
-  modules their types reference become the generator's `always:` roots, so they
-  land in `manifest.resources` / `manifest.types` and get decorated like RPC
-  types. This never adds entrypoints.
-  """
+  @moduledoc false
+  # Spark transformer that builds a unified `%Ash.Info.Manifest{}` from all domains'
+  # RPC configurations and persists it on the DSL state.
+  #
+  # Collects RPC configs from ALL domains via `TypeDiscovery` and
+  # `RpcConfigCollector`, generates a single spec via
+  # `Ash.Info.Manifest.Generator.generate/1`, and persists the result. Lookups
+  # (`:resource_lookup`, `:action_lookup`, `:type_lookup`) are derived afterward
+  # by `AshTypescript.Manifest.Transformers.DecorateManifest`, which runs next and
+  # also annotates the manifest with ash_typescript-specific data under
+  # `custom.ash_typescript`.
+  #
+  # Typed controller routes and typed channel publications come from the manifest
+  # module's `typed_controllers:` and `typed_channels:` options (the only source).
+  # `TypedRouteCollector` reads them into undecorated structs, persisted as
+  # `:typed_routes` and `:typed_publications` for `DecorateManifest`. The named
+  # modules their types reference become the generator's `always:` roots, so they
+  # land in `manifest.resources` / `manifest.types` and get decorated like RPC
+  # types. This never adds entrypoints.
 
   use Spark.Dsl.Transformer
 

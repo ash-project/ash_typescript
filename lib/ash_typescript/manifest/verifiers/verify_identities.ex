@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Verifiers.VerifyIdentities do
-  @moduledoc """
-  Verifies that every identity referenced by an update/destroy RPC action exists
-  on its resource.
+  @moduledoc false
+  # Verifies that every identity referenced by an update/destroy RPC action exists
+  # on its resource.
+  #
+  # Reads `entrypoint.action.type` and each rpc_action's `:identities` option from
+  # the manifest, then checks against `resource.primary_key` (for the special
+  # `:_primary_key` sentinel) and `resource.identities` (for named identities).
 
-  Reads `entrypoint.action.type` and each rpc_action's `:identities` option from
-  the manifest, then checks against `resource.primary_key` (for the special
-  `:_primary_key` sentinel) and `resource.identities` (for named identities).
-  """
   use Spark.Dsl.Verifier
   alias AshTypescript.Rpc.Codegen.Helpers.EntrypointOptions
   alias Spark.Dsl.Verifier

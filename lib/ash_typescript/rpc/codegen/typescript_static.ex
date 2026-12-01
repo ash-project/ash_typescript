@@ -3,14 +3,13 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
-  @moduledoc """
-  Generates static TypeScript code that doesn't depend on specific resources.
-
-  This includes:
-  - Import statements (Phoenix Channel, custom imports)
-  - Hook context type definitions
-  - Helper functions (CSRF token, RPC request executors)
-  """
+  @moduledoc false
+  # Generates static TypeScript code that doesn't depend on specific resources.
+  #
+  # This includes:
+  # - Import statements (Phoenix Channel, custom imports)
+  # - Hook context type definitions
+  # - Helper functions (CSRF token, RPC request executors)
 
   import AshTypescript.Helpers
 

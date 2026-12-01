@@ -3,28 +3,27 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedChannel.Verifiers.VerifyTypedChannel do
-  @moduledoc """
-  Verifies that typed channel configurations are valid.
-
-  Checks:
-  1. All declared events exist as publications on their respective resources.
-  2. Event names are unique across all resources in the channel.
-  3. Publications are marked `public?: true` (warning if not).
-
-  Checks 1 and 2 are hard errors. Check 3 writes to stderr and is gated by an
-  application-level toggle (mirroring `VerifyRpcWarnings`):
-
-    * `config :ash_typescript, warn_on_non_public_publications: true` (default)
-
-  Check 3 deliberately uses `IO.puts(:stderr, ...)` rather than `IO.warn/1`.
-  This verifier runs during compilation of the channel module, where `IO.warn/1`
-  would register a compiler diagnostic and so fail `mix compile
-  --warnings-as-errors`. A non-`public?` publication may well be intentional,
-  so it must not break the build.
-
-  A publication's `returns` (required, a typed map) is checked when the
-  manifest compiles (`AshTypescript.Manifest.PlainData`).
-  """
+  @moduledoc false
+  # Verifies that typed channel configurations are valid.
+  #
+  # Checks:
+  # 1. All declared events exist as publications on their respective resources.
+  # 2. Event names are unique across all resources in the channel.
+  # 3. Publications are marked `public?: true` (warning if not).
+  #
+  # Checks 1 and 2 are hard errors. Check 3 writes to stderr and is gated by an
+  # application-level toggle (mirroring `VerifyRpcWarnings`):
+  #
+  #   * `config :ash_typescript, warn_on_non_public_publications: true` (default)
+  #
+  # Check 3 deliberately uses `IO.puts(:stderr, ...)` rather than `IO.warn/1`.
+  # This verifier runs during compilation of the channel module, where `IO.warn/1`
+  # would register a compiler diagnostic and so fail `mix compile
+  # --warnings-as-errors`. A non-`public?` publication may well be intentional,
+  # so it must not break the build.
+  #
+  # A publication's `returns` (required, a typed map) is checked when the
+  # manifest compiles (`AshTypescript.Manifest.PlainData`).
 
   use Spark.Dsl.Verifier
 

@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.TypeAliases do
-  @moduledoc """
-  Generates TypeScript type aliases for Ash types (e.g., UUID, Decimal, DateTime, etc.)
-  and aliased scalars (`AshTypescript.Codegen.ScalarAliases`), followed by the
-  aliases of declared custom types and aliased field-bearing NewTypes
-  (`AshTypescript.Codegen.CustomTypeAliases`).
-  """
+  @moduledoc false
+  # Generates TypeScript type aliases for Ash types (e.g., UUID, Decimal, DateTime, etc.)
+  # and aliased scalars (`AshTypescript.Codegen.ScalarAliases`), followed by the
+  # aliases of declared custom types and aliased field-bearing NewTypes
+  # (`AshTypescript.Codegen.CustomTypeAliases`).
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.CustomTypeAliases

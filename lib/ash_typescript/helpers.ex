@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Helpers do
-  @moduledoc """
-  Utility functions for string manipulation and transformations.
-  """
+  @moduledoc false
+  # Utility functions for string manipulation and transformations.
+
   @doc false
   defdelegate snake_to_pascal_case(value), to: AshRpc.Case
 

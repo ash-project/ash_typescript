@@ -3,19 +3,19 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Verifiers.VerifyTypedController do
-  @moduledoc """
-  Verifies that typed controller configurations are valid.
+  @moduledoc false
+  # Verifies that typed controller configurations are valid.
+  #
+  # Checks:
+  # 1. Route names are unique
+  # 2. Each route has a `run` handler
+  # 3. Argument types are valid Ash types
+  #
+  # The names generated for a listed controller's routes (fetch functions, path
+  # helpers, types and schemas) and its client names (argument names, and the
+  # field names inside `returns` and argument types) are checked when the
+  # manifest compiles (`AshTypescript.Manifest.NameCheck`).
 
-  Checks:
-  1. Route names are unique
-  2. Each route has a `run` handler
-  3. Argument types are valid Ash types
-
-  The names generated for a listed controller's routes (fetch functions, path
-  helpers, types and schemas) and its client names (argument names, and the
-  field names inside `returns` and argument types) are checked when the
-  manifest compiles (`AshTypescript.Manifest.NameCheck`).
-  """
   use Spark.Dsl.Verifier
 
   @impl true

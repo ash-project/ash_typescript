@@ -3,32 +3,31 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.NameCheck do
-  @moduledoc """
-  The walk over a decorated manifest that finds every name codegen emits, one
-  slot each, and checks each with its family's rule in
-  `AshTypescript.NameValidation`.
-
-  The three families are:
-
-    * client names, the keys of generated objects (`:resource_field`,
-      `:calculation_argument`, `:action_argument`, `:metadata_field`,
-      `:type_field`, `:union_member`, `:route_argument`), read from the
-      `custom.ash_rpc` decoration as codegen's `ClientNames` reads
-      them, the route arguments' `client_name`, and the generated code's own
-      keys (`:static_field`): the response and client-only keys under the
-      output formatter (`AshTypescript.Helpers.static_client_names/0`) and
-      the request keys of ash_rpc's vocabulary (`AshRpc.Manifest.vocabulary/1`);
-    * binding names, the generated functions, consts, types and schemas
-      (`:rpc_function`, `:typed_query_const`, `:route_function`,
-      `:route_schema`), and the typed channel events and their payload types
-      (`:channel_event`), built with the builders codegen calls;
-    * static type aliases (`:map_alias`, `:scalar_alias`).
-
-  It holds no rule of its own: the verdicts are `NameValidation`'s.
-
-  `AshTypescript.Manifest.Transformers.DecorateManifest` runs `check/2` on
-  the decorated manifest when it compiles.
-  """
+  @moduledoc false
+  # The walk over a decorated manifest that finds every name codegen emits, one
+  # slot each, and checks each with its family's rule in
+  # `AshTypescript.NameValidation`.
+  #
+  # The three families are:
+  #
+  #   * client names, the keys of generated objects (`:resource_field`,
+  #     `:calculation_argument`, `:action_argument`, `:metadata_field`,
+  #     `:type_field`, `:union_member`, `:route_argument`), read from the
+  #     `custom.ash_rpc` decoration as codegen's `ClientNames` reads
+  #     them, the route arguments' `client_name`, and the generated code's own
+  #     keys (`:static_field`): the response and client-only keys under the
+  #     output formatter (`AshTypescript.Helpers.static_client_names/0`) and
+  #     the request keys of ash_rpc's vocabulary (`AshRpc.Manifest.vocabulary/1`);
+  #   * binding names, the generated functions, consts, types and schemas
+  #     (`:rpc_function`, `:typed_query_const`, `:route_function`,
+  #     `:route_schema`), and the typed channel events and their payload types
+  #     (`:channel_event`), built with the builders codegen calls;
+  #   * static type aliases (`:map_alias`, `:scalar_alias`).
+  #
+  # It holds no rule of its own: the verdicts are `NameValidation`'s.
+  #
+  # `AshTypescript.Manifest.Transformers.DecorateManifest` runs `check/2` on
+  # the decorated manifest when it compiles.
 
   alias Ash.Info.Manifest
   alias Ash.Info.Manifest.Type

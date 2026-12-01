@@ -3,35 +3,34 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Verifiers.VerifyCustomTypeNames do
-  @moduledoc """
-  Compile-time check that the TypeScript aliases of declared custom types and
-  aliased field-bearing NewTypes (`AshTypescript.Codegen.CustomTypeAliases`),
-  and the string alias names of the scalars the manifest reaches
-  (`AshTypescript.Codegen.ScalarAliases`: a string `ts_alias`, the
-  `typescript_type_alias/0` callback), don't collide with each other or with
-  names ash_typescript generates in the shared types file:
-
-    * two types with the same alias (`Billing.Money` and
-      `Shop.Money` both given `ts_alias "Money"`), whatever their kinds;
-    * an alias equal to a map-like alias plus `Input` (`ShadeInput` next to
-      `Shade`). Whether `ShadeInput` is emitted depends on rendering, which
-      this verifier doesn't do, so every `<alias>Input` is reserved;
-    * an alias equal to a name derived from a resource in the manifest
-      (`XResourceSchema`, `XAttributesOnlySchema`, `XInputSchema`,
-      `XFilterInput`, `XFilterField`, `XSortField`, where `X` is the
-      resource's TypeScript name);
-    * an alias equal to a fixed generated name: the primitive aliases
-      (`UUID`, `Decimal`, …) and the utility types (`InferResult`, …),
-      `reserved_names/0`.
-
-  All collisions are reported in one error, each line saying how to rename the
-  alias of the type it names. Names that depend on the rest of codegen
-  (an MFA `ts_alias`'s names, channel payload types, per-action types in the
-  RPC file, the `import_name`s of the `*import_into_generated` config) are
-  checked by the codegen backstop in `AshTypescript.Codegen.Orchestrator`;
-  an MFA `ts_alias`'s names are also checked against `CustomTypes.check_name/2`,
-  these fixed names and their own body by `AshTypescript.Codegen.ScalarAliases.name/2`.
-  """
+  @moduledoc false
+  # Compile-time check that the TypeScript aliases of declared custom types and
+  # aliased field-bearing NewTypes (`AshTypescript.Codegen.CustomTypeAliases`),
+  # and the string alias names of the scalars the manifest reaches
+  # (`AshTypescript.Codegen.ScalarAliases`: a string `ts_alias`, the
+  # `typescript_type_alias/0` callback), don't collide with each other or with
+  # names ash_typescript generates in the shared types file:
+  #
+  #   * two types with the same alias (`Billing.Money` and
+  #     `Shop.Money` both given `ts_alias "Money"`), whatever their kinds;
+  #   * an alias equal to a map-like alias plus `Input` (`ShadeInput` next to
+  #     `Shade`). Whether `ShadeInput` is emitted depends on rendering, which
+  #     this verifier doesn't do, so every `<alias>Input` is reserved;
+  #   * an alias equal to a name derived from a resource in the manifest
+  #     (`XResourceSchema`, `XAttributesOnlySchema`, `XInputSchema`,
+  #     `XFilterInput`, `XFilterField`, `XSortField`, where `X` is the
+  #     resource's TypeScript name);
+  #   * an alias equal to a fixed generated name: the primitive aliases
+  #     (`UUID`, `Decimal`, …) and the utility types (`InferResult`, …),
+  #     `reserved_names/0`.
+  #
+  # All collisions are reported in one error, each line saying how to rename the
+  # alias of the type it names. Names that depend on the rest of codegen
+  # (an MFA `ts_alias`'s names, channel payload types, per-action types in the
+  # RPC file, the `import_name`s of the `*import_into_generated` config) are
+  # checked by the codegen backstop in `AshTypescript.Codegen.Orchestrator`;
+  # an MFA `ts_alias`'s names are also checked against `CustomTypes.check_name/2`,
+  # these fixed names and their own body by `AshTypescript.Codegen.ScalarAliases.name/2`.
 
   use Spark.Dsl.Verifier
 

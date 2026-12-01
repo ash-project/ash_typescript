@@ -3,19 +3,18 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.VerifierChecker do
-  @moduledoc """
-  Re-runs per-module Spark verifiers for the AshTypescript Resource, Rpc,
-  TypedController and TypedChannel extensions. Spark emits warnings (rather
-  than raising) when a verifier fails; during codegen we want to promote those
-  warnings to hard errors. This module iterates the configured verifiers for
-  each module and aggregates failures.
-
-  Manifest-level verifiers are *not* run here — they're a property of the
-  `AshTypescript.Manifest` module and are checked at compile time by Spark, and
-  re-checked at codegen time via `AshTypescript.Manifest.run_verifiers/1` (or
-  `verify_for_domains/2` for inline test manifests). Generated names are
-  checked while the manifest module compiles (`AshTypescript.Manifest.NameCheck`).
-  """
+  @moduledoc false
+  # Re-runs per-module Spark verifiers for the AshTypescript Resource, Rpc,
+  # TypedController and TypedChannel extensions. Spark emits warnings (rather
+  # than raising) when a verifier fails; during codegen we want to promote those
+  # warnings to hard errors. This module iterates the configured verifiers for
+  # each module and aggregates failures.
+  #
+  # Manifest-level verifiers are *not* run here — they're a property of the
+  # `AshTypescript.Manifest` module and are checked at compile time by Spark, and
+  # re-checked at codegen time via `AshTypescript.Manifest.run_verifiers/1` (or
+  # `verify_for_domains/2` for inline test manifests). Generated names are
+  # checked while the manifest module compiles (`AshTypescript.Manifest.NameCheck`).
 
   @doc """
   Checks per-module AshTypescript extension verifiers for a list of modules.

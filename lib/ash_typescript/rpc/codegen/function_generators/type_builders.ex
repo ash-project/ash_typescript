@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypeBuilders do
-  @moduledoc """
-  Builds TypeScript type definitions for RPC function results and configurations.
-
-  This module generates the complex result types that include:
-  - Success/error union types
-  - Generic parameters for field selection
-  - Metadata field types
-  - Pagination types
-  """
+  @moduledoc false
+  # Builds TypeScript type definitions for RPC function results and configurations.
+  #
+  # This module generates the complex result types that include:
+  # - Success/error union types
+  # - Generic parameters for field selection
+  # - Metadata field types
+  # - Pagination types
 
   import AshTypescript.Helpers
 

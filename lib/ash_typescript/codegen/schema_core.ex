@@ -3,16 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SchemaCore do
-  @moduledoc """
-  Shared logic for schema generation across all validation library targets.
-
-  All resource introspection, topological sorting, field resolution, and structural
-  code generation lives here. Output syntax is delegated to a module implementing
-  `AshTypescript.Codegen.SchemaFormatter`.
-
-  Consumers (e.g. `ZodSchemaGenerator`) pass `__MODULE__` as the first `formatter`
-  argument to each public function.
-  """
+  @moduledoc false
+  # Shared logic for schema generation across all validation library targets.
+  #
+  # All resource introspection, topological sorting, field resolution, and structural
+  # code generation lives here. Output syntax is delegated to a module implementing
+  # `AshTypescript.Codegen.SchemaFormatter`.
+  #
+  # Consumers (e.g. `ZodSchemaGenerator`) pass `__MODULE__` as the first `formatter`
+  # argument to each public function.
 
   alias Ash.Info.Manifest.Type, as: SpecType
   alias AshTypescript.Codegen.{ClientNames, CustomTypeAliases}

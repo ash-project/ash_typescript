@@ -3,54 +3,54 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
-  @moduledoc """
-  Runs after `BuildManifest` and decorates the persisted `%Ash.Info.Manifest{}`
-  with ash_typescript-specific metadata.
-
-  After this transformer, every persisted lookup — `:manifest`,
-  `:resource_lookup`, `:action_lookup`, `:type_lookup` — refers to the
-  *decorated* spec. Downstream readers (verifiers, runtime, codegen) should
-  pull the manifest and lookups from here.
-
-  The manifest is decorated twice: `AshRpc.Manifest.Decorator` (driven by
-  `AshTypescript.RpcMappingSource`) writes `custom.ash_rpc`, then
-  `AshTypescript.Manifest.Decorator` writes `custom.ash_typescript`. The
-  embedded `custom.ash_rpc.lookups` are rebuilt last so they carry both.
-
-  Between the two, `AshTypescript.Manifest.TypedRoutes` decorates the typed
-  controller routes and typed channel publications `BuildManifest` persisted,
-  and stores them under `custom.ash_typescript.routes` / `.publications`.
-  The `custom_types` declarations and built-ins `NormalizeCustomTypes`
-  persisted are stored beside them, under `custom.ash_typescript.custom_types`.
-
-  Both decorations get the same `custom_type_fields:` closure over those
-  declarations and built-ins (`AshTypescript.CustomTypes.fields_for/3`), and
-  the route and publication types go to ash_rpc's decorator as
-  `extra_types:`, so their declared custom types get definitions in
-  `manifest.types`. The rejection of an undeclared map-like custom type (RPC
-  actions, typed queries, routes and publications) carries the hint closed
-  over the same declarations (`AshTypescript.CustomTypes.hint/3`), so it
-  also says to remove a `scalar` entry that covers the type.
-  `AshTypescript.Manifest.Decorator` gets the declarations too, for the
-  names of the aliases and schemas of declared custom types and of the
-  field-bearing NewTypes that opt into an alias. A `typescript_type_alias/0`
-  that returns anything but a string, and a field-bearing or union NewType
-  that exports `typescript_type/0` (aliased or not: its TypeScript comes
-  from its fields), are a `Spark.Error.DslError`
-  (`AshTypescript.CustomTypes.check_alias_names/2`). So is, checked first, a
-  reached type module exporting `typescript_type_name/0` or
-  `typescript_alias_name/0`, the callbacks' former names: the error names
-  `typescript_type/0` / `typescript_type_alias/0`, or says to remove
-  `typescript_type_name/0` from a type whose TypeScript comes from its
-  fields (`AshTypescript.CustomTypes.check_renamed_callbacks/1`).
-
-  Last, the fully decorated manifest's client names (the keys of generated
-  objects), binding names (the functions, consts, types and schemas
-  generated for RPC actions, typed queries and routes) and static type
-  aliases are checked (`AshTypescript.Manifest.NameCheck`): every
-  invalid one fails the compile in one `Spark.Error.DslError`, at path
-  `[:names]`, before anything is persisted.
-  """
+  @moduledoc false
+  # Runs after `BuildManifest` and decorates the persisted `%Ash.Info.Manifest{}`
+  # with ash_typescript-specific metadata.
+  #
+  # After this transformer, every persisted lookup — `:manifest`,
+  # `:resource_lookup`, `:action_lookup`, `:type_lookup` — refers to the
+  # *decorated* spec. Downstream readers (verifiers, runtime, codegen) should
+  # pull the manifest and lookups from here.
+  #
+  # The manifest is decorated twice: `AshRpc.Manifest.Decorator` (driven by
+  # `AshTypescript.RpcMappingSource`) writes `custom.ash_rpc`, then
+  # `AshTypescript.Manifest.Decorator` writes `custom.ash_typescript`. The
+  # embedded `custom.ash_rpc.lookups` are rebuilt last so they carry both.
+  #
+  # Between the two, `AshTypescript.Manifest.TypedRoutes` decorates the typed
+  # controller routes and typed channel publications `BuildManifest` persisted,
+  # and stores them under `custom.ash_typescript.routes` / `.publications`.
+  # The `custom_types` declarations and built-ins `NormalizeCustomTypes`
+  # persisted are stored beside them, under `custom.ash_typescript.custom_types`.
+  #
+  # ash_rpc's decorator and `TypedRoutes` get the same `custom_type_fields:` closure over those
+  # declarations and built-ins (`AshTypescript.CustomTypes.fields_for/3`), and
+  # the route and publication types go to ash_rpc's decorator as
+  # `extra_types:`, so their declared custom types get definitions in
+  # `manifest.types`. The rejection of an undeclared map-like custom type (RPC
+  # actions, typed queries, routes and publications) carries the hint closed
+  # over the same declarations (`AshTypescript.CustomTypes.hint/3`), so it
+  # also says to remove a `scalar` entry that covers the type.
+  # `AshTypescript.Manifest.Decorator` gets the declarations too, for the
+  # names of the aliases and schemas of declared custom types and of the
+  # field-bearing NewTypes that opt into an alias. A `typescript_type_alias/0`
+  # that returns anything but a string, and a field-bearing or union NewType
+  # that exports `typescript_type/0` (aliased or not: its TypeScript comes
+  # from its fields), are a `Spark.Error.DslError`
+  # (`AshTypescript.CustomTypes.check_alias_names/2`). So is, checked first, a
+  # reached type module exporting `typescript_type_name/0` or
+  # `typescript_alias_name/0`, the callbacks' former names: the error names
+  # `typescript_type/0` / `typescript_type_alias/0`, or says to remove
+  # `typescript_type_name/0` from a type whose TypeScript comes from its
+  # fields (`AshTypescript.CustomTypes.check_renamed_callbacks/1`).
+  #
+  # Last, the fully decorated manifest's client names (the keys of generated
+  # objects), binding names (the functions, consts, types and schemas
+  # generated for RPC actions, typed queries and routes, and typed channel
+  # events and their payload types) and static type
+  # aliases are checked (`AshTypescript.Manifest.NameCheck`): every
+  # invalid one fails the compile in one `Spark.Error.DslError`, at path
+  # `[:names]`, before anything is persisted.
 
   use Spark.Dsl.Transformer
 

@@ -3,25 +3,24 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
-  @moduledoc """
-  Generates restricted resource schemas based on allowed_loads/denied_loads options.
-
-  When an RPC action has load restrictions, this module generates action-specific
-  TypeScript schema types that only expose allowed fields, providing compile-time
-  type safety for field selection.
-
-  Supports nested restrictions on:
-  - Relationships (e.g., `denied_loads: [user: [:todos]]`)
-  - Embedded resources (e.g., `denied_loads: [metadata: [:related_user]]`)
-  - Union members (e.g., `denied_loads: [content: [text: [:display_text]]]`)
-
-  The schemas follow ash_rpc, which restricts loads (relationships,
-  calculations, aggregates) and never attributes: a bare denied embedded or
-  union attribute or member, and under `allowed_loads` every embedded or union
-  attribute the entries don't name, keeps its attributes only, all the way
-  down (`attributes_only_type/3`), and a restricted has_many / many_to_many
-  keeps the base schema's query markers.
-  """
+  @moduledoc false
+  # Generates restricted resource schemas based on allowed_loads/denied_loads options.
+  #
+  # When an RPC action has load restrictions, this module generates action-specific
+  # TypeScript schema types that only expose allowed fields, providing compile-time
+  # type safety for field selection.
+  #
+  # Supports nested restrictions on:
+  # - Relationships (e.g., `denied_loads: [user: [:todos]]`)
+  # - Embedded resources (e.g., `denied_loads: [metadata: [:related_user]]`)
+  # - Union members (e.g., `denied_loads: [content: [text: [:display_text]]]`)
+  #
+  # The schemas follow ash_rpc, which restricts loads (relationships,
+  # calculations, aggregates) and never attributes: a bare denied embedded or
+  # union attribute or member, and under `allowed_loads` every embedded or union
+  # attribute the entries don't name, keeps its attributes only, all the way
+  # down (`attributes_only_type/3`), and a restricted has_many / many_to_many
+  # keeps the base schema's query markers.
 
   import AshTypescript.Helpers
 
@@ -41,6 +40,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
 
     * `resource` - The Ash resource module
     * `rpc_action` - The RPC action configuration struct
+    * `resource_lookup` - The manifest's resource lookup
 
   ## Returns
 

@@ -3,9 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.Helpers do
-  @moduledoc """
-  Shared helper functions for code generation.
-  """
+  @moduledoc false
+  # Shared helper functions for code generation.
 
   @doc """
   Builds a TypeScript type name from a resource module.

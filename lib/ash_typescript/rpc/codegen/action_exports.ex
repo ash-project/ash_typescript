@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.ActionExports do
-  @moduledoc """
-  The names generated for one rpc_action: the functions and types the RPC file
-  exports for it, its input schemas and the filter type its config takes.
-
-  The one descriptor of an action's exported names, read by the RPC file's
-  function shapes, the namespace re-export files and the JSON manifest. A slot
-  is `nil` when the action gets no such export.
-  """
+  @moduledoc false
+  # The names generated for one rpc_action: the functions and types the RPC file
+  # exports for it, its input schemas and the filter type its config takes.
+  #
+  # The one descriptor of an action's exported names, read by the namespace
+  # re-export files and the JSON manifest; the RPC file's function shapes share
+  # its `fields?/1` predicate and its `FunctionNames` builders. A slot is `nil`
+  # when the action gets no such export.
 
   alias AshTypescript.Codegen.{SchemaCore, ValibotSchemaGenerator, ZodSchemaGenerator}
   alias AshTypescript.Rpc.Codegen.FunctionNames

@@ -3,29 +3,28 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Transformers.FoldArgumentConstraints do
-  @moduledoc """
-  Validates and folds each route argument's constraints against the argument
-  type's constraint schema, exactly like Ash does for resource attributes and
-  action arguments.
-
-  This normalizes route arguments to the same shape as manifest inputs at the
-  source, by validating and then running `Ash.Type.init/2` as Ash does for
-  action arguments: type constraint defaults (e.g. `allow_empty?: false,
-  trim?: true` for strings) are made explicit and a NewType's own constraints
-  are merged in, so every downstream consumer — the request
-  handler's constraint application, TS type mapping, and the shared Zod/
-  Valibot field composition in `SchemaCore` — sees identical data regardless
-  of whether a field originated from an RPC action or a typed controller.
-
-  A route's `returns` constraints are folded the same way, so result type
-  generation sees the same normalized shape as a generic action's `returns`.
-  The plain-data rule for argument and `returns` types is checked when the
-  manifest compiles (`AshTypescript.Manifest.PlainData`).
-
-  Invalid constraints (typos, wrong option types) and types that aren't Ash
-  types become compile-time errors, matching Ash's behavior for resource
-  arguments.
-  """
+  @moduledoc false
+  # Validates and folds each route argument's constraints against the argument
+  # type's constraint schema, exactly like Ash does for resource attributes and
+  # action arguments.
+  #
+  # This normalizes route arguments to the same shape as manifest inputs at the
+  # source, by validating and then running `Ash.Type.init/2` as Ash does for
+  # action arguments: type constraint defaults (e.g. `allow_empty?: false,
+  # trim?: true` for strings) are made explicit and a NewType's own constraints
+  # are merged in, so every downstream consumer — the request
+  # handler's constraint application, TS type mapping, and the shared Zod/
+  # Valibot field composition in `SchemaCore` — sees identical data regardless
+  # of whether a field originated from an RPC action or a typed controller.
+  #
+  # A route's `returns` constraints are folded the same way, so result type
+  # generation sees the same normalized shape as a generic action's `returns`.
+  # The plain-data rule for argument and `returns` types is checked when the
+  # manifest compiles (`AshTypescript.Manifest.PlainData`).
+  #
+  # Invalid constraints (typos, wrong option types) and types that aren't Ash
+  # types become compile-time errors, matching Ash's behavior for resource
+  # arguments.
 
   use Spark.Dsl.Transformer
 

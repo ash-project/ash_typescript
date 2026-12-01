@@ -3,36 +3,35 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.ScalarAliases do
-  @moduledoc """
-  The TypeScript alias names of scalars: scalar custom types (a `kind:
-  :unknown` use of a `use Ash.Type` module, with a `scalar` entry or
-  `typescript_type/0`, or of a NewType over one, typed by its own `scalar`
-  entry) and NewTypes over primitives (a definition whose kind the kind table
-  maps, such as `:string` or `:integer`; not enums, arrays, unions,
-  containers or resources).
-
-  `name/2` takes the node `TypeMapper` maps the scalar from (the `:unknown`
-  use, or the NewType's definition) and returns the first of:
-
-    1. the `ts_alias` of the module's manifest `scalar` entry: a string, or an
-       MFA called with the node's constraints, whose `nil` keeps that use
-       inline with no fallback;
-    2. the type's `typescript_type_alias/0`;
-    3. the `ts_alias` of a built-in `scalar` entry
-       (`AshTypescript.CustomTypes.Builtin`: ULID, Ltree), with the same rule,
-       when the manifest has no `scalar` entry for the module (a manifest
-       entry replaces the built-in whole);
-
-  else `nil`. A scalar's alias body is its TypeScript by the existing
-  precedence (entry `ts_type`, `typescript_type/0`, built-in, base type), so
-  `typescript_type/0` combines with any alias opt-in. A name applies at every
-  position that renders the scalar (`TypeMapper` renders the name); zod and
-  valibot schemas stay inline.
-
-  `aliases/1` and `alias_lines/1` collect the names used under the alias-walk
-  roots (`AshTypescript.Codegen.TypeAliases.roots/4`) with their bodies, one
-  alias per distinct name, for the primitive alias block of the types file.
-  """
+  @moduledoc false
+  # The TypeScript alias names of scalars: scalar custom types (a `kind:
+  # :unknown` use of a `use Ash.Type` module, with a `scalar` entry or
+  # `typescript_type/0`, or of a NewType over one, typed by its own `scalar`
+  # entry) and NewTypes over primitives (a definition whose kind the kind table
+  # maps, such as `:string` or `:integer`; not enums, arrays, unions,
+  # containers or resources).
+  #
+  # `name/2` takes the node `TypeMapper` maps the scalar from (the `:unknown`
+  # use, or the NewType's definition) and returns the first of:
+  #
+  #   1. the `ts_alias` of the module's manifest `scalar` entry: a string, or an
+  #      MFA called with the node's constraints, whose `nil` keeps that use
+  #      inline with no fallback;
+  #   2. the type's `typescript_type_alias/0`;
+  #   3. the `ts_alias` of a built-in `scalar` entry
+  #      (`AshTypescript.CustomTypes.Builtin`: ULID, Ltree), with the same rule,
+  #      when the manifest has no `scalar` entry for the module (a manifest
+  #      entry replaces the built-in whole);
+  #
+  # else `nil`. A scalar's alias body is its TypeScript by the existing
+  # precedence (entry `ts_type`, `typescript_type/0`, built-in, base type), so
+  # `typescript_type/0` combines with any alias opt-in. A name applies at every
+  # position that renders the scalar (`TypeMapper` renders the name); zod and
+  # valibot schemas stay inline.
+  #
+  # `aliases/1` and `alias_lines/1` collect the names used under the alias-walk
+  # roots (`AshTypescript.Codegen.TypeAliases.roots/4`) with their bodies, one
+  # alias per distinct name, for the primitive alias block of the types file.
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.TypeMapper

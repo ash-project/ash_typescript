@@ -3,14 +3,13 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.ImportResolver do
-  @moduledoc """
-  Resolves relative import paths between generated TypeScript files
-  and generates namespace re-export content.
-
-  Used when generating namespace re-export files that need to import
-  from the main generated file, or when any generated file needs to
-  import from another.
-  """
+  @moduledoc false
+  # Resolves relative import paths between generated TypeScript files
+  # and generates namespace re-export content.
+  #
+  # Used when generating namespace re-export files that need to import
+  # from the main generated file, or when any generated file needs to
+  # import from another.
 
   @namespace_custom_code_marker "// --- Custom code below this line is preserved on regeneration (do not edit this line) ---"
 

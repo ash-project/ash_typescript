@@ -8,7 +8,9 @@ defmodule AshTypescript.Manifest.Custom do
   structs.
 
   ash_typescript-owned (codegen) data lives under `custom.ash_typescript`,
-  written by `AshTypescript.Manifest.Decorator`. Client names, argument
+  written when the manifest module compiles: on resources, types and
+  entrypoints, and at manifest level for typed controller routes, typed
+  channel publications and `custom_types`. Client names, argument
   overrides, relationship query capabilities and action precomputation live
   under `custom.ash_rpc` (written by `AshRpc.Manifest.Decorator`): codegen
   reads client names through `Codegen.ClientNames`, and the rest
@@ -65,8 +67,8 @@ defmodule AshTypescript.Manifest.Custom do
   when the module is not in the manifest.
 
   Accepts an optional manifest module so callers operating on a scoped
-  manifest (e.g. verifiers running against inline domains via
-  `AshTypescript.Manifest.verify_for_domains/1`) resolve against that
+  manifest (e.g. verifiers running against an inline manifest module over
+  other domains) resolve against that
   manifest instead of the globally configured one. `nil` uses
   `AshTypescript.manifest/0`, `AshTypescript.with_manifest/2` override included.
   """

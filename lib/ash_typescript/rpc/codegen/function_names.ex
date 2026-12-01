@@ -3,18 +3,17 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionNames do
-  @moduledoc """
-  Single source of truth for the generated function and type names derived
-  from an RPC action name or a typed query.
-
-  Every module that emits or advertises these names (the function renderers,
-  the export collector, and both manifest generators) must derive them here —
-  independent string interpolation of the same name is exactly the drift shape
-  that has produced advertised-but-nonexistent exports before.
-
-  Each builder that formats takes the output formatter; its one-argument
-  form uses the configured `AshTypescript.output_field_formatter()`.
-  """
+  @moduledoc false
+  # Single source of truth for the generated function and type names derived
+  # from an RPC action name or a typed query.
+  #
+  # Every module that emits or advertises these names (the function renderers,
+  # the export collector, and both manifest generators) must derive them here —
+  # independent string interpolation of the same name is exactly the drift shape
+  # that has produced advertised-but-nonexistent exports before.
+  #
+  # Each builder that formats takes the output formatter; its one-argument
+  # form uses the configured `AshTypescript.output_field_formatter()`.
 
   alias AshTypescript.FieldFormatter
   alias AshTypescript.Helpers

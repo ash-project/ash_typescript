@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.ChannelRenderer do
-  @moduledoc """
-  Renders Channel-specific TypeScript functions (handler-based, Phoenix channels).
-
-  Takes the function "shape" from FunctionCore and renders it as a
-  Channel function using executeActionChannelPush.
-  """
+  @moduledoc false
+  # Renders Channel-specific TypeScript functions (handler-based, Phoenix channels).
+  #
+  # Takes the function "shape" from FunctionCore and renders it as a
+  # Channel function using executeActionChannelPush.
 
   alias AshTypescript.Rpc.Codegen.FunctionGenerators.{FunctionCore, JsdocGenerator}
   alias AshTypescript.Rpc.Codegen.FunctionNames

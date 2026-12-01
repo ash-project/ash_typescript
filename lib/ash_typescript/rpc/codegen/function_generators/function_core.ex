@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
-  @moduledoc """
-  Builds the common "shape" of RPC functions, independent of transport.
-
-  This module extracts all the shared logic between HTTP and Channel function generation,
-  returning a structured map that renderers use to emit transport-specific TypeScript.
-
-  The core philosophy is: "What to generate" (business logic) is separate from
-  "How to format it" (presentation/transport-specific rendering).
-  """
+  @moduledoc false
+  # Builds the common "shape" of RPC functions, independent of transport.
+  #
+  # This module extracts all the shared logic between HTTP and Channel function generation,
+  # returning a structured map that renderers use to emit transport-specific TypeScript.
+  #
+  # The core philosophy is: "What to generate" (business logic) is separate from
+  # "How to format it" (presentation/transport-specific rendering).
 
   import AshTypescript.Codegen
   import AshTypescript.Helpers

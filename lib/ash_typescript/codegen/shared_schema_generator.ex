@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SharedSchemaGenerator do
-  @moduledoc """
-  Generates a shared validation schema file for any `SchemaFormatter` implementation.
-
-  Assembles all schemas into a single dedicated file:
-  - Named schemas of declared custom types
-  - Resource-level schemas (embedded resources, struct arguments)
-  - Per-action RPC schemas
-  - Per-route controller schemas
-  """
+  @moduledoc false
+  # Generates a shared validation schema file for any `SchemaFormatter` implementation.
+  #
+  # Assembles all schemas into a single dedicated file:
+  # - Named schemas of declared custom types
+  # - Resource-level schemas (embedded resources, struct arguments)
+  # - Per-action RPC schemas
+  # - Per-route controller schemas
 
   alias AshTypescript.Codegen.ImportResolver
 

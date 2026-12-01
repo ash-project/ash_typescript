@@ -18,8 +18,7 @@ defmodule AshTypescript.CustomTypes.MapType do
 
   `ts_alias` is the exported TypeScript alias (default: the type's
   `typescript_type_alias/0`, else the joined module name,
-  `SomeLib.Coordinates` → `SomeLibCoordinates`;
-  `AshTypescript.CustomTypes.alias_name/3`). The named zod / valibot schemas
+  `SomeLib.Coordinates` → `SomeLibCoordinates`). The named zod / valibot schemas
   are the alias followed by the configured schema suffix; a replacement gets
   none.
   """

@@ -3,49 +3,48 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Decorator do
-  @moduledoc """
-  Walks a freshly generated `%Ash.Info.Manifest{}` once and populates
-  `custom.ash_typescript` on every struct that carries ash_typescript-owned
-  (codegen) data. Client names, argument overrides, relationship query
-  capabilities and action precomputation live under `custom.ash_rpc`, written
-  by `AshRpc.Manifest.Decorator` before this decorator runs.
-
-    * `manifest.resources[i].custom.ash_typescript` — for resources that use
-      the `AshTypescript.Resource` extension: the TypeScript `type_name`.
-
-    * `manifest.types[i].resource.custom.ash_typescript` — same shape as above,
-      applied to the embedded `%Manifest.Resource{}` carried inside each
-      `kind: :embedded_resource` type entry.
-
-    * `manifest.types[i].custom.ash_typescript` — the `type_name` for type
-      modules that export `typescript_field_names/0` or `typescript_type/0`,
-      except declared custom types (`AshRpc.Manifest.Custom.custom_type?/1`),
-      which get their `type_alias_names` instead
-      (`AshTypescript.CustomTypes.names/2`, read through
-      `AshTypescript.Manifest.Custom.type_alias_names/1`). A field-bearing
-      NewType that opts into an alias (a field-less `map` entry or
-      `typescript_type_alias/0`; `AshTypescript.CustomTypes.alias_name/3`)
-      gets `type_alias_names` too, beside its `type_name` when it has one.
-
-    * `manifest.entrypoints[i].custom.ash_typescript` — the `rpc_action`,
-      `typed_query` and `domain` of the `config.ash_typescript` payload that
-      `RpcConfigCollector` passed into `Ash.Info.Manifest.Generator.generate/1`,
-      plus the off-wire `AshRpc.Entrypoint` for typed queries. Each typed query goes
-      through `AshRpc.Manifest.Decorator.check_untyped_structs!/4` (ash_rpc
-      checks only wire entrypoints), which raises
-      `AshRpc.Manifest.UntypedStructError` when it reaches an untyped struct
-      or an undeclared map-like custom type (with the `hint:` option's text).
-
-  Runtime callers should read decorated data via `AshTypescript.Manifest.Custom`
-  rather than poking at `:custom` directly.
-
-  This module is pure: given a manifest decorated by `AshRpc.Manifest.Decorator`
-  in, returns a manifest out. All
-  module-level information it needs (Spark DSL state on resource modules,
-  `typescript_field_names/0` callbacks) is queried via the module atoms that
-  the manifest already references — `BuildManifest`, which runs before it, is
-  responsible for ensuring every referenced module is compiled before decoration runs.
-  """
+  @moduledoc false
+  # Walks a freshly generated `%Ash.Info.Manifest{}` once and populates
+  # `custom.ash_typescript` on every struct that carries ash_typescript-owned
+  # (codegen) data. Client names, argument overrides, relationship query
+  # capabilities and action precomputation live under `custom.ash_rpc`, written
+  # by `AshRpc.Manifest.Decorator` before this decorator runs.
+  #
+  #   * `manifest.resources[i].custom.ash_typescript` — for resources that use
+  #     the `AshTypescript.Resource` extension: the TypeScript `type_name`.
+  #
+  #   * `manifest.types[i].resource.custom.ash_typescript` — same shape as above,
+  #     applied to the embedded `%Manifest.Resource{}` carried inside each
+  #     `kind: :embedded_resource` type entry.
+  #
+  #   * `manifest.types[i].custom.ash_typescript` — the `type_name` for type
+  #     modules that export `typescript_field_names/0` or `typescript_type/0`,
+  #     except declared custom types (`AshRpc.Manifest.Custom.custom_type?/1`),
+  #     which get their `type_alias_names` instead
+  #     (`AshTypescript.CustomTypes.names/2`, read through
+  #     `AshTypescript.Manifest.Custom.type_alias_names/1`). A field-bearing
+  #     NewType that opts into an alias (a field-less `map` entry or
+  #     `typescript_type_alias/0`; `AshTypescript.CustomTypes.alias_name/3`)
+  #     gets `type_alias_names` too, beside its `type_name` when it has one.
+  #
+  #   * `manifest.entrypoints[i].custom.ash_typescript` — the `rpc_action`,
+  #     `typed_query` and `domain` of the `config.ash_typescript` payload that
+  #     `RpcConfigCollector` passed into `Ash.Info.Manifest.Generator.generate/1`,
+  #     plus the off-wire `AshRpc.Entrypoint` for typed queries. Each typed query goes
+  #     through `AshRpc.Manifest.Decorator.check_untyped_structs!/4` (ash_rpc
+  #     checks only wire entrypoints), which raises
+  #     `AshRpc.Manifest.UntypedStructError` when it reaches an untyped struct
+  #     or an undeclared map-like custom type (with the `hint:` option's text).
+  #
+  # Runtime callers should read decorated data via `AshTypescript.Manifest.Custom`
+  # rather than poking at `:custom` directly.
+  #
+  # This module is pure: given a manifest decorated by `AshRpc.Manifest.Decorator`
+  # in, returns a manifest out. All
+  # module-level information it needs (Spark DSL state on resource modules,
+  # `typescript_field_names/0` callbacks) is queried via the module atoms that
+  # the manifest already references — `BuildManifest`, which runs before it, is
+  # responsible for ensuring every referenced module is compiled before decoration runs.
 
   alias Ash.Info.Manifest
   alias AshTypescript.{CustomTypes, Helpers}

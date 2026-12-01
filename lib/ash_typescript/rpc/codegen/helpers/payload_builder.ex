@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.Helpers.PayloadBuilder do
-  @moduledoc """
-  Builds TypeScript payload field definitions for RPC function implementations.
-
-  Payload fields are the actual JavaScript object properties that get sent to the
-  server when an RPC function is called. They map configuration values to the
-  expected server payload format.
-  """
+  @moduledoc false
+  # Builds TypeScript payload field definitions for RPC function implementations.
+  #
+  # Payload fields are the actual JavaScript object properties that get sent to the
+  # server when an RPC function is called. They map configuration values to the
+  # expected server payload format.
 
   import AshTypescript.Helpers
 

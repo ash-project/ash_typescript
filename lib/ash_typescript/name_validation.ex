@@ -3,43 +3,42 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.NameValidation do
-  @moduledoc """
-  The rules for the names codegen emits, and the predicates they use.
-
-  The rules are pure functions of one name and its context: they take plain
-  values (atoms, strings, booleans), never a manifest, a resource, a DSL
-  struct or a formatter. Each returns `:ok` or `{:error, reason}`, with the
-  first reason that applies:
-
-    * `check_client_name/3`: a client name (a key of a generated object);
-    * `check_binding_name/2`: a generated function, const, type or schema
-      name;
-    * `check_raw_binding_name/1`: the raw `rpc_action`, `typed_query` or route
-      name;
-    * `check_alias_name/2`: a static type alias.
-
-  Where each name sits in the manifest, and how a problem is reported, is
-  `AshTypescript.Manifest.NameCheck`'s, which applies `check_client_name/3`
-  to every client name, `check_binding_name/2` and
-  `check_raw_binding_name/1` to every binding name, and `check_alias_name/2`
-  to every static type alias, when the manifest compiles.
-
-  The predicates:
-
-    * `identifier?/1`: the name can be written as is as a TypeScript property
-      name or identifier;
-    * `invalid_name?/1`: the name has an underscore before a digit (`field_1`,
-      whose formatted `field1` doesn't tell it from `field1`) or a `?`;
-    * `reserved_word?/1`: TypeScript can't bind the name as a function or const
-      in a generated ES module;
-    * `type_keyword?/1`: the name is a predefined TypeScript type name, which
-      can't name a type alias;
-    * `usable_raw_binding_name?/1`: the raw binding name could be used as is,
-      so a bad name formatted from it is the formatter's doing;
-    * `make_name_better/1`: the rename suggestion shown in error messages,
-      and `suggest_name/1`, which also turns other non-identifier characters
-      into underscores.
-  """
+  @moduledoc false
+  # The rules for the names codegen emits, and the predicates they use.
+  #
+  # The rules are pure functions of one name and its context: they take plain
+  # values (atoms, strings, booleans), never a manifest, a resource, a DSL
+  # struct or a formatter. Each returns `:ok` or `{:error, reason}`, with the
+  # first reason that applies:
+  #
+  #   * `check_client_name/3`: a client name (a key of a generated object);
+  #   * `check_binding_name/2`: a generated function, const, type or schema
+  #     name;
+  #   * `check_raw_binding_name/1`: the raw `rpc_action`, `typed_query` or route
+  #     name;
+  #   * `check_alias_name/2`: a static type alias.
+  #
+  # Where each name sits in the manifest, and how a problem is reported, is
+  # `AshTypescript.Manifest.NameCheck`'s, which applies `check_client_name/3`
+  # to every client name, `check_binding_name/2` and
+  # `check_raw_binding_name/1` to every binding name, and `check_alias_name/2`
+  # to every static type alias, when the manifest compiles.
+  #
+  # The predicates:
+  #
+  #   * `identifier?/1`: the name can be written as is as a TypeScript property
+  #     name or identifier;
+  #   * `invalid_name?/1`: the name has an underscore before a digit (`field_1`,
+  #     whose formatted `field1` doesn't tell it from `field1`) or a `?`;
+  #   * `reserved_word?/1`: TypeScript can't bind the name as a function or const
+  #     in a generated ES module;
+  #   * `type_keyword?/1`: the name is a predefined TypeScript type name, which
+  #     can't name a type alias;
+  #   * `usable_raw_binding_name?/1`: the raw binding name could be used as is,
+  #     so a bad name formatted from it is the formatter's doing;
+  #   * `make_name_better/1`: the rename suggestion shown in error messages,
+  #     and `suggest_name/1`, which also turns other non-identifier characters
+  #     into underscores.
 
   @type reason ::
           :not_identifier
@@ -165,8 +164,8 @@ defmodule AshTypescript.NameValidation do
 
   @doc """
   Returns the suggested replacement name for use in error messages. Does not
-  apply the configured client formatter — callers should call this only to
-  show the user what to put in their `field_names` mapping.
+  apply the configured client formatter — callers use it only in error
+  messages (a `field_names` value or a rename suggestion).
   """
   def make_name_better(name) do
     name

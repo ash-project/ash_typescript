@@ -3,41 +3,40 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
-  @moduledoc """
-  Compile-time check that every type reachable from the manifest can be mapped
-  to a TypeScript type.
-
-  The manifest generator classifies custom `use Ash.Type` modules it cannot
-  categorize as `kind: :unknown` (module preserved). Codegen can only map such
-  a module when it implements `typescript_type/0`, has a `scalar` entry
-  in the manifest module's `custom_types` section, or has a built-in one (see
-  `AshTypescript.Codegen.TypeMapper.unknown_module_mapping/2`). Anything else
-  fails codegen; this verifier surfaces all offenders at compile time in one
-  aggregated error instead of a mid-codegen raise on the first one. The
-  entries are read from the manifest being verified.
-
-  `kind: :unknown` types without a module (e.g. generic actions without a
-  declared return type) are skipped — there is nothing to map or to point at.
-
-  Custom types whose values are maps or structs get their TypeScript from
-  declared fields, so the same error also lists, under their own headings:
-
-    * map-like `:unknown` uses (`AshRpc.Introspection.map_like_custom_type?/2`)
-      without declared fields. ash_rpc rejects those that RPC actions reach
-      when it decorates the manifest; this covers the rest (for example an
-      attribute of a resource whose only RPC action is generic);
-    * declared custom types (`AshRpc.Manifest.Custom.custom_type?/1`
-      definitions) and map-like `:unknown` uses whose module exports
-      `typescript_type/0` or is covered by a `scalar` entry (the
-      manifest's or a built-in), with the migration message.
-
-  Walks the top level of each definition site: resource fields (and
-  calculation arguments), entrypoint action inputs/returns/metadata, and standalone type definitions in
-  `manifest.types` (including embedded resources). Nested references to named
-  types (`:type_ref`, `:embedded_resource`, `:resource`) are not descended
-  into, because their full definitions are walked independently — this also
-  makes cycles impossible.
-  """
+  @moduledoc false
+  # Compile-time check that every type reachable from the manifest can be mapped
+  # to a TypeScript type.
+  #
+  # The manifest generator classifies custom `use Ash.Type` modules it cannot
+  # categorize as `kind: :unknown` (module preserved). Codegen can only map such
+  # a module when it implements `typescript_type/0`, has a `scalar` entry
+  # in the manifest module's `custom_types` section, or has a built-in one (see
+  # `AshTypescript.Codegen.TypeMapper.unknown_module_mapping/2`). Anything else
+  # fails codegen; this verifier surfaces all offenders at compile time in one
+  # aggregated error instead of a mid-codegen raise on the first one. The
+  # entries are read from the manifest being verified.
+  #
+  # `kind: :unknown` types without a module (e.g. generic actions without a
+  # declared return type) are skipped — there is nothing to map or to point at.
+  #
+  # Custom types whose values are maps or structs get their TypeScript from
+  # declared fields, so the same error also lists, under their own headings:
+  #
+  #   * map-like `:unknown` uses (`AshRpc.Introspection.map_like_custom_type?/2`)
+  #     without declared fields. ash_rpc rejects those that RPC actions reach
+  #     when it decorates the manifest; this covers the rest (for example an
+  #     attribute of a resource whose only RPC action is generic);
+  #   * declared custom types (`AshRpc.Manifest.Custom.custom_type?/1`
+  #     definitions) and map-like `:unknown` uses whose module exports
+  #     `typescript_type/0` or is covered by a `scalar` entry (the
+  #     manifest's or a built-in), with the migration message.
+  #
+  # Walks the top level of each definition site: resource fields (and
+  # calculation arguments), entrypoint action inputs/returns/metadata, and standalone type definitions in
+  # `manifest.types` (including embedded resources). Nested references to named
+  # types (`:type_ref`, `:embedded_resource`, `:resource`) are not descended
+  # into, because their full definitions are walked independently — this also
+  # makes cycles impossible.
 
   use Spark.Dsl.Verifier
 

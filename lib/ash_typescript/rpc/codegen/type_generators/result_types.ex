@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
-  @moduledoc """
-  Generates TypeScript result types for RPC actions.
-
-  Result types define the shape of data returned from RPC actions, including:
-  - Field selection types (which fields can be selected)
-  - Inferred result types (what the result looks like given a field selection)
-  - Pagination wrapper types (for paginated results)
-  - Metadata integration (for actions that return metadata)
-  """
+  @moduledoc false
+  # Generates TypeScript result types for RPC actions.
+  #
+  # Result types define the shape of data returned from RPC actions, including:
+  # - Field selection types (which fields can be selected)
+  # - Inferred result types (what the result looks like given a field selection)
+  # - Pagination wrapper types (for paginated results)
+  # - Metadata integration (for actions that return metadata)
 
   import AshTypescript.Codegen
 
@@ -37,6 +36,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
     * `action` - The Ash action
     * `rpc_action` - The RPC action configuration
     * `rpc_action_name` - The snake_case name of the RPC action
+    * `resource_lookup` - The manifest's resource lookup
 
   ## Returns
 

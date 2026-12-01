@@ -3,15 +3,14 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
-  @moduledoc """
-  Generates TypeScript pagination result types for RPC actions.
-
-  Supports:
-  - Offset pagination (limit/offset)
-  - Keyset pagination (limit/after/before)
-  - Mixed pagination (both offset and keyset)
-  - Conditional pagination (optional pagination)
-  """
+  @moduledoc false
+  # Generates TypeScript pagination result types for RPC actions.
+  #
+  # Supports:
+  # - Offset pagination (limit/offset)
+  # - Keyset pagination (limit/after/before)
+  # - Mixed pagination (both offset and keyset)
+  # - Conditional pagination (optional pagination)
 
   import AshTypescript.Helpers
 

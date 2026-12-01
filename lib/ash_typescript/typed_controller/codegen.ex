@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Codegen do
-  @moduledoc """
-  Entry point for TypeScript path helper code generation.
-
-  Orchestrates the generation of TypeScript path helper functions
-  from typed controller routes configured in the DSL.
-  """
+  @moduledoc false
+  # Entry point for TypeScript path helper code generation.
+  #
+  # Orchestrates the generation of TypeScript path helper functions
+  # from typed controller routes configured in the DSL.
 
   alias AshTypescript.TypeSystem.Introspection
 
@@ -240,14 +239,18 @@ defmodule AshTypescript.TypedController.Codegen do
   @doc """
   Generates typed controller TypeScript content for the multi-file architecture.
 
-  This generates the controller routes file with imports from shared types file.
-  No inline types, no Zod schemas — those live in ash_types.ts and ash_zod.ts.
+  Generates the routes file: path helpers, fetch functions and their
+  input/result types. Shared types are imported from ash_types.ts; validation
+  schemas live in the schema files.
 
   ## Parameters
 
     * `opts` - Options keyword list:
       * `:router` - Phoenix router module
       * `:import_paths` - `%{types: path}` for import resolution (types only, no Zod)
+      * `:shared_type_names` - Type names exported by ash_types.ts (for the import)
+      * `:base_path` - Base URL prefix (defaults to `typed_controller_base_path`)
+      * `:output_file` - Output file path (defaults to `routes_output_file`)
   """
   def generate_controller_content(opts) do
     router = Keyword.get(opts, :router) || AshTypescript.router()

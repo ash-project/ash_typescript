@@ -3,18 +3,18 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Resource.Verifiers.VerifyArgumentNames do
-  @moduledoc """
-  Verifies that every `argument_names` entry names a declared argument of an
-  existing action.
+  @moduledoc false
+  # Verifies that every `argument_names` entry names a declared argument of an
+  # existing action.
+  #
+  # An entry's client name wins over the name of a resource field the argument
+  # shares a name with (ash_rpc gives an action input its override first), so an
+  # entry for an attribute the action accepts would rename that field on input
+  # only. Such an attribute takes its client name from `field_names`.
+  #
+  # Whether a client name is a TypeScript identifier is checked with every other
+  # client name when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
 
-  An entry's client name wins over the name of a resource field the argument
-  shares a name with (ash_rpc gives an action input its override first), so an
-  entry for an attribute the action accepts would rename that field on input
-  only. Such an attribute takes its client name from `field_names`.
-
-  Whether a client name is a TypeScript identifier is checked with every other
-  client name when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
-  """
   use Spark.Dsl.Verifier
   alias Spark.Dsl.Verifier
 

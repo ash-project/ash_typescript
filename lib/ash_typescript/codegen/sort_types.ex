@@ -3,16 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SortTypes do
-  @moduledoc """
-  Generates TypeScript sort field `as const` arrays and derived union types for Ash resources.
-
-  Each resource gets:
-  - `{resourceName}SortFields` — a runtime `as const` array of sortable field names
-  - `{ResourceName}SortField` — a union type derived from the array
-
-  Sortable fields are driven by `Ash.Info.Manifest`: any field whose
-  `sortable?` is `true` is included, under its decorated client name.
-  """
+  @moduledoc false
+  # Generates TypeScript sort field `as const` arrays and derived union types for Ash resources.
+  #
+  # Each resource gets:
+  # - `{resourceName}SortFields` — a runtime `as const` array of sortable field names
+  # - `{ResourceName}SortField` — a union type derived from the array
+  #
+  # Sortable fields are driven by `Ash.Info.Manifest`: any field whose
+  # `sortable?` is `true` is included, under its decorated client name.
 
   alias AshTypescript.Codegen.{ClientNames, Helpers}
 

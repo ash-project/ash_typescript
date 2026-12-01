@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypeSystem.Introspection do
-  @moduledoc """
-  Core type introspection and classification for Ash types.
-
-  Detects custom types (`typescript_type/0`), resolves named type
-  definitions from the decorated manifest, walks the type nodes codegen
-  renders (`reachable_nodes/1`).
-  """
+  @moduledoc false
+  # Core type introspection and classification for Ash types.
+  #
+  # Detects custom types (`typescript_type/0`), resolves named type
+  # definitions from the decorated manifest, walks the type nodes codegen
+  # renders (`reachable_nodes/1`).
 
   alias Ash.Info.Manifest.Type
 

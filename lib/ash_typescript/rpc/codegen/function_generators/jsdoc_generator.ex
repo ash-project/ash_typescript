@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.JsdocGenerator do
-  @moduledoc """
-  Generates JSDoc comments for RPC functions.
-
-  Provides IDE discoverability by adding documentation with metadata tags
-  that describe the action type, resource, internal action name, and namespace.
-  """
+  @moduledoc false
+  # Generates JSDoc comments for RPC functions.
+  #
+  # Provides IDE discoverability by adding documentation with metadata tags
+  # that describe the action type, resource, internal action name, and namespace.
 
   alias AshTypescript.Helpers
 
@@ -27,7 +26,8 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.JsdocGenerator do
 
   ## Example Output
 
-  Default (relative paths):
+  With `config :ash_typescript, add_ash_internals_to_jsdoc: true` (paths relative
+  to the project root):
 
       /**
        * List all users
@@ -42,7 +42,8 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.JsdocGenerator do
        * @deprecated Use listUsersV2 instead
        */
 
-  With `:source_path_prefix` set to "backend" (for monorepos):
+  With `config :ash_typescript, source_path_prefix: "backend"` as well (for
+  monorepos):
 
       /**
        * List all users

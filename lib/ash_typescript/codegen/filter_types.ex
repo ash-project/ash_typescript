@@ -3,36 +3,38 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.FilterTypes do
-  @moduledoc """
-  Generates TypeScript filter types for Ash resources.
+  @moduledoc false
+  # Generates TypeScript filter types for Ash resources.
+  #
+  # Generates:
+  # - `{ResourceName}FilterInput` — full typed filter objects with per-field operators
+  # - `{resourceName}FilterFields` — runtime `as const` array of filterable field names
+  # - `{ResourceName}FilterField` — union type derived from the array
+  #
+  # Per-field operator lists are driven by `Ash.Info.Manifest`:
+  # `field.filter_operators` is a list of `%Ash.Info.Manifest.ApplicableOperator{}`
+  # records carrying both the canonical operator name (e.g. `:==`, `:<`) and a
+  # pre-resolved `rhs` (`:same` | `:any` | `{:concrete, type}` | `{:array, rhs}`).
+  # The TS renderer types the operators in `@typed_operators` and the
+  # functions in `@typed_functions`, names each by its Ash name in ash_rpc's
+  # `:filter_ops` vocabulary (`AshRpc.Manifest.vocabulary/1`, the keys the
+  # runtime accepts) and types its value as ash_rpc reads it
+  # (`AshRpc.Introspection.filter_operator_value_type/2`).
+  #
+  # Operator values are typed with the field's input rendering: ash_rpc reads
+  # them as input, so a structured value takes the same client keys (optional
+  # ones optional) as an action input of that type. Which operators a field
+  # gets is ash_rpc's rule (`AshRpc.Introspection.filter_operator_allowed?/3`),
+  # the one its runtime enforces: a value that is or reaches a resource or
+  # embedded resource (a record sent over the wire never equals a stored one)
+  # has `isNil` only, and a structured value (typed maps and structs, keywords,
+  # tuples and unions that aren't declared custom types) has no ordering
+  # operators. A union value leaves out the members that are records.
+  #
+  # Fields/relationships whose `filterable?` is `false` are skipped entirely, and
+  # so are relationships whose destination resource isn't exposed (lacks the
+  # `AshTypescript.Resource` extension).
 
-  Generates:
-  - `{ResourceName}FilterInput` — full typed filter objects with per-field operators
-  - `{resourceName}FilterFields` — runtime `as const` array of filterable field names
-  - `{ResourceName}FilterField` — union type derived from the array
-
-  Per-field operator lists are driven by `Ash.Info.Manifest`:
-  `field.filter_operators` is a list of `%Ash.Info.Manifest.ApplicableOperator{}`
-  records carrying both the canonical operator name (e.g. `:==`, `:<`) and a
-  pre-resolved `rhs` (`:same` | `:any` | `{:concrete, type}` | `{:array, rhs}`).
-  The TS renderer types the operators in `@typed_operators` and the
-  functions in `@typed_functions`, names each by its Ash name in ash_rpc's
-  `:filter_ops` vocabulary (`AshRpc.Manifest.vocabulary/1`, the keys the
-  runtime accepts) and types its value as ash_rpc reads it
-  (`AshRpc.Introspection.filter_operator_value_type/2`).
-
-  Operator values are typed with the field's input rendering: ash_rpc reads
-  them as input, so a structured value takes the same client keys (optional
-  ones optional) as an action input of that type. Which operators a field
-  gets is ash_rpc's rule (`AshRpc.Introspection.filter_operator_allowed?/3`),
-  the one its runtime enforces: a value that is or reaches a resource or
-  embedded resource (a record sent over the wire never equals a stored one)
-  has `isNil` only, and a structured value (typed maps and structs, keywords,
-  tuples and unions that aren't declared custom types) has no ordering
-  operators. A union value leaves out the members that are records.
-
-  Fields/relationships whose `filterable?` is `false` are skipped entirely.
-  """
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.{ClientNames, Helpers, TypeMapper}
   alias AshTypescript.Rpc.Codegen.FunctionNames
@@ -102,7 +104,8 @@ defmodule AshTypescript.Codegen.FilterTypes do
 
   Includes fields whose manifest `filterable?` is `true` (attributes,
   calculations, aggregates) and relationships whose manifest `filterable?` is
-  `true`.
+  `true` and whose destination resource is exposed (has the
+  `AshTypescript.Resource` extension).
   """
   def generate_filter_field_arrays(resources, resource_lookup) when is_list(resources) do
     Enum.map_join(resources, "\n", &generate_filter_field_array(&1, resource_lookup))

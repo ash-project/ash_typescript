@@ -3,10 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Codegen.RouteConfigCollector do
-  @moduledoc """
-  Reads the typed controller routes codegen renders. The route set comes from
-  the manifest; the DSL supplies rendering-only options.
-  """
+  @moduledoc false
+  # Reads the typed controller routes codegen renders. The route set comes from
+  # the manifest; the DSL supplies rendering-only options.
 
   @doc """
   The typed controller routes stored in the manifest, as

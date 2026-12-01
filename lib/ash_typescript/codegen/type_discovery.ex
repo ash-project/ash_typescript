@@ -3,18 +3,17 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.TypeDiscovery do
-  @moduledoc """
-  Discovers RPC-configured resources and builds configuration warnings.
-
-  Type discovery and reachability analysis are handled by `Ash.Info.Manifest.Generator.Reachability`.
-  This module provides AshTypescript-specific functionality:
-
-  - `get_rpc_resources/1` - Gets RPC-configured resources from domains
-  - `build_rpc_warnings/3` - Builds formatted warning message for misconfigured resources
-  - `find_resources_missing_from_rpc_config/1` - Finds resources with extension but not configured
-  - `build_unlisted_typed_modules_warning/3` - Builds the warning for typed controllers and
-    typed channels the manifest doesn't list
-  """
+  @moduledoc false
+  # Discovers RPC-configured resources and builds configuration warnings.
+  #
+  # Type discovery and reachability analysis are handled by `Ash.Info.Manifest.Generator.Reachability`.
+  # This module provides AshTypescript-specific functionality:
+  #
+  # - `get_rpc_resources/1` - Gets RPC-configured resources from domains
+  # - `build_rpc_warnings/3` - Builds formatted warning message for misconfigured resources
+  # - `find_resources_missing_from_rpc_config/1` - Finds resources with extension but not configured
+  # - `build_unlisted_typed_modules_warning/3` - Builds the warning for typed controllers and
+  #   typed channels the manifest doesn't list
 
   alias AshTypescript.Manifest.Custom
   alias AshTypescript.TypedChannel.Info, as: ChannelInfo

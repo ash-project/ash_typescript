@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.UtilityTypes do
-  @moduledoc """
-  Generates TypeScript utility types for field selection and type inference.
-
-  These types are shared between RPC and typed controller code generation,
-  including TypedSchema, UnionToIntersection, InferResult, pagination helpers,
-  and error types.
-  """
+  @moduledoc false
+  # Generates TypeScript utility types for field selection and type inference.
+  #
+  # Used by the RPC client file and emitted in the shared types file only when
+  # RPC output is configured: TypedSchema, UnionToIntersection, InferResult,
+  # pagination helpers and error types.
 
   import AshTypescript.Helpers
 

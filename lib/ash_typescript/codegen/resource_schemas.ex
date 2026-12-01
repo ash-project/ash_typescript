@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.ResourceSchemas do
-  @moduledoc """
-  Generates TypeScript schemas for Ash resources.
-
-  Uses a unified field classification pattern for determining how to generate
-  TypeScript definitions. The `classify_field/1` function categorizes fields
-  into types like :primitive, :relationship, :embedded, :union, etc.
-  """
+  @moduledoc false
+  # Generates TypeScript schemas for Ash resources.
+  #
+  # Uses a unified field classification pattern for determining how to generate
+  # TypeScript definitions. The `classify_field/1` function categorizes fields
+  # into types like :primitive, :embedded, :union, etc.
 
   alias AshTypescript.Codegen.{ClientNames, Helpers, TypeMapper}
   alias AshTypescript.Manifest.Custom
@@ -23,8 +22,7 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
   Field categories for schema generation.
 
   - `:primitive` - Simple types mapped directly to TypeScript
-  - `:relationship` - Ash relationships (has_many, belongs_to, etc.)
-  - `:embedded` - Embedded resources
+  - `:embedded` - A resource or embedded resource value
   - `:union` - Ash.Type.Union types
   - `:typed_map` - Map/Keyword/Tuple with field constraints
   - `:typed_struct` - Struct with fields and instance_of constraints
@@ -32,7 +30,6 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
   """
   @type field_category ::
           :primitive
-          | :relationship
           | :embedded
           | :union
           | :typed_map
@@ -42,7 +39,7 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
   @doc """
   Classifies an Ash field into a category for schema generation.
 
-  Handles relationships, calculations, and attribute types. Returns the field
+  Handles calculations with arguments and every other field by its type. Returns the field
   category which determines how to generate its TypeScript definition.
 
   Accepts an `%Ash.Info.Manifest.Field{}`.
@@ -119,6 +116,8 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
     * `allowed_resources` - List of resources allowed for schema generation (used for filtering)
     * `resources_needing_input_schema` - Optional list of resources that need InputSchema generated
       (default `[]`; embedded resources always get one)
+    * `resource_lookup` - The manifest's resource lookup (default: the configured
+      manifest's)
   """
   def generate_all_schemas_for_resources(
         resources,
