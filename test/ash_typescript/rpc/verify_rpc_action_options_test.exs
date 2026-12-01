@@ -88,7 +88,7 @@ defmodule AshTypescript.Rpc.VerifyRpcActionOptionsTest do
              verify(quote(do: rpc_action(:get_item, :read, get?: true, get_by: [:name])))
 
     assert message =~
-             "RPC action get_item: get? and get_by options are mutually exclusive. Use get? to fetch by primary key, or get_by to fetch by specific fields."
+             "RPC action get_item: get? and get_by options are mutually exclusive. Use get? for an action that returns at most one record, or get_by to look a record up by specific fields."
   end
 
   test "get_by fields that aren't attributes" do

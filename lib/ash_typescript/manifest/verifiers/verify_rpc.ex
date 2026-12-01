@@ -3,29 +3,34 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
-  @moduledoc """
-  Validates the structural consistency of `typescript_rpc` configuration against
-  the generated manifest.
+  @moduledoc false
+  # Validates the structural consistency of `typescript_rpc` configuration against
+  # the generated manifest.
+  #
+  # Checks per RPC action:
+  #
+  #   * The referenced action exists on the resource.
+  #   * The action (and any `read_action` override) is `public?: true`.
+  #   * `:get?` and `:get_by` options are coherent (read-only, mutually exclusive,
+  #     `get_by` references real attributes).
+  #   * `:allowed_loads` / `:denied_loads` are mutually exclusive, and every path
+  #     they name is a load path (`AshTypescript.Manifest.LoadPaths`).
+  #   * Each public relationship's destination has a public read action.
+  #   * `show_metadata` names only declared metadata fields.
+  #
+  # Also rejects a resource with rpc actions or typed queries that lacks the
+  # `AshTypescript.Resource` extension, and a typed query whose action is
+  # missing or not `public?`.
+  #
+  # Also enforces cross-domain uniqueness of typed query names (a duplicate RPC
+  # action name fails earlier, in ash_rpc's decorator).
+  # The names generated for RPC actions and typed queries, and every client name,
+  # are checked when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
+  #
+  # Reads `rpc_configs` (raw per-resource RPC config including typed_queries) from
+  # the manifest module's persisted state so resources that are reachability roots
+  # without rpc_actions still get their typed_queries validated.
 
-  Checks per RPC action:
-
-    * The referenced action exists on the resource.
-    * The action (and any `read_action` override) is `public?: true`.
-    * `:get?` and `:get_by` options are coherent (read-only, mutually exclusive,
-      `get_by` references real attributes).
-    * `:allowed_loads` / `:denied_loads` are mutually exclusive, and every path
-      they name is a load path (`AshTypescript.Manifest.LoadPaths`).
-    * Each public relationship's destination has a public read action.
-
-  Also enforces cross-domain uniqueness of typed query names (a duplicate RPC
-  action name fails earlier, in ash_rpc's decorator).
-  The names generated for RPC actions and typed queries, and every client name,
-  are checked when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
-
-  Reads `rpc_configs` (raw per-resource RPC config including typed_queries) from
-  the manifest module's persisted state so resources that are reachability roots
-  without rpc_actions still get their typed_queries validated.
-  """
   use Spark.Dsl.Verifier
 
   alias AshTypescript.Manifest.LoadPaths
@@ -234,7 +239,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
         {:error,
          Spark.Error.DslError.exception(
            message:
-             "RPC action #{rpc_action.name}: get? and get_by options are mutually exclusive. Use get? to fetch by primary key, or get_by to fetch by specific fields."
+             "RPC action #{rpc_action.name}: get? and get_by options are mutually exclusive. Use get? for an action that returns at most one record, or get_by to look a record up by specific fields."
          )}
 
       get_by != [] ->
