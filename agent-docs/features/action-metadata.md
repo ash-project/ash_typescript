@@ -82,7 +82,7 @@ end
 
 | Value | Behavior | Use Case |
 |-------|----------|----------|
-| `nil` (default) | Expose all metadata fields | Development, internal APIs |
+| `nil` (default) or `true` | Expose all metadata fields | Development, internal APIs |
 | `false` or `[]` | Disable metadata entirely | External APIs, simple cases |
 | `[:field1, :field2]` | Expose only specific fields | Controlled exposure, security |
 

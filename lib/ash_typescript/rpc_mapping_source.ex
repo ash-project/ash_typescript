@@ -8,10 +8,10 @@ defmodule AshTypescript.RpcMappingSource do
   `typescript` resource DSL (`field_names`, `argument_names`), types'
   `typescript_field_names/0`, and the `typescript_rpc` domain DSL.
 
-  `custom_type_fields/1` is the stateless form of
-  `AshTypescript.CustomTypes.fields_for/3`: built-in entries and type
-  callbacks, no manifest `custom_types` entries. The manifest module passes
-  its entries to decoration as a `custom_type_fields:` closure instead.
+  `custom_type_fields/1` reads a map-like custom type's fields from the
+  built-in entries and type callbacks only, not from manifest `custom_types`
+  entries. The manifest module passes its entries to decoration as a
+  `custom_type_fields:` closure instead.
 
   The output formatter and `not_found_error?` are read while the manifest compiles;
   `AshTypescript.Manifest` tracks them with `Application.compile_env/3`.
@@ -84,14 +84,15 @@ defmodule AshTypescript.RpcMappingSource do
       enable_filter?: rpc.enable_filter? != false,
       enable_sort?: rpc.enable_sort? != false,
       load_restrictions: load_restrictions(rpc),
-      exposed_metadata_fields: AshRpc.Introspection.get_exposed_metadata_fields(rpc, e.action),
+      exposed_metadata_fields: exposed_metadata_fields(rpc, e.action),
       metadata_field_names: Map.new(rpc.metadata_field_names || [])
     }
   end
 
   def entrypoint(_entrypoint), do: nil
 
-  @doc "Off-wire entrypoint for a typed query (stored in custom.ash_typescript)."
+  @doc false
+  # Off-wire entrypoint for a typed query (stored in custom.ash_typescript).
   def typed_query_entrypoint(
         %Ash.Info.Manifest.Entrypoint{
           config: %{ash_typescript: %{typed_query: tq, domain: domain}}
@@ -108,6 +109,13 @@ defmodule AshTypescript.RpcMappingSource do
   end
 
   def typed_query_entrypoint(_entrypoint), do: nil
+
+  # `show_metadata: true` exposes every field, like `nil`.
+  defp exposed_metadata_fields(%RpcAction{show_metadata: true} = rpc, action),
+    do: exposed_metadata_fields(%{rpc | show_metadata: nil}, action)
+
+  defp exposed_metadata_fields(rpc, action),
+    do: AshRpc.Introspection.get_exposed_metadata_fields(rpc, action)
 
   defp resolve_not_found_error?(nil), do: AshTypescript.Rpc.not_found_error?()
 
