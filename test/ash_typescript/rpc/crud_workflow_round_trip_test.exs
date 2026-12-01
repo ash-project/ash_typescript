@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-defmodule AshTypescript.Rpc.ComprehensiveIntegrationTest do
+defmodule AshTypescript.Rpc.CrudWorkflowRoundTripTest do
   @moduledoc """
   A create, get, update and list smoke test of the AshRpc runtime through
   `AshTypescript.RpcProfile` and the test manifest, over the fixtures'
@@ -15,8 +15,8 @@ defmodule AshTypescript.Rpc.ComprehensiveIntegrationTest do
 
   @moduletag :ash_typescript
 
-  describe "basic CRUD operations with precise assertions" do
-    test "create_todo -> get_todo -> list_todos complete workflow" do
+  describe "a todo's lifecycle over the wire" do
+    test "create_todo -> get_todo -> update_todo -> list_todos" do
       conn = TestHelpers.build_rpc_conn()
 
       # Step 1: Create a user first (required for todo relationship)

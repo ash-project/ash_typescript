@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-defmodule AshTypescript.Rpc.InputParsingStressTest do
+defmodule AshTypescript.Rpc.ExhaustiveInputRoundTripTest do
   @moduledoc """
   One exhaustive create over every input shape of the InputParsing resource:
   ash_typescript's client names (field_names, argument_names and the NewTypes'

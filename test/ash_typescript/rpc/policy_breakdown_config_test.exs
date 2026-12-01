@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-defmodule AshTypescript.Rpc.ErrorProtocolTest do
+defmodule AshTypescript.Rpc.PolicyBreakdownConfigTest do
   # config :ash_typescript, policies: reaches the errors through
   # AshTypescript.RpcProfile.show_policy_breakdowns?/0. ash_rpc's
   # error_protocol_test.exs tests the error protocol itself.
@@ -18,7 +18,7 @@ defmodule AshTypescript.Rpc.ErrorProtocolTest do
     AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:policies], :ash)
   end
 
-  describe "Error protocol implementation" do
+  describe "config :ash_typescript, policies:" do
     test "Forbidden policy error includes breakdown in message when ash_typescript config enabled" do
       Application.put_env(:ash_typescript, :policies, show_policy_breakdowns?: true)
 
