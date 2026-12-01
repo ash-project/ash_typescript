@@ -108,6 +108,11 @@ actions do
 end
 ```
 
+Each key must be a declared argument of the action. An entry wins over the client name of a
+field the argument shares a name with. An attribute the action accepts is a field, so it takes its
+client name from `field_names`; an `argument_names` entry for it fails compilation, as does one
+for an input or action that doesn't exist.
+
 **Generated TypeScript:**
 
 ```typescript

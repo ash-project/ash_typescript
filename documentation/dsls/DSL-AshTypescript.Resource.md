@@ -23,7 +23,7 @@ Define TypeScript settings for this resource
 |------|------|---------|------|
 | [`type_name`](#typescript-type_name){: #typescript-type_name .spark-required} | `String.t` |  | The name of the TypeScript type for the resource |
 | [`field_names`](#typescript-field_names){: #typescript-field_names } | `keyword` | `[]` | A keyword list mapping Elixir field names to TypeScript client names. Use strings for the client names - no additional formatting is applied. (e.g., [is_active?: "isActive", address_line_1: "addressLine1"]) |
-| [`argument_names`](#typescript-argument_names){: #typescript-argument_names } | `keyword` | `[]` | A keyword list mapping Elixir argument names to TypeScript client names per action. Use strings for the client names - no additional formatting is applied. (e.g., [read_action: [is_active?: "isActive"]]) |
+| [`argument_names`](#typescript-argument_names){: #typescript-argument_names } | `keyword` | `[]` | A keyword list mapping Elixir argument names to TypeScript client names per action. Use strings for the client names - no additional formatting is applied. Keys must be declared arguments of the action; map an accepted attribute with field_names. (e.g., [read_action: [is_active?: "isActive"]]) |
 
 
 

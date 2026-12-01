@@ -230,6 +230,18 @@ rpc_action :list_todos, :read, denied_loads: [content: [:display_text]]     # ‚ù
 
 **Solution:** Rename one input, or map one to another client name with `argument_names` (or `field_names` for an accepted attribute).
 
+#### Error: "Invalid argument_names configuration found"
+
+**Cause:** An `argument_names` entry doesn't name a declared argument of an existing action. Raised when the resource compiles, one line per entry:
+
+```
+- :title_1 of action :create on MyApp.Todo is an attribute the action accepts, not an argument: give it its client name with field_names
+- :nope of action :search on MyApp.Todo is not an argument of the action
+- Action :missing does not exist on MyApp.Todo
+```
+
+**Solution:** Map an accepted attribute with `field_names` (its client name is then the same on input and output), and remove or fix entries for inputs or actions that don't exist.
+
 ### Environment and Configuration Errors
 
 #### Error: "No `:manifest` module configured"

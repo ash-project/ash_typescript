@@ -31,6 +31,7 @@ defmodule AshTypescript.Resource do
         doc:
           "A keyword list mapping Elixir argument names to TypeScript client names per action. " <>
             "Use strings for the client names - no additional formatting is applied. " <>
+            "Keys must be declared arguments of the action; map an accepted attribute with field_names. " <>
             "(e.g., [read_action: [is_active?: \"isActive\"]])",
         default: []
       ]
@@ -41,6 +42,7 @@ defmodule AshTypescript.Resource do
     sections: [@typescript],
     verifiers: [
       AshTypescript.Resource.Verifiers.VerifyUniqueTypeNames,
-      AshTypescript.Resource.Verifiers.VerifyMappedFieldNames
+      AshTypescript.Resource.Verifiers.VerifyMappedFieldNames,
+      AshTypescript.Resource.Verifiers.VerifyArgumentNames
     ]
 end

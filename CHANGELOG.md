@@ -15,6 +15,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ### Breaking Changes:
 
+* resource: an `argument_names` entry must name a declared argument of its action. An entry for an attribute the action accepts, an unknown input or an unknown action fails compilation (`Invalid argument_names configuration found`); before, it was ignored. An entry now also wins over the client name of a field the argument shares a name with. Map accepted attributes with `field_names`
+
 * rpc: the server-side RPC runtime moved to the `AshRpc` namespace in the new `ash_rpc` dependency, with `AshTypescript.RpcProfile` as ash_typescript's profile. See the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md) for before/after examples:
 
   * `AshTypescript.Rpc.run_action/3` / `validate_action/3` → `AshRpc.run_action(AshTypescript.RpcProfile, conn, params)` / `AshRpc.validate_action/4`, or `AshRpc.Plug.run/2` / `AshRpc.Plug.validate/2` in controllers (the installer now generates these)
