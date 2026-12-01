@@ -22,7 +22,10 @@ defmodule AshTypescript.Codegen.Orchestrator do
   - `namespace/*.ts` — re-exports: functions + types from ash_rpc.ts, Zod schemas from
                         ash_zod.ts, Valibot schemas from ash_valibot.ts
 
-  Returns a map of `%{file_path => content}` for all generated files.
+  `generate/2` returns these files as a map of `%{file_path => content}`.
+  `mix ash_typescript.codegen` adds the Markdown and JSON manifests, keeps the
+  custom content below the marker line of existing namespace files, and writes
+  or checks the files.
   """
 
   alias AshTypescript.Codegen.{
@@ -47,17 +50,41 @@ defmodule AshTypescript.Codegen.Orchestrator do
   alias AshTypescript.TypedController.Codegen, as: ControllerCodegen
 
   @doc """
-  Generates all TypeScript files for the application.
+  Generates the TypeScript files for `otp_app`, without writing them.
 
-  ## Parameters
+  Which files are generated, and where, comes from the `:ash_typescript`
+  config (`output_file`, `types_output_file`, `routes_output_file`, …), as for
+  `mix ash_typescript.codegen`.
 
-    * `otp_app` - The OTP application name
-    * `opts` - Options keyword list including hook configuration and endpoints
+  ## Options
+
+  Each option overrides its config key of the same name. An option that is
+  unset or `nil` falls back to that config key, and the endpoints then to
+  `"/rpc/run"` and `"/rpc/validate"`.
+
+    * `:run_endpoint`, `:validate_endpoint` - The RPC endpoints the generated
+      client calls: a path string, or `{:runtime_expr, "expression"}`.
+    * `:rpc_action_before_request_hook`, `:rpc_action_after_request_hook`,
+      `:rpc_validation_before_request_hook`, `:rpc_validation_after_request_hook`,
+      `:rpc_action_hook_context_type`, `:rpc_validation_hook_context_type` - The
+      HTTP lifecycle hooks and their context types.
+    * `:rpc_action_before_channel_push_hook`,
+      `:rpc_action_after_channel_response_hook`,
+      `:rpc_validation_before_channel_push_hook`,
+      `:rpc_validation_after_channel_response_hook`,
+      `:rpc_action_channel_hook_context_type`,
+      `:rpc_validation_channel_hook_context_type` - The channel lifecycle hooks
+      and their context types.
 
   ## Returns
 
-    * `{:ok, %{path => content}}` - Map of file paths to generated content
-    * `{:error, message}` - Error message if generation fails
+    * `{:ok, %{path => content}}` - The generated files. The Markdown and JSON
+      manifests (`manifest_file`, `json_manifest_file`) are not among them, and
+      a namespace file's content is only the generated part: the custom
+      content `mix ash_typescript.codegen` keeps below the marker line of an
+      existing namespace file is added by the task.
+    * `{:error, message}` - Generation failed (a failed verifier, an invalid
+      generated name, colliding type names, …).
   """
   def generate(otp_app, opts \\ []) do
     rpc_output_file = Application.get_env(:ash_typescript, :output_file)

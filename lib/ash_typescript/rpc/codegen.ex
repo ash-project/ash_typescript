@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen do
-  @moduledoc """
-  Generates TypeScript code for interacting with Ash resources via Rpc.
-  """
+  @moduledoc false
+  # Generates TypeScript code for interacting with Ash resources via Rpc.
+
   alias AshTypescript.Codegen.SchemaCore
 
   alias AshTypescript.Rpc.Codegen.ActionExports
@@ -21,7 +21,7 @@ defmodule AshTypescript.Rpc.Codegen do
   @doc """
   Formats an endpoint configuration for TypeScript code generation.
 
-  Delegates to `AshTypescript.Helpers.format_ts_value/1`.
+  Same as `AshTypescript.Helpers.format_ts_value/1`.
   """
   def format_endpoint_for_typescript(endpoint) when is_binary(endpoint) do
     "\"#{endpoint}\""
@@ -56,21 +56,23 @@ defmodule AshTypescript.Rpc.Codegen do
   ## Parameters
 
     * `resources_and_actions` - List of `{resource, action, rpc_action}` tuples
-    * `opts` - Hook configuration options (endpoint overrides, lifecycle hooks)
+    * `opts` - Endpoint and lifecycle hook options; an unset key falls back to
+      its config key, and the endpoints then to `/rpc/run` and `/rpc/validate`
     * `codegen_opts` - Additional codegen options:
       * `:import_paths` - `%{types: path}` for import resolution
-      * `:otp_app` - The OTP application name
       * `:all_resources` - All resources for typed query generation
       * `:shared_type_names` - List of type names exported by ash_types.ts (for local import)
       * `:output_file` - Output file path
   """
   def generate_rpc_content(resources_and_actions, opts, codegen_opts) do
     endpoint_process =
-      Keyword.get(opts, :run_endpoint, "/rpc/run")
+      (Keyword.get(opts, :run_endpoint) || Application.get_env(:ash_typescript, :run_endpoint) ||
+         "/rpc/run")
       |> format_endpoint_for_typescript()
 
     endpoint_validate =
-      Keyword.get(opts, :validate_endpoint, "/rpc/validate")
+      (Keyword.get(opts, :validate_endpoint) ||
+         Application.get_env(:ash_typescript, :validate_endpoint) || "/rpc/validate")
       |> format_endpoint_for_typescript()
 
     hook_config = build_hook_config(opts)
