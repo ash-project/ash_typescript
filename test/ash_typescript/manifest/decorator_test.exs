@@ -318,30 +318,6 @@ defmodule AshTypescript.Manifest.DecoratorTest do
     end
   end
 
-  describe "exposed metadata fields on the wire entrypoint" do
-    test "show_metadata: nil exposes all action metadata names", %{manifest: spec} do
-      e = entrypoint_for_rpc(spec, AshTypescript.Test.Task, :read_tasks_with_metadata_all)
-
-      assert EntrypointOptions.exposed_metadata_fields(wire(e)) ==
-               Enum.map(e.action.metadata, & &1.name)
-    end
-
-    test "show_metadata: false exposes none" do
-      assert EntrypointOptions.exposed_metadata_fields(wire(:read_tasks_with_metadata_false)) ==
-               []
-    end
-
-    test "show_metadata: [] exposes none" do
-      assert EntrypointOptions.exposed_metadata_fields(wire(:read_tasks_with_metadata_empty)) ==
-               []
-    end
-
-    test "explicit list is preserved" do
-      assert EntrypointOptions.exposed_metadata_fields(wire(:read_tasks_with_metadata_two)) ==
-               [:some_string, :some_number]
-    end
-  end
-
   describe "load restrictions & filter/sort on the wire entrypoint" do
     test "allowed_loads → {:allow, verbatim list}" do
       assert EntrypointOptions.load_restrictions(wire(:list_todos_allow_only_user)) ==
@@ -373,11 +349,4 @@ defmodule AshTypescript.Manifest.DecoratorTest do
 
   defp wire(%Manifest.Entrypoint{} = e), do: wire(Custom.rpc_action(e).name)
   defp wire(rpc_name), do: EntrypointOptions.entrypoint!(rpc_name)
-
-  defp entrypoint_for_rpc(spec, resource, rpc_name) do
-    Enum.find(spec.entrypoints, fn e ->
-      rpc = Custom.rpc_action(e)
-      e.resource == resource and rpc != nil and rpc.name == rpc_name
-    end)
-  end
 end

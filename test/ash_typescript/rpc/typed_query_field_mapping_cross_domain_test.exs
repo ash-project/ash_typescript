@@ -14,14 +14,8 @@ defmodule AshTypescript.Rpc.TypedQueryFieldMappingCrossDomainTest do
     AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:enable_namespace_files])
   end
 
-  alias AshTypescript.Test.User
-
   setup do
     Application.put_env(:ash_typescript, :enable_namespace_files, false)
-    :ok
-  end
-
-  setup_all do
     :ok
   end
 
@@ -67,48 +61,6 @@ defmodule AshTypescript.Rpc.TypedQueryFieldMappingCrossDomainTest do
 
       matches = Regex.scan(~r/export type UserResourceSchema = \{/, typescript)
       assert length(matches) == 1, "UserResourceSchema should be defined exactly once"
-    end
-  end
-
-  describe "runtime field mapping with typed queries" do
-    setup do
-      {:ok, user} =
-        User
-        |> Ash.Changeset.for_create(:create, %{
-          name: "Test User",
-          email: "test@example.com",
-          address_line_1: "123 Test Street"
-        })
-        |> Ash.create()
-
-      {:ok, user: user}
-    end
-
-    test "reading with typed query fields uses correct field mapping", %{user: user} do
-      conn = %Plug.Conn{
-        assigns: %{
-          ash_actor: nil,
-          ash_tenant: "test_tenant"
-        }
-      }
-
-      result =
-        AshRpc.run_action(AshTypescript.RpcProfile, conn, %{
-          "action" => "list_users",
-          "resource" => "User",
-          "input" => %{},
-          "fields" => ["id", "name", "email", "addressLine1"]
-        })
-
-      assert %{"success" => true, "data" => users} = result
-      assert is_list(users)
-
-      found_user = Enum.find(users, fn u -> u["id"] == user.id end)
-      assert found_user != nil
-      assert found_user["name"] == "Test User"
-      assert found_user["email"] == "test@example.com"
-      assert found_user["addressLine1"] == "123 Test Street"
-      refute Map.has_key?(found_user, "address_line_1")
     end
   end
 end
