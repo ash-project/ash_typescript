@@ -6,9 +6,23 @@ defmodule AshTypescript.TypedController do
   @moduledoc """
   Standalone Spark DSL for defining typed controller routes.
 
-  Generates TypeScript path helper functions and a thin Phoenix controller
+  Generates TypeScript path helpers, typed fetch functions with input and
+  result types (in the default `:full` mode), Zod/Valibot schemas for route
+  arguments (when schema generation is enabled), and a thin Phoenix controller
   from routes configured in the DSL. This is completely independent from
   `Ash.Resource` — routes contain colocated arguments and handler functions.
+
+  Register typed controllers on the manifest module, and set the Phoenix router
+  that the path helpers are read from:
+
+      defmodule MyApp.AshTypescriptManifest do
+        use AshTypescript.Manifest, otp_app: :my_app, typed_controllers: [MyApp.Session]
+      end
+
+      config :ash_typescript, router: MyAppWeb.Router
+
+  A controller missing from `typed_controllers:` is skipped by codegen, and
+  every request to it fails with a 500.
 
   ## Usage
 

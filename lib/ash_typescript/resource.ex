@@ -23,6 +23,9 @@ defmodule AshTypescript.Resource do
         doc:
           "A keyword list mapping Elixir field names to TypeScript client names. " <>
             "Use strings for the client names - no additional formatting is applied. " <>
+            "Keys must be public fields whose names can't be used as is (a `?`, an underscore " <>
+            "before a digit, or not a TypeScript identifier); a field that already has a valid " <>
+            "name can't be renamed. " <>
             "(e.g., [is_active?: \"isActive\", address_line_1: \"addressLine1\"])",
         default: []
       ],

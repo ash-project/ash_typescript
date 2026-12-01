@@ -599,7 +599,7 @@ config :ash_typescript,
   typed_controller_base_path: ""              # Base URL prefix (string or {:runtime_expr, "..."})
 ```
 
-**Modes:** `:full` generates path helpers + typed fetch functions for mutations. `:paths_only` generates only path helpers.
+**Modes:** `:full` generates path helpers + typed fetch functions for mutations. `:paths_only` generates no fetch functions or input types (result types and route schemas stay).
 
 **Base path:** When set (e.g., `"https://api.example.com"` or `{:runtime_expr, "AppConfig.getBasePath()"}`), all generated route URLs are prefixed with `_basePath`. Uses the same `{:runtime_expr, "..."}` pattern as RPC endpoints.
 

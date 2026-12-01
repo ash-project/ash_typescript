@@ -609,7 +609,7 @@ RPC endpoint formatting (`AshTypescript.Rpc.Codegen.format_endpoint_for_typescri
 
 ## Paths-Only Mode
 
-When `typed_controller_mode: :paths_only` is configured, only path helper functions are generated for all routes (including mutation routes). No input types or async fetch functions are produced.
+When `typed_controller_mode: :paths_only` is configured, only path helper functions are generated for all routes (including mutation routes). No input types or async fetch functions are produced; result types (routes with `returns`) and route schemas still are.
 
 ```elixir
 config :ash_typescript,
@@ -754,7 +754,7 @@ The manifest module's `typed_controllers:` lists all modules using `AshTypescrip
 |--------|------|---------|-------------|
 | `router` | `module` | `nil` | Phoenix router for path introspection |
 | `routes_output_file` | `string` | Auto-derived `ash_routes.ts` | Output file path for route helpers |
-| `typed_controller_mode` | `:full \| :paths_only` | `:full` | `:full` generates path helpers + fetch functions; `:paths_only` generates only path helpers |
+| `typed_controller_mode` | `:full \| :paths_only` | `:full` | `:full` generates path helpers + fetch functions; `:paths_only` no fetch functions or input types (result types and schemas stay) |
 | `typed_controller_path_params_style` | `:object \| :args` | `:object` | Path parameter style in generated TypeScript |
 | `typed_controller_base_path` | `string \| {:runtime_expr, string}` | `""` | Base URL prefix for all generated route URLs |
 | `enable_controller_namespace_files` | `boolean` | `false` | Split namespaced routes into separate re-export files |

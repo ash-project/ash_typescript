@@ -47,8 +47,9 @@ defmodule AshTypescript.Rpc do
     @moduledoc """
     Struct representing a typed query configuration.
 
-    Defines a pre-configured query with specific fields and TypeScript types,
-    allowing for type-safe, reusable query patterns in the generated RPC client.
+    A pre-configured read with fixed fields, run server-side with
+    `AshTypescript.run_typed_query/4`; codegen emits its result type and its
+    fields const.
     """
     defstruct [
       :name,
@@ -65,6 +66,21 @@ defmodule AshTypescript.Rpc do
   @typed_query %Spark.Dsl.Entity{
     name: :typed_query,
     target: TypedQuery,
+    describe: """
+    Define a typed query: a read action with a fixed field selection, run
+    server-side with `AshTypescript.run_typed_query/4` (for example to pass page
+    props to an Inertia page). A client request can't run it. Codegen emits its
+    result type and a fields const that the client can pass to an RPC action to
+    fetch the same shape again. See the [Typed Queries guide](../guides/typed-queries.md).
+    """,
+    examples: [
+      """
+      typed_query :list_todos_user_page, :read do
+        description "Todos for the user dashboard page"
+        fields [:id, :title, %{user: [:name]}]
+      end
+      """
+    ],
     schema: [
       action: [
         type: :atom,
@@ -82,16 +98,18 @@ defmodule AshTypescript.Rpc do
       ],
       ts_result_type_name: [
         type: :string,
-        doc: "The name of the TypeScript type for the query result"
+        doc:
+          "The name of the TypeScript type for the query result. Defaults to the typed query's name in PascalCase plus `Result` (`ListTodosUserPageResult`)."
       ],
       ts_fields_const_name: [
         type: :string,
         doc:
-          "The name of the constant for the fields, that can be reused by the client to re-run the query. Not a JavaScript reserved word"
+          "The name of the constant for the fields, that can be reused by the client to re-run the query. Defaults to the typed query's formatted name (`listTodosUserPage`). Not a JavaScript reserved word"
       ],
       fields: [
         type: {:list, :any},
-        doc: "The fields to query"
+        doc:
+          "The fields to select, in the field-selection format with internal (Elixir) names, e.g. `[:id, %{user: [:name]}]`. Checked when the manifest compiles."
       ]
     ],
     args: [:name, :action]
@@ -104,24 +122,29 @@ defmodule AshTypescript.Rpc do
     Define an RPC action that exposes a resource action to TypeScript clients.
 
     Metadata fields: Action metadata can be exposed via `show_metadata` option.
-    Set to `nil` (default) to expose all metadata fields, `false` or `[]` to disable,
-    or provide a list of atoms to expose specific fields.
+    Set to `nil` (default) or `true` to expose all metadata fields, `false` or `[]` to
+    disable, or provide a list of atoms to expose those fields.
 
     Metadata field naming: Use `metadata_field_names` to map invalid metadata field names
     (e.g., `field_1`, `is_valid?`) to valid TypeScript identifiers.
     Example: `metadata_field_names [field_1: "field1", is_valid?: "isValid"]`
 
-    Get options:
-    - `get?` - When true, retrieves a single resource by primary key. Requires primary key
-      in the RPC call and returns a single result or null.
-    - `get_by` - Retrieves a single resource by the specified fields. The fields must be
-      valid resource attributes. Returns a single result or null.
+    Get options (read actions only, mutually exclusive):
+    - `get?` - When true, runs the read action with `Ash.read_one` and returns a single
+      record instead of a list. It takes no lookup key, so use it on an action that
+      yields at most one record (for example one filtered to the actor); use `get_by`
+      to look a record up by fields.
+    - `get_by` - Looks a single record up by the listed fields (resource attributes),
+      sent by the client as `getBy`.
+
+    With either, when no record is found the response is a `not_found` error, or `null`
+    with `not_found_error?: false`.
     """,
     schema: [
       name: [
         type: :atom,
         doc:
-          "The name of the RPC-action. Its formatted name is the generated function's, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …)"
+          "The name of the RPC-action. Its formatted name is the generated function's, so it must format to a TypeScript identifier that isn't a JavaScript reserved word (`:delete`, `:new`, `:import`, …), and the name can't contain `?` or an underscore before a digit."
       ],
       action: [
         type: :atom,
@@ -130,7 +153,7 @@ defmodule AshTypescript.Rpc do
       namespace: [
         type: :string,
         doc:
-          "Namespace for organizing this action into a separate file (becomes the filename). Overrides resource/domain namespace.",
+          "Namespace for this action: shown in its JSDoc `@namespace` tag and used to group the manifests, and with `config :ash_typescript, enable_namespace_files: true` the name of a file that re-exports it (the function stays in the main RPC file). Overrides the resource/domain namespace.",
         required: false
       ],
       description: [
@@ -142,7 +165,7 @@ defmodule AshTypescript.Rpc do
       deprecated: [
         type: {:or, [:boolean, :string]},
         doc:
-          "Mark this action as deprecated. Set to true for a default message, or provide a custom deprecation notice (e.g., \"Use listTodosV2 instead\").",
+          "Mark this action as deprecated. Set to true for a bare JSDoc `@deprecated` tag, or a string for a deprecation message (e.g., \"Use listTodosV2 instead\").",
         required: false
       ],
       see: [
@@ -158,7 +181,8 @@ defmodule AshTypescript.Rpc do
       ],
       show_metadata: [
         type: {:or, [nil, :boolean, {:list, :atom}]},
-        doc: "Which metadata fields to expose (nil=all, false/[]=none, list=specific fields)",
+        doc:
+          "Which metadata fields to expose (nil or true=all, false/[]=none, list=those fields)",
         default: nil
       ],
       metadata_field_names: [
@@ -169,13 +193,13 @@ defmodule AshTypescript.Rpc do
       get?: [
         type: :boolean,
         doc:
-          "When true, retrieves a single resource by primary key. Returns single result or null.",
+          "When true, runs the read action with `Ash.read_one` and returns a single record instead of a list. Takes no lookup key: use it on an action that yields at most one record, and `get_by` to look a record up by fields. A miss is a `not_found` error, or `null` with `not_found_error?: false`.",
         default: false
       ],
       get_by: [
         type: {:list, :atom},
         doc:
-          "Retrieves a single resource by the specified fields (must be resource attributes). Returns single result or null.",
+          "Looks a single record up by the specified fields (must be resource attributes), sent by the client as `getBy`. A miss is a `not_found` error, or `null` with `not_found_error?: false`.",
         default: []
       ],
       not_found_error?: [
@@ -227,7 +251,8 @@ defmodule AshTypescript.Rpc do
       ],
       namespace: [
         type: :string,
-        doc: "Default namespace (filename) for all actions in this resource.",
+        doc:
+          "Default namespace for all actions in this resource (see `namespace` on `rpc_action`).",
         required: false
       ]
     ],
@@ -243,8 +268,9 @@ defmodule AshTypescript.Rpc do
     describe: """
     Define available RPC-actions for resources in this domain.
 
-    The error handler will be called with (error, context) and should return a modified error map.
-    If a module is provided, it must export a handle_error/2 function.
+    The error handler will be called with (error, context) and should return a modified
+    error map, or `nil` to drop the error. If a module is provided, it must export a
+    handle_error/2 function.
 
     Default error handler: {AshRpc.DefaultErrorHandler, :handle_error, []}
 
@@ -253,11 +279,10 @@ defmodule AshTypescript.Rpc do
     error_handler {MyApp.CustomErrorHandler, :handle_error, []}
     # or
     error_handler MyApp.CustomErrorHandler
-
-    show_raised_errors?:
-    Set to true in development to see full error details.
-    Keep false in production for security.
     ```
+
+    Set `show_raised_errors?` to true in development to see full error details, and keep
+    it false in production for security.
     """,
     schema: [
       error_handler: [
@@ -272,7 +297,8 @@ defmodule AshTypescript.Rpc do
       ],
       namespace: [
         type: :string,
-        doc: "Default namespace (filename) for all resources in this domain.",
+        doc:
+          "Default namespace for all resources in this domain (see `namespace` on `rpc_action`).",
         required: false
       ]
     ],
@@ -546,8 +572,10 @@ defmodule AshTypescript.Rpc do
   @doc """
   Determines if namespace file generation is enabled.
 
-  When true, namespaced RPC actions are generated into separate files.
-  When false (default), all RPC functions are in a single file.
+  When true, codegen also writes one file per namespace (into
+  `namespace_output_dir/0`) that re-exports that namespace's functions, types
+  and schemas; the functions stay in the main RPC file. When false (default),
+  no namespace files are written.
   """
   def enable_namespace_files? do
     Application.get_env(:ash_typescript, :enable_namespace_files, false)

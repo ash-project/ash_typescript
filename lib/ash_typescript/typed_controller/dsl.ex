@@ -6,9 +6,13 @@ defmodule AshTypescript.TypedController.Dsl do
   @moduledoc """
   Spark DSL extension for defining typed controller routes.
 
-  This extension generates TypeScript path helper functions and a thin Phoenix
+  This extension generates TypeScript path helpers, typed fetch functions with
+  input and result types (in the default `:full` mode), Zod/Valibot schemas for
+  route arguments (when schema generation is enabled), and a thin Phoenix
   controller from routes configured in the DSL. This is a standalone Spark DSL —
-  not attached to `Ash.Resource`.
+  not attached to `Ash.Resource`. List the module in the manifest module's
+  `typed_controllers:` option and set `config :ash_typescript, router: ...` (see
+  `AshTypescript.TypedController`).
 
   Routes contain colocated arguments and handler functions (inline closures or
   handler modules implementing `AshTypescript.TypedController.Route`).
@@ -144,7 +148,8 @@ defmodule AshTypescript.TypedController.Dsl do
     description: [
       type: :string,
       required: false,
-      doc: "JSDoc description for the generated TypeScript path helper"
+      doc:
+        "JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line)."
     ],
     deprecated: [
       type: {:or, [:boolean, :string]},
@@ -174,7 +179,7 @@ defmodule AshTypescript.TypedController.Dsl do
       type: :string,
       required: false,
       doc:
-        "Namespace for organizing this route into a separate file (becomes the filename). Overrides controller-level namespace."
+        "Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace."
     ],
     returns: [
       # Same spec Ash uses for generic action `returns`.
@@ -253,7 +258,7 @@ defmodule AshTypescript.TypedController.Dsl do
         type: :string,
         required: false,
         doc:
-          "Default namespace (filename) for all routes in this controller. Can be overridden per-route."
+          "Default namespace for all routes in this controller (see `namespace` on a route). Can be overridden per-route."
       ]
     ]
   }

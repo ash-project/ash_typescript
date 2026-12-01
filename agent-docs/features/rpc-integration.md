@@ -114,7 +114,7 @@ manifest's `config` type).
 | `enable_filter?` | `enable_filter?` | `!= false` | `false` drops the `filter` config field | `filter_not_supported`, `details.reason: "disabled"` |
 | `enable_sort?` | `enable_sort?` | `!= false` | `false` drops the `sort` config field | `sort_not_supported`, `details.reason: "disabled"` |
 | `allowed_loads` / `denied_loads` | `load_restrictions` | `{:allow, _}` / `{:deny, _}` / `:none` | Restricted `<Action>Schema` | `load_not_allowed` / `load_denied` |
-| `show_metadata` | `exposed_metadata_fields` | via `AshRpc.Introspection.get_exposed_metadata_fields/2` (`nil` = all, `false`/`[]` = none) | `metadataFields` config field and metadata result types | Only exposed metadata is returned |
+| `show_metadata` | `exposed_metadata_fields` | via `AshRpc.Introspection.get_exposed_metadata_fields/2` (`nil`/`true` = all, `false`/`[]` = none; `RpcMappingSource` passes `true` as `nil`) | `metadataFields` config field and metadata result types | Only exposed metadata is returned |
 | `metadata_field_names` | `metadata_field_names` | `Map.new` | Mapped names in the metadata types | Mapped metadata names on the wire |
 
 `domain` comes from the manifest entrypoint's `config.ash_typescript.domain`, and
@@ -148,7 +148,7 @@ rpc_action :list_todos_minimal, :read, enable_filter?: false, enable_sort?: fals
 
 ### `get?` / `get_by` / `identities` / `not_found_error?`
 
-- `get?: true`: a read returns a single record by primary key. Default `false`.
+- `get?: true`: a read runs with `Ash.read_one` on the action's own query and returns a single record; it takes no lookup key. Default `false`.
 - `get_by: [:field, …]`: a read returns a single record looked up by those attributes; the client sends `getBy: {…}`. Default `[]`.
 - `identities: [...]`: how update/destroy find their target: `:_primary_key` or identity names. Default `[:_primary_key]`; `[]` means no lookup key (actor-scoped actions).
 - `not_found_error?`: applies to get-style reads only. `nil` falls back to `config :ash_typescript, not_found_error?:` (default `true`). The global value is fixed at manifest compile time.

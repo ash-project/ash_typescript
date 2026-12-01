@@ -779,9 +779,12 @@ defmodule AshTypescript do
   Runs `fun` with `manifest` as this process's manifest, and returns what
   `fun` returns.
 
-  While `fun` runs, `manifest/0` returns `manifest`, and typed controllers and
-  codegen use it, its `output_field_formatter` included. Use it in tests to run
-  under another formatter without changing the config:
+  While `fun` runs, `manifest/0` returns `manifest`, and everything in this
+  process that reads the configured manifest uses it, its
+  `output_field_formatter` included: typed controllers, typed channel payload
+  formatting, codegen, and RPC requests and typed queries run without a
+  `manifest:` option (an explicit `manifest:` option takes precedence). Use it
+  in tests to run under another formatter without changing the config:
 
       manifest =
         AshTypescript.Manifest.redecorate(AshTypescript.manifest(),
@@ -791,8 +794,8 @@ defmodule AshTypescript do
       AshTypescript.with_manifest(manifest, fn -> ... end)
 
   The override belongs to the calling process only, so it is safe in
-  `async: true` tests. RPC requests and typed queries take the manifest as a
-  `manifest:` option instead.
+  `async: true` tests; work done in other processes keeps the configured
+  manifest.
   """
   @spec with_manifest(Ash.Info.Manifest.t(), (-> result)) :: result when result: term()
   def with_manifest(%Ash.Info.Manifest{} = manifest, fun) when is_function(fun, 0) do
@@ -877,9 +880,10 @@ defmodule AshTypescript do
       configured one.
 
   Returns a client-formatted map, never a tuple: `%{"success" => true,
-  "data" => data}`, or `%{"success" => false, "errors" => errors}`. An unknown
-  name fails with a `typed_query_not_found` error. A typed query isn't an RPC
-  action, so a client request can't run it.
+  "data" => data}`, or `%{"success" => false, "errors" => errors}`, with the
+  keys as the `output_field_formatter` names them (shown for the default
+  `:camel_case`). An unknown name fails with a `typed_query_not_found` error.
+  A typed query isn't an RPC action, so a client request can't run it.
 
       case AshTypescript.run_typed_query(:dashboard_todo, %{}, conn) do
         %{"success" => true, "data" => todos} -> todos

@@ -49,10 +49,10 @@ scalar module, type
 
 
 Declares a custom type whose values are a single value of a base Ash
-type. Its TypeScript, zod and valibot are generated from the
-base type and constraints unless `ts_type`, `zod` or `valibot` is
-given. With `ts_alias`, its TypeScript is exported as an alias of that
-name.
+type. Its TypeScript comes from `ts_type`, else the type's own
+`typescript_type/0`, else the base type and constraints; its zod and
+valibot from `zod` / `valibot`, else the base type and constraints.
+With `ts_alias`, its TypeScript is exported as an alias of that name.
 
 
 

@@ -4,17 +4,35 @@
 
 defmodule AshTypescript.Manifest do
   @moduledoc """
-  Standalone Spark DSL module for building a unified app-wide Ash.Info.Manifest.
+  The app-wide manifest that codegen and the RPC runtime read all action,
+  resource and type shape from.
 
-  When the same resource appears in multiple domains' `typescript_rpc` blocks
-  with different RPC actions, this module ensures all actions are merged into
-  a single unified spec rather than each domain overwriting the previous one.
+  Every application declares one manifest module and registers it in config;
+  `mix ash_typescript.codegen` and the runtime raise without it.
 
   ## Usage
 
+      # lib/my_app/ash_typescript_manifest.ex
       defmodule MyApp.AshTypescriptManifest do
-        use AshTypescript.Manifest, otp_app: :my_app
+        use AshTypescript.Manifest,
+          otp_app: :my_app,
+          typed_controllers: [MyApp.Session],
+          typed_channels: [MyAppWeb.OrgChannel]
       end
+
+      # config/config.exs
+      config :ash_typescript, manifest: MyApp.AshTypescriptManifest
+
+  `otp_app` is the application whose domains the manifest walks
+  (`Ash.Info.domains(otp_app)`). `typed_controllers` and `typed_channels`
+  (default `[]`) are the only source of typed controllers and typed channels:
+  a module missing from them gets no generated code. `domains` replaces the
+  walk with an explicit list. All options are listed below; see also the
+  [Manifest Module section of the configuration reference](configuration.md#manifest-module-required).
+
+  When the same resource appears in multiple domains' `typescript_rpc` blocks
+  with different RPC actions, the manifest merges all of them into one spec
+  rather than each domain overwriting the previous one.
 
   ## Scoped manifests (testing)
 
@@ -31,7 +49,8 @@ defmodule AshTypescript.Manifest do
   ## Custom types
 
   The `custom_types` section declares fields (`map`) or TypeScript mappings
-  (`scalar`) for custom types the app doesn't own. Decoration also reads a
+  (`scalar`) for custom types AshTypescript can't type by itself, yours or a
+  dependency's. Decoration also reads a
   type's own `typescript_fields/0`, `composite_types/1` and
   `typescript_type_alias/0`, and the manifest recompiles when such a type
   module changes. Type modules consulted for fields or names must never read
@@ -170,36 +189,34 @@ defmodule AshTypescript.Manifest do
     |> AshTypescript.Manifest.TypedRoutes.redecorate()
   end
 
-  @doc """
-  Runs every manifest verifier against `manifest_module`'s persisted DSL state.
-
-  Returns `:ok` when all verifiers pass, or `{:error, formatted_message}`
-  aggregating every failure. Generated-name problems aren't among them: they
-  fail the manifest module's compile (`AshTypescript.Manifest.NameCheck`), so
-  a manifest module that compiled has none.
-
-  Used by tests to drive the same verifier code path that compile-time runs.
-  """
+  @doc false
+  # Runs every manifest verifier against `manifest_module`'s persisted DSL state.
+  #
+  # Returns `:ok` when all verifiers pass, or `{:error, formatted_message}`
+  # aggregating every failure. Generated-name problems aren't among them: they
+  # fail the manifest module's compile (`AshTypescript.Manifest.NameCheck`), so
+  # a manifest module that compiled has none.
+  #
+  # Used by tests to drive the same verifier code path that compile-time runs.
   def run_verifiers(manifest_module) when is_atom(manifest_module) do
     run_verifiers_on_dsl(manifest_module.spark_dsl_config())
   end
 
-  @doc """
-  Convenience wrapper for tests: compiles a one-shot inline manifest module
-  scoped to `domains`, then runs all manifest verifiers against it.
-
-  Returns `:ok` or `{:error, formatted_message}` — same shape as `run_verifiers/1`.
-  Generated-name problems raise `Spark.Error.DslError` (path `[:names]`)
-  instead, while the inline module compiles.
-
-  The generated module name is deterministic from the domains list and
-  `:otp_app` (via `:erlang.phash2/1`), so repeated calls with the same arguments
-  reuse the same compiled module instead of triggering a redefinition warning.
-  Each unique call creates one real `AshTypescript.Manifest`-using module at
-  runtime — which means manifest reads (`Spark.Dsl.Extension.get_persisted/3`)
-  resolve against that module's persisted state, exactly like the production
-  path does.
-  """
+  @doc false
+  # Convenience wrapper for tests: compiles a one-shot inline manifest module
+  # scoped to `domains`, then runs all manifest verifiers against it.
+  #
+  # Returns `:ok` or `{:error, formatted_message}` — same shape as `run_verifiers/1`.
+  # Generated-name problems raise `Spark.Error.DslError` (path `[:names]`)
+  # instead, while the inline module compiles.
+  #
+  # The generated module name is deterministic from the domains list and
+  # `:otp_app` (via `:erlang.phash2/1`), so repeated calls with the same arguments
+  # reuse the same compiled module instead of triggering a redefinition warning.
+  # Each unique call creates one real `AshTypescript.Manifest`-using module at
+  # runtime — which means manifest reads (`Spark.Dsl.Extension.get_persisted/3`)
+  # resolve against that module's persisted state, exactly like the production
+  # path does.
   def verify_for_domains(domains, opts \\ []) when is_list(domains) do
     otp_app = Keyword.get(opts, :otp_app, :ash_typescript)
     suffix = :erlang.phash2({domains, otp_app})
