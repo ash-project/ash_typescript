@@ -231,6 +231,21 @@ precision.
 
 ### Schema Mapping Overrides
 
+If you control a hand-rolled type and need a library-specific schema, implement
+`typescript_format_type/1`. The callback receives the active schema formatter
+and returns the schema expression as a string:
+
+```elixir
+def typescript_format_type(AshTypescript.Codegen.ZodSchemaGenerator),
+  do: ~s{z.string().brand<"ObjectId">()}
+
+def typescript_format_type(AshTypescript.Codegen.ValibotSchemaGenerator),
+  do: "v.string()"
+```
+
+The callback controls runtime validation schemas only. Use one clause for each
+validation library the application uses.
+
 For hand-rolled types, or types from a dependency, set the schema directly:
 
 ```elixir
@@ -282,19 +297,13 @@ These keys are separate from `import_into_generated`, which targets the types
 and RPC files. Keeping them separate stops unrelated modules from being pulled
 into the schema files, where they could create import cycles.
 
-> #### No schema callback {: .info}
->
-> There is deliberately no ash_typescript-specific callback for validation
-> schemas. Third-party types can't be expected to implement one, so commonly
-> used official Ash libraries are supported in-tree, and everything else uses a
-> `NewType` or config.
-
 ### Choosing an Approach
 
 | Approach | Use When |
 |----------|----------|
 | `Ash.Type.NewType` with constraints | You control the type and it fits the NewType model — covers the type *and* the schema |
 | Storage-derived default | The type is hand-rolled and a permissive schema is acceptable |
+| `typescript_format_type/1` | You control a hand-rolled type and need a library-specific schema |
 | `zod_mapping_overrides` / `valibot_mapping_overrides` | You need precision or raw library syntax (brands, `.refine()`) |
 | `zod_import_into_generated` / `valibot_import_into_generated` | The override should reuse a schema you maintain in TypeScript |
 
