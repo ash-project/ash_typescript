@@ -346,8 +346,8 @@ mechanism: Ash policies apply to every load regardless of these options.
 - Codegen: `lib/ash_typescript/rpc/codegen/type_generators/restricted_schema.ex`
 - Verifier: `lib/ash_typescript/manifest/verifiers/verify_rpc.ex`, which runs when the manifest module
   compiles
-- Tests: `test/ash_typescript/manifest/decorator_test.exs` (the DSL → `load_restrictions`), `test/ash_typescript/rpc/load_restrictions_test.exs`, `test/ash_typescript/rpc/restricted_schema_codegen_test.exs`,
-  `test/ash_typescript/rpc/restricted_schema_agreement_test.exs`
+- Tests: `test/ash_typescript/manifest/decorator_test.exs` (the DSL → `load_restrictions`), `test/ash_typescript/rpc/restricted_schema_codegen_test.exs`,
+  `test/ash_typescript/rpc/restricted_schema_agreement_test.exs`; the runtime side is ash_rpc's `load_restrictions_test.exs`
 
 ## Compile-Time Config
 
@@ -396,25 +396,27 @@ accepts a `tenant` param either way.
 
 ## Integration Tests
 
-These tests exercise the DSL → Entrypoint → runtime path, `RpcProfile` and typed queries:
+These tests check the DSL → Entrypoint conversion, `RpcProfile`, typed queries and the restricted schemas:
 
 | File | What it pins |
 |---|---|
-| `test/ash_typescript/rpc_mapping_source_test.exs` | `custom.ash_rpc` comes from `RpcMappingSource`; wire entrypoints mirror the `rpc_action` DSL; typed queries are off the wire; non-extended resources aren't exposed; `field_names`, `argument_names` (as the actions' wire input keys), `typescript_field_names/0` and `metadata_field_names` land in `custom.ash_rpc`; `enable_filter?`, `enable_sort?`, `read_action` and the `show_metadata` normalisation reach the wire entrypoint; `AshTypescript.Manifest.redecorate/2` keeps the explicit names |
+| `test/ash_typescript/rpc_mapping_source_test.exs` | `custom.ash_rpc` comes from `RpcMappingSource`; wire entrypoints mirror the `rpc_action` DSL; typed queries are off the wire; non-extended resources aren't exposed; `field_names`, `argument_names` (as the actions' wire input keys), `typescript_field_names/0` and `metadata_field_names` land in `custom.ash_rpc`; `enable_filter?`, `enable_sort?`, `read_action`, `get?`, `not_found_error?`, `identities` and the `show_metadata` normalisation reach the wire entrypoint; `AshTypescript.Manifest.redecorate/2` keeps the explicit names |
 | `test/ash_typescript/rpc_profile_test.exs` | `manifest/0`, `error_handler/1` (from the DSL; `nil` before resolution), `show_raised_errors?/1` (from the DSL), `show_policy_breakdowns?/0`, `stale_client_hint/0`, `action_not_found_suggestion/0` |
 | `test/ash_typescript/with_manifest_test.exs` | `with_manifest/2` scoping and restoration; `CodegenTestHelper` honours `manifest:` |
 | `test/ash_typescript/rpc/entrypoint_resolution_test.exs` | Every `rpc_action` of the DSL is exactly one wire entrypoint (name, resource, action) |
 | `test/ash_typescript/rpc/run_typed_query_test.exs` | `run_typed_query/4`: not-found error with the stale-client hint; passing `input`/`page`/`filter`/`sort`; relationship envelopes in the preset fields; a wire request with the removed `typed_query_action` param gets `missing_required_parameter` |
 | `test/ash_typescript/rpc/typed_query_client_names_test.exs` | Typed queries written with client-name strings render and run like their internal-name twin (inline manifest) |
-| `test/ash_typescript/rpc/error_protocol_test.exs` | A policy breakdown in the message when `config :ash_typescript, policies:` enables it |
+| `test/ash_typescript/rpc/policy_breakdown_config_test.exs` | A policy breakdown in the message when `config :ash_typescript, policies:` enables it |
 | `test/ash_typescript/rpc/domain_error_handler_test.exs` | `RpcProfile.error_handler/1` reads both handler forms from the domain DSL, and an `{M, F, A}` handler changes the errors of the domain's actions |
-| `test/ash_typescript/rpc/enable_filter_test.exs`, `test/ash_typescript/rpc/enable_sort_test.exs` | DSL flag → wire rejection, plus the "TypeScript codegen" describe blocks |
-| `test/ash_typescript/rpc/load_restrictions_test.exs` | A calculation of an embedded resource reached through a relationship, against `allowed_loads` (the case ash_rpc's suite has no fixture for; the rest of the runtime side, CVE-3210 included, is ash_rpc's `load_restrictions_test.exs`, and the DSL conversion is in `test/ash_typescript/manifest/decorator_test.exs`) |
 | `test/ash_typescript/rpc/restricted_schema_codegen_test.exs` | Restricted `<Action>Schema` codegen |
 | `test/ash_typescript/rpc/restricted_schema_agreement_test.exs` | Restricted schemas agree with the runtime: the TS agreement samples through `Pipeline.parse_request` |
-| `test/ash_typescript/rpc/union_load_restrictions_test.exs` | Restrictions through union members: verifier, runtime, restricted schema of array members and calculations with arguments |
-| `test/ash_typescript/rpc/rpc_get_actions_test.exs` | `get?`, `get_by`, `not_found_error?` through the DSL; `redecorate/2` for the global setting |
-| `test/ash_typescript/rpc/rpc_run_action_user_test.exs` | A `field_names` mapping under `pascal_case` via `redecorate/2` + `manifest:`, over the wire |
+| `test/ash_typescript/rpc/union_load_restrictions_test.exs` | Restrictions through union members: the verifier, and the restricted schema of array members and calculations with arguments |
+| `test/ash_typescript/rpc/rpc_get_actions_test.exs` | The generated get functions and result types; the global `not_found_error?` config and its precedence over the DSL value, through `redecorate/2` |
+| `test/ash_typescript/rpc/mapped_names_round_trip_test.exs` | `field_names` and `argument_names` over the wire, and an explicit `field_names` entry under `pascal_case` via `redecorate/2` + `manifest:` |
 
-The other files in `test/ash_typescript/rpc/` duplicate ash_rpc's own suite and are slated
-for removal.
+The other files in `test/ash_typescript/rpc/` test codegen, check the generated client
+against the runtime (`ts_runtime_validation_test.exs` runs every call of the shouldPass files it lists,
+`structured_filter_rejections_test.exs` the shouldFail filters, `payload_wire_keys_test.exs`
+the generated payload keys), or keep a round trip on purpose (`exhaustive_input_round_trip_test.exs`,
+`rpc_validate_action_read_action_test.exs`, `mapped_names_round_trip_test.exs`,
+`crud_workflow_round_trip_test.exs`). The runtime itself is tested in ash_rpc.

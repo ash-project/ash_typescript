@@ -339,6 +339,19 @@ The error-part variants are:
 - `- Field <name> is already a valid name and doesn't need mapping`
 - `- Replacement name <inspect(name)> must be a string, not an atom. Use "<name>" instead of :<name>`
 
+**Argument mapping validation failure** (verbatim from
+`lib/ash_typescript/resource/verifiers/verify_argument_names.ex`): every key must be a declared
+argument of an existing action, since an entry wins over the name of a field the argument shares
+a name with, and would rename an accepted attribute on input only.
+
+```
+Invalid argument_names configuration found:
+
+- :title_1 of action :create on MyApp.Todo is an attribute the action accepts, not an argument: give it its client name with field_names
+- :nope of action :search on MyApp.Todo is not an argument of the action
+- Action :missing does not exist on MyApp.Todo
+```
+
 ## Integration Points
 
 ### Code Generation
@@ -459,21 +472,13 @@ test "generates TypeScript types with mapped field names" do
 end
 ```
 
-**3. RPC Integration Tests**
-```elixir
-# test/ash_typescript/rpc/rpc_field_argument_mapping_test.exs
-test "create action with mapped field names" do
-  result = AshRpc.run_action(AshTypescript.RpcProfile, conn, %{
-    "action" => "create_user",
-    "input" => %{"addressLine1" => "123 Main St"},
-    "fields" => ["addressLine1"]
-  })
+**3. On the decoration, and one round trip**
 
-  assert %{"success" => true, "data" => user} = result
-  assert user["addressLine1"] == "123 Main St"
-  refute Map.has_key?(user, "address_line_1")
-end
-```
+`test/ash_typescript/rpc_mapping_source_test.exs` checks that `field_names`, `argument_names`
+(as the actions' wire input keys) and `typescript_field_names/0` land in `custom.ash_rpc`.
+`test/ash_typescript/rpc/mapped_names_round_trip_test.exs` keeps a read and an update that send
+mapped arguments and select mapped fields, and the same names under `pascal_case`. Translating client names on the wire is ash_rpc's
+(`field_name_translation_test.exs`).
 
 **4. TypeScript Compilation Tests**
 
@@ -558,7 +563,8 @@ end
 | `lib/ash_typescript/rpc_mapping_source.ex` | `AshRpc.MappingSource` impl — supplies client names to the `custom.ash_rpc` decoration |
 | `lib/ash_typescript/codegen/client_names.ex` | **Every client name codegen emits**, read from `custom.ash_rpc` |
 | `lib/ash_typescript/codegen/zod_schema_generator.ex` | Zod schema with mapped names |
-| `test/ash_typescript/rpc/rpc_field_argument_mapping_test.exs` | End-to-end mapping tests |
+| `test/ash_typescript/rpc_mapping_source_test.exs` | The mappings in `custom.ash_rpc` |
+| `test/ash_typescript/rpc/mapped_names_round_trip_test.exs` | Requests with mapped arguments and fields, also under `pascal_case` |
 | `test/support/resources/user.ex` | Example resource with mappings |
 | `test/support/types/custom_metadata.ex` | Example custom type with callback |
 

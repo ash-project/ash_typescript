@@ -289,33 +289,12 @@ test "allows invalid metadata field names with proper mapping" do
 end
 ```
 
-**2. RPC Integration Tests**
-```elixir
-# test/ash_typescript/rpc/rpc_metadata_test.exs
-test "read action with metadata - all fields" do
-  result = AshRpc.run_action(AshTypescript.RpcProfile, conn, %{
-    "action" => "read_tasks_with_metadata_all",
-    "fields" => ["id", "title"],
-    "metadataFields" => ["someString", "someNumber"]
-  })
+**2. Configuration on the entrypoint**
 
-  assert result["success"] == true
-  task = List.first(result["data"])
-  assert task["someString"] == "default_value"
-  assert task["someNumber"] == 123
-end
-
-test "create action with metadata - separate field" do
-  result = AshRpc.run_action(AshTypescript.RpcProfile, conn, %{
-    "action" => "create_task_metadata_all",
-    "input" => %{"title" => "New"},
-    "fields" => ["id", "title"]
-  })
-
-  assert result["success"] == true
-  assert result["metadata"]["someString"] == "created"
-end
-```
+`test/ash_typescript/rpc_mapping_source_test.exs` checks that `show_metadata` (unset, `nil`,
+`false`, `[]`, a list) becomes the wire entrypoint's `exposed_metadata_fields`, and that
+`metadata_field_names` becomes its client metadata names. How the runtime merges metadata into
+read results and returns it beside mutation results is ash_rpc's (`action_metadata_test.exs`).
 
 **3. TypeScript Compilation Tests**
 ```typescript
@@ -401,7 +380,8 @@ end
 | `lib/ash_typescript/rpc/codegen/type_generators/metadata_types.ex` | `exposed_metadata_fields/1` (reads the wire entrypoint), `generate_action_metadata_type/3`, metadata TS types |
 | `lib/ash_typescript/rpc/codegen.ex` | RPC client generation with metadata support |
 | `test/ash_typescript/manifest/name_check/metadata_field_names_test.exs` | Metadata name check and collision tests, end to end |
-| `test/ash_typescript/rpc/rpc_metadata_test.exs` | End-to-end metadata tests |
+| `test/ash_typescript/rpc/metadata_types_test.exs` | The generated metadata types of resource, union and recursive metadata |
+| `test/ash_typescript/rpc_mapping_source_test.exs` | `show_metadata` and `metadata_field_names` on the wire entrypoint |
 | `test/ts/shouldPass/metadata.ts` | TypeScript compilation tests |
 
 ## Best Practices

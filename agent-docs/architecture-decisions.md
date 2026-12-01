@@ -8,6 +8,18 @@ SPDX-License-Identifier: MIT
 
 Key architectural decisions and their reasoning for AI assistant context.
 
+## 2026-11: Runtime Tests Live in ash_rpc
+
+**Change**: ash_typescript's copies of the runtime tests are gone: about 4,000 tests became about 2,800. What stays tests what ash_typescript owns: codegen, the manifest and its verifiers, `RpcMappingSource` and `RpcProfile`, the DSL → `%AshRpc.Entrypoint{}` conversion, typed queries, typed controllers and channels, and the agreement between the generated client and the runtime.
+**Why**: The runtime tests stayed behind when the runtime moved (2026-10), and ash_rpc's suite was ported from them. Keeping both doubled the work of every runtime change, and the copies called ash_rpc internals with atom names, so they couldn't reach anything ash_typescript owns.
+**Decisions**:
+- **ash_rpc's suite covers the runtime by itself.** Before anything was deleted, the known gaps were ported to ash_rpc and a line-coverage comparison showed no ash_rpc line reached only by ash_typescript's suite.
+- **A test is deleted only when all three hold**: the ash_rpc test it duplicates asserts the same behaviour (checked at delete time, not by name); the coverage comparison is still clean; and ash_typescript's own `lib/` coverage doesn't drop. A line that loses coverage marks a test of ash_typescript code, which is converted, not deleted.
+- **Config is checked on the decoration and the entrypoint**, not through `run_action` round trips (`rpc_mapping_source_test.exs`). Round trips stay only where the round trip is the point: the exhaustive input test, the `read_action` regression, the mapped-name round trips (the pascal-case `redecorate/2` test among them), the global `not_found_error?` config and the `{M, F, A}` error handler.
+- **The cleanup only removes.** Making the generated-client agreement checks stronger is separate work, except that `ts_runtime_validation_test.exs` now forwards `filter`, `sort` and `page` and runs every call of the shouldPass files it lists.
+- **Behaviour that looks wrong in a ported test is reported, not pinned.**
+**Key Files**: `test/ash_typescript/rpc_mapping_source_test.exs`, `test/ash_typescript/rpc/ts_runtime_validation_test.exs`, `test/support/ts_action_call_extractor.ex`, `agent-docs/features/rpc-integration.md` (Integration Tests)
+
 ## 2026-11: Generated Selection Agreement
 
 **Change**: A test that checks the generated field-selection types accept exactly the selections ash_rpc accepts, with the cases generated from the manifest instead of written by hand.
@@ -20,7 +32,7 @@ Key architectural decisions and their reasoning for AI assistant context.
 - **A breadth guard.** `selection_agreement_test.exs` asserts the probes reach every kind of position, so fixture changes can't silently shrink what is checked.
 - **End-to-end execution is separate work.** A real server with Postgres and the generated client checks response agreement and data-layer behaviour. It is decided on its own.
 **First run** (31,960 probes over 75 rpc_action groups, 3,522 disagreeing; `parse_request` 0.5 s, `tsc` 8 s): known bugs `empty_nested_list` (types accept `[]`), `defaulted_calculation_args` (`args: {}` on all-defaulted arguments, ash_rpc), `loads_under_aggregate_values`, `loads_under_typed_values`, `restricted_union_member_typed_fields`; intended difference `bare_complex_typed_fields` (the types require nested selection of a typed value's complex field, the runtime also takes it bare).
-**Out of scope**: `ts_runtime_validation_test.exs`'s file list is kept by hand. (It forwards `filter`, `sort` and `page` since 2026-11-30, and checks how many calls of each file the extractor can't read.)
+**Out of scope**: `ts_runtime_validation_test.exs`'s file list is kept by hand. (It forwards `filter`, `sort` and `page` since 2026-11-30, and runs every call of each file outside comments: the extractor substitutes the file's literal `const` bindings and drops `headers: buildCSRFHeaders()`.)
 **Key Files**: `test/support/selection_agreement.ex`, `test/ash_typescript/selection_agreement_test.exs`, `test/ts/agreement/tsconfig.json`
 
 ## 2026-10: Runtime Extracted to ash_rpc
