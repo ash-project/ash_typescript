@@ -620,6 +620,8 @@ defmodule AshTypescript.Codegen.Orchestrator do
     throw_errors!(errors)
   end
 
+  # The key comes from the schema formatter's library name, not request input.
+  # sobelow_skip ["DOS.BinToAtom"]
   defp validate_schema_import_names!(formatter) do
     schema_modules = SchemaCore.custom_type_schema_names(formatter)
     key = :"#{formatter.library()}_import_into_generated"

@@ -103,6 +103,8 @@ defmodule AshTypescript.Helpers do
 
   for {scope, keys} <- @request_fields, key <- keys do
     @doc "ash_rpc's client name for the request key `#{inspect(key)}`."
+    # Compile-time names from the module's own key lists, not request input.
+    # sobelow_skip ["DOS.BinToAtom"]
     def unquote(:"formatted_#{key}_field")(),
       do: AshTypescript.Codegen.ClientNames.vocabulary!(unquote(scope), unquote(key))
   end
@@ -118,6 +120,7 @@ defmodule AshTypescript.Helpers do
 
   for {name, field} <- @formatted_fields do
     @doc "The output formatter's name for the static key `#{inspect(field)}`."
+    # sobelow_skip ["DOS.BinToAtom"]
     def unquote(:"formatted_#{name}_field")(), do: format_output_field(unquote(field))
   end
 
