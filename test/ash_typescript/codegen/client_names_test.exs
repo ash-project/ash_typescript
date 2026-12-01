@@ -72,7 +72,7 @@ defmodule AshTypescript.Codegen.ClientNamesTest do
 
   test "action inputs come from expected_input_keys" do
     action = AshTypescript.action_lookup()[{AshTypescript.Test.User, :read_with_invalid_arg}]
-    assert ClientNames.action_input(AshTypescript.Test.User, action, :is_active?) == "isActive"
+    assert ClientNames.action_input(AshTypescript.Test.User, action, :is_active?) == "onlyActive"
   end
 
   test "a miss or an undecorated node raises, naming node and field" do

@@ -32,7 +32,7 @@ defmodule AshTypescript.Rpc.MappedNamesRoundTripTest do
       result =
         AshRpc.run_action(AshTypescript.RpcProfile, conn, %{
           "action" => "read_with_invalid_arg",
-          "input" => %{"isActive" => true},
+          "input" => %{"onlyActive" => true},
           "fields" => ["id", "name", "email", "addressLine1"]
         })
 

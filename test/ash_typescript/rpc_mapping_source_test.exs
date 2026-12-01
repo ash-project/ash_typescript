@@ -60,6 +60,9 @@ defmodule AshTypescript.RpcMappingSourceTest do
 
       assert Map.take(keys.({Task, :mark_completed}), ["isCompleted"]) ==
                %{"isCompleted" => :is_task_completed_now?}
+
+      # The argument shares the attribute's name; its entry wins over the field's "isActive".
+      assert keys.({User, :read_with_invalid_arg}) == %{"onlyActive" => :is_active?}
     end
 
     test "field_names of Task and User, next to formatter-made names", %{manifest: m} do

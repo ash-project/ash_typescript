@@ -54,7 +54,7 @@ defmodule AshTypescript.Manifest.DecoratorTest do
                user,
                :read_with_invalid_arg,
                :is_active?
-             ) == "isActive"
+             ) == "onlyActive"
 
       assert AshRpc.Manifest.Custom.argument_name_override(
                user,
@@ -65,7 +65,7 @@ defmodule AshTypescript.Manifest.DecoratorTest do
       assert AshRpc.Manifest.Custom.original_argument_name(
                user,
                :read_with_invalid_arg,
-               "isActive"
+               "onlyActive"
              ) ==
                :is_active?
     end
