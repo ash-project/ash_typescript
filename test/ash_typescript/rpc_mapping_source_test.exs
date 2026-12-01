@@ -36,7 +36,10 @@ defmodule AshTypescript.RpcMappingSourceTest do
   end
 
   test "resources without AshTypescript.Resource are not exposed", %{manifest: m} do
-    refute Custom.exposed?(AshRpc.Manifest.resource_lookup(m)[AshTypescript.Test.NotExposed])
+    assert %Ash.Info.Manifest.Resource{} =
+             not_exposed = AshRpc.Manifest.resource_lookup(m)[AshTypescript.Test.NotExposed]
+
+    refute Custom.exposed?(not_exposed)
   end
 
   describe "client names in custom.ash_rpc" do
@@ -154,8 +157,25 @@ defmodule AshTypescript.RpcMappingSourceTest do
       assert options.("list_todos_no_sort") ==
                %{enable_filter?: true, enable_sort?: false, read_action: nil}
 
+      assert options.("list_todos_no_filter_no_sort") ==
+               %{enable_filter?: false, enable_sort?: false, read_action: nil}
+
       assert options.("update_todo_scoped") ==
                %{enable_filter?: true, enable_sort?: true, read_action: :read_incomplete}
+    end
+
+    test "get?, not_found_error? and identities", %{manifest: m} do
+      entrypoints = AshRpc.Manifest.entrypoint_lookup(m)
+      options = &Map.take(entrypoints[&1], [:get?, :not_found_error?, :identities])
+
+      assert options.("get_single_todo_nullable") ==
+               %{get?: true, not_found_error?: false, identities: [:_primary_key]}
+
+      for name <- ["update_me", "destroy_me"],
+          do: assert(entrypoints[name].identities == [], name)
+
+      assert entrypoints["update_user_by_identity"].identities == [:_primary_key, :unique_email]
+      assert entrypoints["update_user_by_email"].identities == [:unique_email]
     end
 
     test "show_metadata nil, false, [] and a list become exposed_metadata_fields", %{manifest: m} do
@@ -175,6 +195,10 @@ defmodule AshTypescript.RpcMappingSourceTest do
         name = "#{prefix}_#{suffix}"
         assert entrypoints[name].exposed_metadata_fields == fields, name
       end
+
+      # Unset is the same as nil.
+      assert entrypoints["read_tasks_with_metadata"].exposed_metadata_fields ==
+               expected["all"]
     end
   end
 

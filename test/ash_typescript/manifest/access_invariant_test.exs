@@ -42,9 +42,10 @@ defmodule AshTypescript.Manifest.AccessInvariantTest do
 
     # So a relationship to an unexposed resource stays unknown_field at runtime
     # (ash_rpc's field_selector_test.exs)
-    refute AshRpc.Manifest.Custom.exposed?(
-             AshTypescript.resource_lookup(b)[AshTypescript.Test.NotExposed]
-           )
+    assert %Ash.Info.Manifest.Resource{} =
+             not_exposed = AshTypescript.resource_lookup(b)[AshTypescript.Test.NotExposed]
+
+    refute AshRpc.Manifest.Custom.exposed?(not_exposed)
   end
 
   # A resource can't be brought in by a route or a publication: resource
