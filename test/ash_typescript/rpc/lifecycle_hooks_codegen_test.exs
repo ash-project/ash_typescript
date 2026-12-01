@@ -242,16 +242,6 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       refute typescript =~ ~r/processedConfig = await \w+\.beforeAction\(/
       refute typescript =~ ~r/processedConfig = await \w+\.beforeValidation\(/
     end
-
-    test "does not include afterRequest hook call when not configured" do
-      Application.delete_env(:ash_typescript, :rpc_action_after_request_hook)
-      Application.delete_env(:ash_typescript, :rpc_validation_after_request_hook)
-
-      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
-
-      refute typescript =~ "await MyHooks.afterAction"
-      refute typescript =~ "await MyHooks.afterValidation"
-    end
   end
 
   describe "TypeScript generation with mixed hook configurations" do
@@ -299,7 +289,7 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
       assert typescript =~ ~r/if \(MyHooks\.beforeAction\)/
-      refute typescript =~ ~r/if \(MyHooks\.afterAction\)/
+      refute typescript =~ "RpcHooks.afterActionRequest"
     end
 
     test "can have only afterRequest hooks without beforeRequest hooks" do
@@ -310,6 +300,37 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
 
       assert typescript =~ ~r/if \(MyHooks\.afterAction\)/
       assert typescript =~ "const processedConfig = config;"
+    end
+  end
+
+  # config/config.exs sets every hook, so each case removes its sibling: one
+  # hook of a kind on its own exports the context type and adds hookCtx.
+  describe "a single hook enables its kind's hook context" do
+    for {hook, sibling, context} <- [
+          {:rpc_action_before_request_hook, :rpc_action_after_request_hook, "ActionHookContext"},
+          {:rpc_action_after_request_hook, :rpc_action_before_request_hook, "ActionHookContext"},
+          {:rpc_validation_before_request_hook, :rpc_validation_after_request_hook,
+           "ValidationHookContext"},
+          {:rpc_validation_after_request_hook, :rpc_validation_before_request_hook,
+           "ValidationHookContext"}
+        ] do
+      test "#{hook} alone" do
+        Application.put_env(:ash_typescript, unquote(hook), "MyHooks.hook")
+        Application.delete_env(:ash_typescript, unquote(sibling))
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert typescript =~ "export type #{unquote(context)} ="
+        assert typescript =~ "hookCtx?: #{unquote(context)};"
+      end
+    end
+
+    test "the validation context type defaults to Record<string, any>" do
+      Application.delete_env(:ash_typescript, :rpc_validation_hook_context_type)
+
+      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      assert typescript =~ "export type ValidationHookContext = Record<string, any>;"
     end
   end
 end

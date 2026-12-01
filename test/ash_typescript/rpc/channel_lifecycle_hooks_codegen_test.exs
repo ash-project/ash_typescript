@@ -413,4 +413,37 @@ defmodule AshTypescript.Rpc.ChannelLifecycleHooksCodegenTest do
       refute typescript =~ "if (ChannelHooks.beforeChannelPush)"
     end
   end
+
+  # config/config.exs sets every hook, so each case removes its sibling: one
+  # hook of a kind on its own exports the context type and adds hookCtx.
+  describe "a single channel hook enables its kind's hook context" do
+    for {hook, sibling, context} <- [
+          {:rpc_action_before_channel_push_hook, :rpc_action_after_channel_response_hook,
+           "ActionChannelHookContext"},
+          {:rpc_action_after_channel_response_hook, :rpc_action_before_channel_push_hook,
+           "ActionChannelHookContext"},
+          {:rpc_validation_before_channel_push_hook, :rpc_validation_after_channel_response_hook,
+           "ValidationChannelHookContext"},
+          {:rpc_validation_after_channel_response_hook, :rpc_validation_before_channel_push_hook,
+           "ValidationChannelHookContext"}
+        ] do
+      test "#{hook} alone" do
+        Application.put_env(:ash_typescript, unquote(hook), "ChannelHooks.hook")
+        Application.delete_env(:ash_typescript, unquote(sibling))
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert typescript =~ "export type #{unquote(context)} ="
+        assert typescript =~ "hookCtx?: #{unquote(context)};"
+      end
+    end
+
+    test "the validation context type defaults to Record<string, any>" do
+      Application.delete_env(:ash_typescript, :rpc_validation_channel_hook_context_type)
+
+      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      assert typescript =~ "export type ValidationChannelHookContext = Record<string, any>;"
+    end
+  end
 end
