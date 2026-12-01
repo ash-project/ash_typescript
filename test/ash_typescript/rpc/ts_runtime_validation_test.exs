@@ -18,15 +18,6 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
   # The request options of an extracted call that go on the wire as they are
   @forwarded_options ~w(identity metadataFields getBy filter sort page)
 
-  # Calls the extractor can't read, per file: they pass variables (`money`,
-  # `todoId`, …) or call functions (`buildCSRFHeaders()`)
-  @unextractable_calls %{
-    "customTypes.ts" => 6,
-    "typedMaps.ts" => 2,
-    "untypedMaps.ts" => 4,
-    "embeddedResources.ts" => 3
-  }
-
   # Files to test (excluding channel-based, hook-based, and type-only tests)
   @test_files [
     "operations.ts",
@@ -192,11 +183,11 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
         file_content = File.read!(file_path)
 
         calls = TsActionCallExtractor.extract_calls(file_content)
-        awaited = length(Regex.scan(~r/await\s+\w+\(/, file_content))
+        awaited = TsActionCallExtractor.awaited_count(file_content)
 
-        assert length(calls) == awaited - Map.get(@unextractable_calls, unquote(file), 0),
+        assert length(calls) == awaited,
                "Extracted #{length(calls)} of the #{awaited} calls in #{unquote(file)}; " <>
-                 "the others are dropped unless @unextractable_calls lists them"
+                 "a call the extractor can't read is dropped"
 
         # Execute each extracted call
         Enum.each(calls, fn extracted_call ->
@@ -247,7 +238,7 @@ defmodule AshTypescript.Rpc.TsRuntimeValidationTest do
                 |> put_in(["getBy", "userId"], subscription["userId"])
                 |> put_in(["getBy", "isActive"], subscription["isActive"])
 
-              action_name == "update_todo" ->
+              action_name in ["update_todo", "update_todo_with_untyped_data"] ->
                 Map.put(request, "identity", todo["id"])
 
               action_name == "update_task" ->

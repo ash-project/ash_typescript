@@ -48,7 +48,7 @@ async function testUntypedMapArguments() {
       },
       metadataUpdate: {
         version: "2.0",
-        timestamp: Date.now()
+        timestamp: 1700000000000
       }
     },
     fields: ["id", "title", "customData"]
