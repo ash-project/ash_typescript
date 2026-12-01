@@ -880,7 +880,7 @@ defmodule AshTypescript do
   option, so it isn't reachable from wire params. `params` may contain
   `:input`, `:page`, `:filter`, `:sort`. `opts` accepts `manifest:`.
   """
-  @spec run_typed_query(atom(), map(), Plug.Conn.t(), keyword()) :: map()
+  @spec run_typed_query(atom(), map(), AshRpc.source(), keyword()) :: map()
   def run_typed_query(typed_query_name, params, conn, opts \\ []) do
     manifest = Keyword.get_lazy(opts, :manifest, &manifest/0)
 

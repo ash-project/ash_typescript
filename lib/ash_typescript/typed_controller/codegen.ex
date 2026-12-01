@@ -527,6 +527,8 @@ defmodule AshTypescript.TypedController.Codegen do
   Single source of truth for the name — used by `RouteRenderer`,
   `collect_route_exports/1` and `route_function_name/1`.
   """
+  # Codegen-time names built from DSL route and action names, not request input.
+  # sobelow_skip ["DOS.BinToAtom"]
   def route_function_name(
         route_or_name,
         scope_prefix,
@@ -569,6 +571,8 @@ defmodule AshTypescript.TypedController.Codegen do
   def route_result_type_name(route, scope_prefix),
     do: Macro.camelize("#{scope_prefix}_#{route.name}_result")
 
+  # Codegen-time names built from DSL route names, not request input.
+  # sobelow_skip ["DOS.BinToAtom"]
   defp route_schema_name(route, scope_prefix, suffix, formatter) do
     name =
       case scope_prefix do
