@@ -26,8 +26,10 @@ if (result.success) {
 This approach provides:
 - **Explicit error handling** - Forces handling both success and error cases
 - **Type safety** - TypeScript knows the exact shape of each branch
-- **Predictable control flow** - No unexpected thrown exceptions
+- **Predictable control flow** - Every server response, errors included, becomes `{ success, ... }` instead of a thrown exception
 - **Rich error information** - Structured errors with field paths and metadata
+
+A request that gets no response at all still rejects: the generated functions don't catch what `fetch` throws (offline, DNS or CORS failures, an aborted `signal`), nor a response body that isn't JSON. Wrap calls in `try`/`catch` where that matters. A response with a non-2xx status (a 403 from a missing CSRF token, a 500) becomes a `network_error`.
 
 ## Error Structure
 
@@ -264,38 +266,30 @@ function getUserMessage(error: AshRpcError): string {
 
 ## Retry Logic
 
-Implement retry for transient failures:
+Implement retry for transient failures. A transient failure shows up two ways: a `network_error` (the server answered with a non-2xx status) or a rejected promise (no response at all), so the helper handles both:
 
 ```typescript
-async function withRetry<T>(
-  fn: () => Promise<{ success: boolean; data?: T; errors?: AshRpcError[] }>,
+async function withRetry<T extends { success: boolean; errors?: AshRpcError[] }>(
+  fn: () => Promise<T>,
   maxRetries = 3
-): Promise<{ success: boolean; data?: T; errors?: AshRpcError[] }> {
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const result = await fn();
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await fn();
 
-    if (result.success) return result;
+      // Only retry network errors
+      const isRetryable =
+        !result.success && result.errors?.some(e => e.type === "network_error");
 
-    // Only retry network errors
-    const isRetryable = result.errors?.some(e => e.type === "network_error");
-
-    if (!isRetryable || attempt === maxRetries) return result;
+      if (!isRetryable || attempt === maxRetries) return result;
+    } catch (error) {
+      // fetch rejected: offline, DNS, CORS, or an aborted signal
+      if (attempt === maxRetries) throw error;
+    }
 
     // Exponential backoff
     await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
   }
-
-  return {
-    success: false,
-    errors: [{
-      type: "max_retries",
-      message: "Max retries exceeded",
-      shortMessage: "Max retries exceeded",
-      vars: {},
-      fields: [],
-      path: []
-    }]
-  };
 }
 
 // Usage
@@ -421,7 +415,28 @@ defmodule MyApp.Domain do
 end
 ```
 
-The handler and `show_raised_errors?` apply to the Ash errors and exceptions of
+With `show_raised_errors? true`, every error of that domain's actions that is
+an exception, validation errors included, is sent as the raw exception: `type`
+is the underscored exception name, `message` is `Exception.message/1`, and
+`fields` and `vars` are empty, so field-level handling stops working. Use it
+for debugging only.
+
+A resource can also define `handle_rpc_error(error, context)`. It runs first,
+for that resource's actions, with the same arguments as the domain handler;
+returning `nil` drops the error before the domain's `error_handler` sees it:
+
+```elixir
+defmodule MyApp.Todo do
+  use Ash.Resource, domain: MyApp.Domain, extensions: [AshTypescript.Resource]
+
+  def handle_rpc_error(%{type: "forbidden"} = error, _context),
+    do: Map.put(error, :message, "You can't change this todo")
+
+  def handle_rpc_error(error, _context), do: error
+end
+```
+
+The handlers and `show_raised_errors?` apply to the Ash errors and exceptions of
 both `validate_action` and `run_action`, including errors raised while
 executing the Ash action (`forbidden`, `not_found`, ...). The default is
 `AshRpc.DefaultErrorHandler`, which returns errors unchanged. Request errors
@@ -461,16 +476,19 @@ createTodoChannel({
   },
 
   errorHandler: (error) => {
-    // Handle channel-level errors (connection issues)
+    // An {:error, ...} reply from the channel: with `use AshRpc.Channel`,
+    // only for an unknown event (or from your own handle_in/3)
     console.error("Channel error:", error);
   },
 
   timeoutHandler: () => {
-    // Handle request timeout
+    // No reply in time, which is also how connection problems show up
     console.error("Request timed out");
   }
 });
 ```
+
+`AshRpc.Channel` replies `{:ok, result}` to `run` and `validate`, so application errors arrive in `resultHandler`. A dropped connection, or a channel whose join hasn't completed, gets no reply, so it reaches `timeoutHandler`, not `errorHandler`. On a channel whose `join()` was never called, Phoenix's `push` throws, which surfaces as an unhandled promise rejection and calls none of the handlers, so join the channel before calling a channel function.
 
 ## Best Practices
 

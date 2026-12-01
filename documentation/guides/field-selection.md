@@ -102,6 +102,47 @@ const todo = await getTodo({
 });
 ```
 
+### Relationship Query Options
+
+A `has_many` or `many_to_many` relationship can take an object instead of a field list, to paginate, filter, sort or slice the related records. This works on any action that returns the resource:
+
+```typescript
+const todo = await getTodo({
+  fields: [
+    "id",
+    {
+      comments: {
+        page: { limit: 20, offset: 0, count: true },
+        filter: { rating: { greaterThan: 2 } },
+        sort: "-rating",
+        fields: ["id", "content", "rating"]
+      }
+    }
+  ],
+  input: { id: "todo-123" }
+});
+
+if (todo.success && todo.data) {
+  const page = todo.data.comments; // a page, same shape as top-level pagination
+  page.results; // Array<{ id, content, rating }>
+  page.hasMore; // boolean
+  page.count;   // number | null | undefined
+}
+```
+
+| Key | Type | Available when |
+|-----|------|----------------|
+| `fields` | the relationship's field selection | always (required) |
+| `filter` | the destination's filter type | the relationship is `filterable?` and the RPC action doesn't set `enable_filter?: false` |
+| `sort` | a sort string or an array of them | the relationship is `sortable?` and the RPC action doesn't set `enable_sort?: false` |
+| `page` | `{ limit, offset, count }` or `{ limit, after, before, count }` | the relationship's read action has pagination |
+| `limit` / `offset` | numbers | always |
+
+- The generated types only offer a key where it's available; anywhere else it is a TypeScript error.
+- `page` and bare `limit`/`offset` are mutually exclusive: pick one.
+- With `page`, the relationship's value becomes a page object (offset or keyset, the same shapes as [top-level pagination](querying-data.md#pagination)). Without `page`, `limit`, `offset`, `filter` and `sort` keep the plain array.
+- Envelopes nest to any depth and respect `allowed_loads`/`denied_loads`.
+
 ## Calculations
 
 ### Basic Calculations
@@ -138,7 +179,7 @@ const todo = await getTodo({
 
 ### Calculations with Arguments
 
-Pass arguments to calculation fields:
+Pass arguments to calculation fields. A calculation that returns a resource, typed map or union takes `args` and `fields`:
 
 ```typescript
 const todo = await getTodo({
@@ -150,6 +191,18 @@ const todo = await getTodo({
         fields: ["score", "rank", "category"]
       }
     }
+  ],
+  input: { id: "todo-123" }
+});
+```
+
+A calculation with arguments that returns a scalar takes only `args`; giving it `fields` is an `invalid_field_selection` error:
+
+```typescript
+const todo = await getTodo({
+  fields: [
+    "id",
+    { filteredData: { args: { afterDate: "2024-01-01" } } }
   ],
   input: { id: "todo-123" }
 });
@@ -209,8 +262,7 @@ through a map, so a calculation selected there (`{ rows: ["displayCategory"] }`)
 is an `invalid_field_selection` error naming the field (`metadataReport.rows`,
 `vars.fieldType` `"typed value"`), wherever the typed value sits: a
 calculation's, an attribute's or a generic action's. The same holds for an
-aggregate's value (`vars.fieldType` `"aggregate"`). Before, the calculation was
-silently missing from the result. The generated types still accept these
+aggregate's value (`vars.fieldType` `"aggregate"`). The generated types still accept these
 selections under typed-map fields and union-valued aggregates, so the error
 only shows at runtime.
 
@@ -324,17 +376,21 @@ const todos = await listTodos({ fields: TodoFields.withUser });
 
 ### Conditional Field Selection
 
+Give every array `satisfies ListTodosFields`, the shared base included. A plain `const baseFields = ["id", "title"]` widens to `string[]`, which the RPC functions don't accept as `fields`:
+
 ```typescript
+import { type ListTodosFields } from './ash_rpc';
+
 type ViewMode = "list" | "grid" | "detail";
 
 function getTodoFields(mode: ViewMode) {
-  const baseFields = ["id", "title", "completed"];
+  const baseFields = ["id", "title", "completed"] satisfies ListTodosFields;
 
   switch (mode) {
     case "list":
-      return [...baseFields, { user: ["name"] }];
+      return [...baseFields, { user: ["name"] }] satisfies ListTodosFields;
     case "grid":
-      return [...baseFields, "priority", { tags: ["color"] }];
+      return [...baseFields, "priority", { tags: ["color"] }] satisfies ListTodosFields;
     case "detail":
       return [
         ...baseFields,
@@ -343,10 +399,12 @@ function getTodoFields(mode: ViewMode) {
           user: ["name", "email"],
           comments: ["id", "text", { author: ["name"] }]
         }
-      ];
+      ] satisfies ListTodosFields;
   }
 }
 ```
+
+Annotating the return type as `ListTodosFields` instead also compiles, but the result type then no longer follows the selected fields.
 
 ## Next Steps
 

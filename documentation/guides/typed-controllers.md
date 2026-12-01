@@ -191,10 +191,10 @@ export function logoutPath(): string {
 ```typescript
 import { authPath, login, logoutPath } from "./routes";
 
-// GET routes generate path helpers
+// Every route generates a path helper
 const authUrl = authPath(); // "/auth"
 
-// POST/PATCH/PUT/DELETE routes generate typed async functions
+// POST/PATCH/PUT/DELETE routes also generate typed async functions
 const response = await login(
   { magicLinkToken: "my-token", rememberMe: true },
   { headers: { "X-CSRF-Token": csrfToken } },
@@ -395,9 +395,9 @@ handler raised, or the controller isn't listed in the manifest module's
 
 ## Generated TypeScript
 
-### GET Routes — Path Helpers
+### Path Helpers
 
-GET routes generate synchronous path helper functions:
+Every route, whatever its method, generates a synchronous path helper (`<name>Path`). Mutation routes, and GET routes with `returns`, also get a fetch function (see below); in `:paths_only` mode no route gets a fetch function or an input type, but routes with `returns` keep their result type and the route schemas are still generated.
 
 ```elixir
 get :auth do
@@ -472,13 +472,13 @@ The `TypedControllerConfig` interface and `executeTypedControllerRequest` helper
 
 ### Routes with Path Parameters
 
-When a router path includes parameters (e.g., `/organizations/:org_slug`), they become a separate `path` parameter in the generated TypeScript. Every path parameter must have a matching `argument` in the route definition.
+When a router path includes parameters (e.g., `/organizations/:org_slug`), they become a separate `path` parameter in the generated TypeScript. Every path parameter must have a matching `argument` in the route definition, with `allow_nil?: false` when the parameter is in the path at every mount of the route (codegen fails otherwise; see [Compile-Time Validation](#compile-time-validation)).
 
 For GET routes, path params are interpolated into the path helper:
 
 ```elixir
 get :settings do
-  argument :org_slug, :string
+  argument :org_slug, :string, allow_nil?: false
   run fn conn, _params -> render(conn, "settings.html") end
 end
 ```
@@ -501,7 +501,7 @@ When a GET route has both path params and additional arguments, the path params 
 
 ```elixir
 get :members do
-  argument :org_slug, :string
+  argument :org_slug, :string, allow_nil?: false
   argument :role, :string
   argument :page, :integer
   run fn conn, params -> render(conn, "members.html", params) end
@@ -534,16 +534,18 @@ For mutation routes, path params are separated from the request body input:
 
 ```elixir
 patch :update_provider do
-  argument :provider, :string
+  argument :provider, :string, allow_nil?: false
   argument :enabled, :boolean, allow_nil?: false
   argument :display_name, :string
   run fn conn, params -> handle_update(conn, params) end
 end
 ```
 
-Router:
+Router (inside the quick start's `/auth` scope):
 ```elixir
-patch "/providers/:provider", MyAppWeb.SessionController, :update_provider
+scope "/auth", MyAppWeb do
+  patch "/providers/:provider", SessionController, :update_provider
+end
 ```
 
 Generated TypeScript:
@@ -624,7 +626,7 @@ if (response.ok) {
 | Primitives (`:string`, `:integer`, `:float`, `:boolean`, `:uuid`, dates, …) | The matching scalar type (`string`, `number`, `UUID`, …) |
 | `:atom` with `one_of`, `Ash.Type.Enum` modules | String literal union (`"ok" \| "pending"`) |
 | `:map`, `:keyword`, `:tuple`, `:struct` **with** `fields` constraints | Object type with exactly those fields (`allow_nil?` fields become `T \| null`) |
-| `:map`, `:keyword`, `:tuple` **without** `fields` constraints | `Record<string, any>` (or your `untyped_map_type`) |
+| `:map` **without** `fields` constraints (`:keyword` and `:tuple` always need `fields`) | `Record<string, any>` (or your `untyped_map_type`) |
 | `:struct` **without** `fields` constraints (or with `fields: []`, unless `instance_of` is an Ash type) | Rejected when the manifest compiles (use an `Ash.TypedStruct`, `fields` constraints or a plain `:map`) |
 | `{:array, inner}` | `Array<inner>` |
 | `Ash.Type.NewType` of any of the above | Expanded inline, or its alias when it has one (see [Naming the Type](../advanced/custom-types.md#naming-the-type)) |
@@ -675,8 +677,10 @@ end
 Field names inside `fields` constraints must be representable in TypeScript, since
 the body is sent as-is: names with a `?` or an underscore before a digit
 (`is_active?`, `line_1`), or that aren't valid identifiers (`:"foo-bar"`), are
-rejected. Rename them (`is_active`, `line1`). The same applies to fields inside
-argument types.
+rejected. Rename them (`is_active`, `line1`), or move the fields into an
+`Ash.Type.NewType` whose `typescript_field_names/0` maps them (see
+[Map Type Field Mapping](../advanced/field-name-mapping.md#map-type-field-mapping)).
+The same applies to fields inside argument types.
 
 The handler still sends the response itself. To make the body match the generated
 result type, send it with `AshTypescript.TypedController.json/2`. It formats the data
@@ -822,7 +826,7 @@ config :ash_typescript,
   typed_controller_mode: :paths_only
 ```
 
-This generates only path helpers for all routes, skipping input types and async functions. Useful when you handle mutations via a different client library or directly with `fetch`.
+This generates path helpers for all routes, skipping input types and fetch functions. The result types of routes with `returns`, and the Zod/Valibot schemas of route arguments, are still generated. Useful when you handle mutations via a different client library or directly with `fetch`.
 
 ## Namespaces
 
@@ -1086,7 +1090,7 @@ When enabled, 500 responses include the real exception message (or the inspected
 | `enable_controller_namespace_files` | boolean | `false` | Generate separate files for namespaced routes |
 | `controller_namespace_output_dir` | string or nil | `nil` | Directory for namespace files (defaults to `routes_output_file` dir) |
 
-Route generation covers the controllers listed in the manifest module's `typed_controllers:` option (not a config key; see [Quick Start](#3-configure-code-generation)). `router` is needed for path introspection, and `routes_output_file` auto-derives as `ash_routes.ts` in the `output_file` directory.
+Route generation covers the controllers listed in the manifest module's `typed_controllers:` option (not a config key; see [Quick Start](#3-configure-code-generation)). `router` is needed for path introspection: without it (or for a route the router doesn't mount), the route's helpers are still generated, with an empty path (`""`, also when a base path is set), and no error. `routes_output_file` auto-derives as `ash_routes.ts` in the `output_file` directory (`assets/js/ash_routes.ts` when `output_file` is unset too).
 
 Route helpers are part of AshTypescript's multi-file output architecture — shared types and Zod/Valibot schemas are generated into separate files that both RPC and controller code import from. Without RPC output (no `output_file`), the shared types file holds only the aliases the routes use (`UUID`, `Decimal`, the aliases of custom types and NewTypes), and isn't written when they use none; the Zod/Valibot files hold the route schemas and the custom-type schemas that reach no resource or embedded resource, no resource schemas. See [Configuration Reference — Multi-File Output](../reference/configuration.md#multi-file-output) for the full file layout.
 
@@ -1133,9 +1137,12 @@ AshTypescript validates typed controllers at compile time:
 
   Only controllers listed in the manifest module's `typed_controllers:` are checked.
 
-The first three checks are Spark verifiers: like all of them, they are reported as warnings
-when the module compiles (so `mix compile --warnings-as-errors` fails), and
-`mix ash_typescript.codegen` fails with the same errors instead of generating code.
+They fail at different points. A missing `run`, an argument or `returns` type that
+isn't an Ash type, and constraints that aren't valid for the type fail the
+controller module's compilation outright. Duplicate route names are a Spark
+verifier error: like all verifier errors, it is reported as a warning when the
+module compiles (so `mix compile --warnings-as-errors` fails), and
+`mix ash_typescript.codegen` fails with the same error instead of generating code.
 
 Path parameters are also validated at codegen time:
 

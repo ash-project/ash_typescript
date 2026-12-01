@@ -139,8 +139,9 @@ For a scalar, the TypeScript type comes from the first of:
 So a `scalar` declaration with only `zod` and `valibot` keeps the type's
 `typescript_type/0` as its TypeScript type.
 
-Any other type module without a TypeScript mapping fails compilation with
-"Unsupported types found — AshTypescript cannot map them to TypeScript",
+Any other type module without a TypeScript mapping is reported when the
+manifest compiles, as a warning (an error under `mix compile --warnings-as-errors`)
+that also fails `mix ash_typescript.codegen`: "Unsupported types found — AshTypescript cannot map them to TypeScript",
 listing each offender and its location.
 
 ### TypeScript You Write Yourself
@@ -493,14 +494,16 @@ and zod/valibot string schemas with the regex from `match`.
 > Request keys reach `cast_input/2` as atoms (the fields' names), since the
 > server maps client names back before Ash casts.
 
-### Undeclared Map-Like Types Fail Compilation
+### Undeclared Map-Like Types Are Rejected
 
-A map-like custom type with no declared fields fails when the manifest
+A map-like custom type with no declared fields is rejected when the manifest
 compiles. For an RPC action, typed query, typed controller route or channel
-publication, the error names it and says it "returns (or accepts) an
-undeclared custom type, `MyApp.Thing`, at `<path>`". Elsewhere (for example an
-attribute that only generic actions reach) the type is listed under
-"Undeclared map-like custom types found". Each one ends with the
+publication, compiling fails with an error that names it and says it "returns
+(or accepts) an undeclared custom type, `MyApp.Thing`, at `<path>`". Elsewhere
+(for example an attribute that only generic actions reach) the type is listed
+under "Undeclared map-like custom types found", a compile warning (an error
+under `mix compile --warnings-as-errors`) that also fails
+`mix ash_typescript.codegen`. Each one ends with the
 ways to declare the fields: a `map` entry, `typescript_fields/0`, or
 `composite?/1` + `composite_types/1`, and says what to remove when the type
 still exports `typescript_type/0`.
@@ -879,8 +882,8 @@ so it doesn't replace a built-in's schemas.
 ### Referencing a Schema You Wrote
 
 A schema can name one authored in TypeScript instead of an inline expression.
-Because the generated schema files import only their validation library, you
-must also declare the import, or the generated code will reference an undefined
+Because the generated schema files import only their validation library (and
+generated types), you must also declare the import, or the generated code will reference an undefined
 name:
 
 ```elixir

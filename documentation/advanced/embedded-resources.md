@@ -35,18 +35,17 @@ const todo = await getTodo({
 
 ## Type Safety
 
-Embedded resources receive full type inference:
+Embedded resources receive full type inference. The result type is inferred from the selection; for the selection above, with `category` declared `allow_nil? false` and the other attributes nullable, a record is typed like this (an illustration, not a generated type):
 
 ```typescript
-// Generated types include embedded resource fields
-type Todo = {
+type SelectedTodo = {
   id: string;
   title: string;
-  metadata?: {
+  metadata: {
     category: string;
-    priorityScore: number;
-    tags: string[];
-    customFields: Record<string, any>;
+    priorityScore: number | null;
+    tags: string[] | null;
+    customFields: Record<string, any> | null;
   } | null;
 };
 ```

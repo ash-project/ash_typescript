@@ -218,15 +218,17 @@ createTodoChannel({
     }
   },
   errorHandler: (error) => {
-    // Handle channel-level errors
-    console.error("Channel communication error:", error);
+    // An {:error, ...} reply from the channel
+    console.error("Channel error reply:", error);
   },
   timeoutHandler: () => {
-    // Handle timeouts
+    // No reply in time, including a dropped connection
     console.error("Request timed out");
   }
 });
 ```
+
+Action errors (validation, authorization, not found, …) arrive in `resultHandler` with `success: false`. `errorHandler` only runs when the channel replies `{:error, ...}`: with `use AshRpc.Channel`, that is only for an event it doesn't handle (`%{reason: "Unknown event: ...", payload: ...}`), or when your own `handle_in/3` replies with an error. Connection problems surface as `timeoutHandler`. Without an `errorHandler` or `timeoutHandler`, the generated function logs to the console.
 
 ## Next Steps
 

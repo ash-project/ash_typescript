@@ -29,6 +29,7 @@ AshTypescript provides comprehensive lifecycle hooks for both HTTP and Phoenix C
   - [beforeChannelPush Hook](#beforechannelpush-hook)
   - [afterChannelResponse Hook](#afterchannelresponse-hook)
   - [What beforeChannelPush Can Change](#what-beforechannelpush-can-change)
+  - [Channel Exception Handling](#channel-exception-handling)
   - [Complete Channel Working Example](#complete-channel-working-example)
 - [Troubleshooting](#troubleshooting)
 
@@ -105,6 +106,10 @@ This separation allows you to:
 
 Both `beforeRequest` and `afterRequest` hooks receive the full config object and can access the optional `hookCtx` from it.
 
+The first argument, `actionName`, is the rpc_action name as sent on the wire, not the TypeScript function name: `createTodo` calls its hooks with `"create_todo"`.
+
+The functions are called by the names in the config strings (`RpcHooks.beforeRequest` above), so the exported names must match them.
+
 **Important:** AshTypescript exports `ActionConfig` and `ValidationConfig` types from the generated file. These types automatically include your custom `hookCtx` types based on your configuration settings.
 
 #### Configuring Custom Hook Context Types
@@ -118,6 +123,8 @@ config :ash_typescript,
   rpc_action_hook_context_type: "RpcHooks.ActionHookContext",
   rpc_validation_hook_context_type: "RpcHooks.ValidationHookContext"
 ```
+
+Generated functions accept `hookCtx` (and the generated file exports the `ActionHookContext` / `ValidationHookContext` aliases) only when at least one hook of that kind is configured; a context type on its own has no effect.
 
 With this configuration, the generated `ActionConfig` and `ValidationConfig` types will have properly typed `hookCtx` fields:
 
@@ -156,7 +163,7 @@ export interface ValidationHookContext {
 import type { ActionConfig, ValidationConfig } from './ash_rpc';
 
 // Implement your hook functions - the hookCtx is already properly typed!
-export async function beforeActionRequest(
+export async function beforeRequest(
   actionName: string,
   config: ActionConfig
 ): Promise<ActionConfig> {
@@ -176,7 +183,7 @@ export async function beforeActionRequest(
   };
 }
 
-export async function afterActionRequest(
+export async function afterRequest(
   actionName: string,
   response: Response,
   result: any | null,
@@ -558,6 +565,8 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 
 This ensures that per-request customizations always override hook defaults.
 
+Typed controller route functions have their own hooks (see [Typed Controllers](../guides/typed-controllers.md#lifecycle-hooks)) with the opposite rule: a route request uses only the config the hook returns for `headers`, `fetchOptions` and `customFetch`, so a route hook that doesn't spread the caller's config drops the caller's values.
+
 ### Exception Handling
 
 Hooks **do not catch exceptions** - any errors thrown by hooks will propagate to the caller:
@@ -623,7 +632,7 @@ export interface ValidationHookContext {
 }
 
 // Action hooks - directly use ActionConfig (no generics needed!)
-export async function beforeActionRequest(
+export async function beforeRequest(
   actionName: string,
   config: ActionConfig
 ): Promise<ActionConfig> {
@@ -656,7 +665,7 @@ function generateRequestId(): string {
   return `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 }
 
-export async function afterActionRequest(
+export async function afterRequest(
   actionName: string,
   response: Response,
   result: any | null,
@@ -803,6 +812,8 @@ config :ash_typescript,
 
 Channel hooks receive the full config object and can access the optional `hookCtx` from it.
 
+The first argument, `actionName`, is the rpc_action name as sent on the wire, not the TypeScript function name: `listTodosChannel` calls its hooks with `"list_todos"`.
+
 **Important:** AshTypescript exports `ActionChannelConfig` and `ValidationChannelConfig` types from the generated file. These types automatically include your custom `hookCtx` types based on your configuration settings.
 
 #### Configuring Custom Channel Hook Context Types
@@ -816,6 +827,8 @@ config :ash_typescript,
   rpc_action_channel_hook_context_type: "ChannelHooks.ActionChannelHookContext",
   rpc_validation_channel_hook_context_type: "ChannelHooks.ValidationChannelHookContext"
 ```
+
+Generated channel functions accept `hookCtx` (and the generated file exports the `ActionChannelHookContext` / `ValidationChannelHookContext` aliases) only when at least one channel hook of that kind is configured; a context type on its own has no effect.
 
 With this configuration, the generated `ActionChannelConfig` and `ValidationChannelConfig` types will have properly typed `hookCtx` fields:
 
@@ -1001,7 +1014,7 @@ export async function beforeChannelPush(
 
 The `afterChannelResponse` hook runs **after the channel response is received** (ok, error, or timeout) and is used for side effects. It receives four parameters:
 
-1. `actionName: string` - The name of the action being executed
+1. `actionName: string` - The rpc_action name as sent on the wire (`"list_todos"` for `listTodosChannel`)
 2. `responseType: "ok" | "error" | "timeout"` - The type of channel response
 3. `data: any` - Response data (result for "ok", error for "error", undefined for "timeout")
 4. `config: ActionChannelConfig` - The config used for the request
@@ -1155,6 +1168,25 @@ export async function beforeChannelPush(
       config.errorHandler?.(error);
     }
   };
+}
+```
+
+### Channel Exception Handling
+
+Channel functions don't return or await the push, so an error thrown in `beforeChannelPush` or `afterChannelResponse` doesn't reach the caller: it becomes an unhandled promise rejection, and after a throw in `afterChannelResponse` the result, error or timeout handler isn't called. Catch errors inside the hook:
+
+```typescript
+export async function afterChannelResponse(
+  actionName: string,
+  responseType: "ok" | "error" | "timeout",
+  data: any,
+  config: ActionChannelConfig
+): Promise<void> {
+  try {
+    reportToTelemetry(actionName, responseType, data);
+  } catch (error) {
+    console.error(`[Channel] hook failed for ${actionName}:`, error);
+  }
 }
 ```
 

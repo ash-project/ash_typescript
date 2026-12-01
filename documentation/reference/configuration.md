@@ -75,7 +75,7 @@ config :ash_typescript,
   warn_on_unlisted_typed_modules: true,
 
   # RPC namespace files
-  enable_namespace_files: false,      # Generate separate files for namespaced RPC actions
+  enable_namespace_files: false,      # Write a re-export file per RPC namespace
   namespace_output_dir: nil,          # Directory for RPC namespace files (defaults to output_file dir)
 
   # Typed channel event subscriptions (channels are listed on the manifest module)
@@ -134,7 +134,7 @@ AshTypescript generates multiple TypeScript files, each with a specific responsi
 | Shared types | `types_output_file` | Auto-derived as `ash_types.ts` | Type aliases, resource schemas, filter types, utility types |
 | Shared Zod schemas | `zod_output_file` | Auto-derived as `ash_zod.ts` | Zod schemas for all resources, RPC actions, and typed controller routes (when `generate_zod_schemas: true`) |
 | Shared Valibot schemas | `valibot_output_file` | Auto-derived as `ash_valibot.ts` | Valibot schemas for all resources, RPC actions, and typed controller routes (when `generate_valibot_schemas: true`) |
-| Route helpers | `routes_output_file` | Auto-derived as `ash_routes.ts` | Path helpers, typed fetch functions, controller input types (generated when the manifest module lists typed controllers) |
+| Route helpers | `routes_output_file` | Auto-derived as `ash_routes.ts` (`assets/js/ash_routes.ts` without `output_file`) | Path helpers, typed fetch functions, controller input types (generated when the manifest module lists typed controllers) |
 | Typed channel functions | `typed_channels_output_file` | `nil` (disabled) | Channel factory, subscription helpers, cleanup functions |
 | RPC namespace re-exports | `namespace_output_dir` | Same dir as `output_file` | Per-namespace re-export files (when `enable_namespace_files: true`) |
 | Controller namespace re-exports | `controller_namespace_output_dir` | Same dir as `routes_output_file` | Per-namespace re-export files (when `enable_controller_namespace_files: true`) |
@@ -155,7 +155,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `run_endpoint` | `string \| {:runtime_expr, string}` | `"/rpc/run"` | Endpoint for executing RPC actions |
 | `validate_endpoint` | `string \| {:runtime_expr, string}` | `"/rpc/validate"` | Endpoint for validating RPC requests |
 | `output_field_formatter` | `:camel_case \| :pascal_case \| :snake_case \| {module, function} \| {module, function, args}` | `:camel_case` | How field names are formatted for the client, in responses and generated types. Request keys must match these names exactly (compile-time, see [Manifest Module](#manifest-module-required)) |
-| `require_tenant_parameters` | `boolean` | `false` | Whether to require tenant parameters in RPC calls |
+| `require_tenant_parameters` | `boolean` | `false` | Make `tenant` a required parameter of the generated functions of multitenant resources (TypeScript only; the server doesn't check it) |
 | `generate_zod_schemas` | `boolean` | `false` | Whether to generate Zod validation schemas |
 | `zod_import_path` | `string` | `"zod"` | Import path for Zod library |
 | `zod_schema_suffix` | `string` | `"ZodSchema"` | Suffix for generated Zod schema names, including the named schemas of aliased map-like types and NewTypes (`MoneyZodSchema`) |
@@ -165,7 +165,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `generate_validation_functions` | `boolean` | `false` | Whether to generate form validation functions |
 | `generate_phx_channel_rpc_actions` | `boolean` | `false` | Whether to generate Phoenix channel-based RPC functions |
 | `phoenix_import_path` | `string` | `"phoenix"` | Import path for Phoenix library |
-| `import_into_generated` | `list` | `[]` | List of custom modules to import |
+| `import_into_generated` | `list(map)` | `[]` | Imports (`%{import_name: "RpcHooks", file: "assets/js/rpcHooks.ts"}`, `file` relative to the project root) added as `import * as` lines to the types and RPC files, for hook modules and custom types |
 | `zod_import_into_generated` | `list` | `[]` | Extra imports for the generated Zod schema file |
 | `valibot_import_into_generated` | `list` | `[]` | Extra imports for the generated Valibot schema file |
 | `untyped_map_type` | `string` | `"Record<string, any>"` | TypeScript type for untyped maps |
@@ -173,12 +173,12 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `warn_on_non_rpc_references` | `boolean` | `true` | Warn about non-RPC resources referenced by RPC resources |
 | `warn_on_non_public_publications` | `boolean` | `true` | Warn about typed channel publications not marked `public?: true` |
 | `warn_on_unlisted_typed_modules` | `boolean` | `true` | Warn at codegen about typed controllers/channels not listed in the manifest |
-| `enable_namespace_files` | `boolean` | `false` | Generate separate files for namespaced RPC actions |
+| `enable_namespace_files` | `boolean` | `false` | Write a re-export file per RPC namespace (see [Namespace Files](../features/developer-experience.md#namespace-files)) |
 | `namespace_output_dir` | `string \| nil` | `nil` | Directory for RPC namespace files (defaults to `output_file` dir) |
 | `typed_channels_output_file` | `string \| nil` | `nil` | Output file for typed channel functions (when `nil`, generation is skipped) |
 | `router` | `module \| nil` | `nil` | Phoenix router module for path introspection |
-| `routes_output_file` | `string` | Auto-derived as `ash_routes.ts` in `output_file` dir | Output file path for generated route helpers |
-| `typed_controller_mode` | `:full \| :paths_only` | `:full` | Generation mode: `:full` generates path helpers + fetch functions, `:paths_only` generates only path helpers |
+| `routes_output_file` | `string` | Auto-derived as `ash_routes.ts` in the `output_file` dir, or `assets/js/ash_routes.ts` when `output_file` is unset | Output file path for generated route helpers |
+| `typed_controller_mode` | `:full \| :paths_only` | `:full` | Generation mode: `:full` generates path helpers + fetch functions, `:paths_only` no fetch functions or input types (result types and schemas stay) |
 | `typed_controller_path_params_style` | `:object \| :args` | `:object` | Path parameter style in generated functions |
 | `typed_controller_base_path` | `string \| {:runtime_expr, string}` | `""` | Base URL prefix for all generated route URLs |
 | `enable_controller_namespace_files` | `boolean` | `false` | Generate separate files for namespaced controller routes |
@@ -195,7 +195,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `source_path_prefix` | `string \| nil` | `nil` | Prefix for source file paths (monorepos) |
 | `manifest_file` | `string \| nil` | `nil` | Path to generate Markdown manifest |
 | `add_ash_internals_to_manifest` | `boolean` | `false` | Show Ash details in manifest |
-| `json_manifest_file` | `string \| nil` | `nil` | Path to generate a machine-readable JSON manifest for third-party integrations |
+| `json_manifest_file` | `string \| nil` | `nil` | Path to generate a machine-readable JSON manifest for third-party integrations (see [JSON Manifest](../features/developer-experience.md#json-manifest)) |
 | `json_manifest_filename_format` | `:relative \| :absolute \| :basename` | `:relative` | Format of the `filename` field in JSON manifest `files` entries |
 | `policies` | `keyword` | `[]` | `show_policy_breakdowns?: true` includes the Ash policy breakdown in forbidden-error messages (default: plain `"forbidden"`) |
 
@@ -348,7 +348,7 @@ end
 | `get_by` | `list(atom)` | `[]` | Fields for single-record lookup |
 | `not_found_error?` | `boolean` | `nil` | Override global not_found_error? |
 | `identities` | `list(atom)` | `[:_primary_key]` | Allowed identity lookups |
-| `show_metadata` | `list(atom) \| false \| nil` | `nil` | Metadata fields to expose |
+| `show_metadata` | `list(atom) \| boolean \| nil` | `nil` | Metadata fields to expose (`nil` or `true` all, `false` or `[]` none) |
 | `metadata_field_names` | `keyword` | `[]` | Metadata field name mappings |
 
 See [RPC Action Options](../features/rpc-action-options.md) for complete documentation.
@@ -368,6 +368,8 @@ config :ash_typescript,
   # Custom functions
   # run_endpoint: {:runtime_expr, "MyAppConfig.getRunEndpoint()"}
 ```
+
+`validate_endpoint` takes the same forms; unset, it stays `"/rpc/validate"`.
 
 ## RPC Resource Warnings
 
@@ -483,8 +485,8 @@ config :ash_typescript,
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `router` | `module` | `nil` | Phoenix router for path introspection |
-| `routes_output_file` | `string` | Auto-derived as `ash_routes.ts` | Output file path for route helpers |
-| `typed_controller_mode` | `:full \| :paths_only` | `:full` | `:full` generates path helpers + fetch functions; `:paths_only` generates only path helpers |
+| `routes_output_file` | `string` | Auto-derived as `ash_routes.ts` in the `output_file` dir, or `assets/js/ash_routes.ts` when `output_file` is unset | Output file path for route helpers |
+| `typed_controller_mode` | `:full \| :paths_only` | `:full` | `:full` generates path helpers + fetch functions; `:paths_only` no fetch functions or input types (result types and schemas stay) |
 | `typed_controller_path_params_style` | `:object \| :args` | `:object` | Path parameter style in generated TypeScript |
 | `typed_controller_base_path` | `string \| {:runtime_expr, string}` | `""` | Base URL prefix for all generated route URLs |
 | `enable_controller_namespace_files` | `boolean` | `false` | Generate separate files for namespaced routes |

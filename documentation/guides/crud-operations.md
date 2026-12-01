@@ -170,12 +170,21 @@ const updatedTodo = await updateTodo({
 
 ### Update with Named Identities
 
-Configure update actions to use named identities instead of the primary key:
+Configure update actions to use named identities instead of the primary key. `identities` takes identity names (or `:_primary_key`), so first define the identity on the resource:
 
 ```elixir
-# Elixir configuration
-rpc_action :update_user_by_email, :update, identities: [:email]
+# On the resource
+identities do
+  identity :unique_email, [:email]
+end
 ```
+
+```elixir
+# In the domain's typescript_rpc block
+rpc_action :update_user_by_email, :update, identities: [:unique_email]
+```
+
+The `identity` parameter's keys are the identity's fields:
 
 ```typescript
 const updated = await updateUserByEmail({
@@ -204,8 +213,8 @@ if (deletedTodo.success) {
 ### Delete with Named Identities
 
 ```elixir
-# Elixir configuration
-rpc_action :destroy_user_by_email, :destroy, identities: [:email]
+# Elixir configuration (with the :unique_email identity above)
+rpc_action :destroy_user_by_email, :destroy, identities: [:unique_email]
 ```
 
 ```typescript

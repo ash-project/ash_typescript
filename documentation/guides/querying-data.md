@@ -40,8 +40,10 @@ const page2 = await listTodos({
 ```
 
 **Response includes:**
+- `type`: `"offset"`
 - `results`: Array of items for the current page
-- `count`: Total number of items, only when the page requests it (`count: true`) on a `countable` action; otherwise `null`
+- `limit`, `offset`: the page's limit and offset
+- `count`: the total number of items, when the page asks for it (`count: true`) or the action's pagination is `countable: :by_default`; `null` otherwise. `count: true` on an action that isn't countable is an error.
 - `hasMore`: Boolean indicating if more results exist
 
 ### Keyset (Cursor-based) Pagination
@@ -55,7 +57,8 @@ const page1 = await listTodos({
   page: { limit: 20 }
 });
 
-if (page1.success && page1.data.hasMore) {
+// nextPage is a string | null (null on an empty page), so check it too
+if (page1.success && page1.data.hasMore && page1.data.nextPage) {
   // Next page using 'after' cursor
   const page2 = await listTodos({
     fields: ["id", "title", "completed"],
@@ -65,10 +68,26 @@ if (page1.success && page1.data.hasMore) {
 ```
 
 **Response includes:**
+- `type`: `"keyset"`
 - `results`: Array of items
-- `previousPage`: Cursor for backwards pagination
-- `nextPage`: Cursor for forwards pagination
+- `limit`: the page's limit
+- `after`, `before`: the cursors the page was requested with (`null` when not given)
+- `previousPage`: Cursor for backwards pagination (the first item's cursor; `null` on an empty page)
+- `nextPage`: Cursor for forwards pagination (the last item's cursor; `null` on an empty page)
+- `count`: as for offset pages
 - `hasMore`: Boolean indicating if more results exist
+
+When the generated types can't tell which page type a call gets (an action that supports both, with a page that doesn't decide it), the result is the union of the two shapes. Narrow it on `type`:
+
+```typescript
+if (result.success) {
+  if (result.data.type === "keyset") {
+    console.log(result.data.nextPage);
+  } else {
+    console.log(result.data.offset);
+  }
+}
+```
 
 ### When to Use Each Type
 
@@ -308,10 +327,9 @@ const johnsTodos = await listTodos({
 The server casts each operator's value to the field's type, as Ash casts
 filter values: `"2"` on an integer field is `2`, a date string a date, and an
 enum value its atom. A value the type can't cast is `invalid_filter_value` at
-the operator, with `details.expected` "A value of the field's type": a string
-for an integer field, a list or object for a string field, a value that isn't
-in the enum. Before, such values were passed to the data layer and usually
-matched nothing. A filter statement that is a boolean, string, number or
+the operator, with `details.expected` "A value of the field's type": a
+non-numeric string for an integer field, a list or object for a string field, a
+value that isn't in the enum. A filter statement that is a boolean, string, number or
 `null` (the filter itself, a list entry, or an `and`/`or`/`not` operand) is
 `invalid_filter` at its path. The generated filter types already rule these
 out, so a generated client only meets them through values built from untyped

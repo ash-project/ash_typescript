@@ -27,17 +27,19 @@ You'll be asked to choose:
 
 1. **Frontend framework** — React, Vue, Svelte, SolidJS, or none
 2. **Bundler** — esbuild (Phoenix default) or Vite
-3. **Package manager** — npm or Bun
-4. **Inertia.js** — optional SSR support (esbuild only)
+3. **Package manager** — npm or Bun (asked only for a framework with esbuild)
+4. **Inertia.js** — optional SSR support (asked only for React, Vue or Svelte with esbuild)
 
-The installer sets up everything: dependencies, configuration, RPC controller, routes, framework entry points, and a landing page at `/ash-typescript`.
+To use Vite, pass `--bundler vite` on the command line (see [Skipping Prompts](#skipping-prompts)): the installer adds the `phoenix_vite` dependency only when the flag is given there. Choosing Vite at the prompt in a project without `phoenix_vite` stops the install with a hint to rerun with the flag.
+
+The installer sets up everything: dependencies, configuration, RPC controller, routes, and, when you pick a framework, framework entry points and a landing page at `/ash-typescript`.
 
 > **API-only backend?** If your frontend lives in a separate project (e.g., a standalone Next.js or SvelteKit app) and you're only using Phoenix as an API, choose **"None"** when prompted for a framework. The installer will set up the RPC controller and routes without any frontend scaffolding. You can then point your external frontend at the generated TypeScript types — see [Frontend Frameworks](frontend-frameworks.md) for details on meta-framework setups.
 > The framework options are for when you want to serve your frontend pages from the same Phoenix project.
 
 ### Skipping Prompts
 
-If you already know what you want, pass the options directly:
+If you already know what you want, pass the options directly. Options you leave out are still asked for, unless you add `--yes`, which takes the defaults:
 
 ```bash
 # React + esbuild
@@ -61,9 +63,9 @@ mix igniter.install ash_typescript --yes
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `--framework` | `react`, `vue`, `svelte`, `solid` | prompted | Frontend framework |
-| `--bundler` | `esbuild`, `vite` | `esbuild` | Asset bundler |
-| `--bun` | flag | `false` | Use Bun instead of npm |
-| `--inertia` | flag | `false` | Add Inertia.js SSR (esbuild only) |
+| `--bundler` | `esbuild`, `vite` | prompted with a framework (`esbuild` with `--yes`) | Asset bundler |
+| `--bun` | flag | prompted with a framework and esbuild (npm otherwise, and with `--yes`) | Use Bun instead of npm |
+| `--inertia` | flag | prompted where it applies (off with `--yes`) | Add Inertia.js SSR. Needs a framework other than `solid` and the esbuild bundler; with no framework, `--framework solid` or `--bundler vite` the installer reports an error |
 | `--yes` | flag | | Skip prompts, use defaults |
 
 ### What the Installer Creates
@@ -218,8 +220,12 @@ config :ash_typescript,
   output_file: "assets/js/ash_rpc.ts",
   run_endpoint: "/rpc/run",
   validate_endpoint: "/rpc/validate",
-  output_field_formatter: :camel_case
+  output_field_formatter: :camel_case,
+  # Generates the validate* functions (default false; the installer sets it)
+  generate_validation_functions: true
 ```
+
+The installer writes a few more keys, all set to their defaults. See [Configuration](../reference/configuration.md) for every option.
 
 ## Generate TypeScript Types
 

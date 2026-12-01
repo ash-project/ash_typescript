@@ -217,14 +217,21 @@ type ValidationResult =
 
 ### Real-time Validation with Phoenix Channels
 
-For real-time feedback, use channel-based validation:
+For real-time feedback, use channel-based validation. The `validate<Action>Channel` functions are generated only when both `generate_validation_functions: true` and `generate_phx_channel_rpc_actions: true` are set (see [Phoenix Channels](../features/phoenix-channels.md)):
+
+```elixir
+config :ash_typescript,
+  generate_validation_functions: true,
+  generate_phx_channel_rpc_actions: true
+```
 
 ```typescript
-import { validateCreateTodoChannel } from './ash_rpc';
+import { Channel } from "phoenix";
+import { validateCreateTodoChannel, type CreateTodoInput } from './ash_rpc';
 
-let validationTimeout: NodeJS.Timeout;
+let validationTimeout: ReturnType<typeof setTimeout>;
 
-function onInputChange(channel: Channel, formData: unknown) {
+function onInputChange(channel: Channel, formData: CreateTodoInput) {
   clearTimeout(validationTimeout);
 
   validationTimeout = setTimeout(() => {

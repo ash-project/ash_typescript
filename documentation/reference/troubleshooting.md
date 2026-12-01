@@ -181,7 +181,7 @@ defmodule MyApp.Types.Settings do
 end
 ```
 
-Rename an RPC action, typed query or route with a reserved or invalid name, for example `:delete_item` (the client calls `deleteItem`); for a typed query, another `ts_fields_const_name` also works. A name you set (`ts_fields_const_name`, `ts_result_type_name`, `zod_schema_name`, `valibot_schema_name`) is changed where you set it. Rename a typed channel event in the publication's `event:` and the channel's `publish`. Typed controller route arguments and result fields have no mapping, since route bodies are sent as they are: rename them.
+Rename an RPC action, typed query or route with a reserved or invalid name, for example `:delete_item` (the client calls `deleteItem`); for a typed query, another `ts_fields_const_name` also works. A name you set (`ts_fields_const_name`, `ts_result_type_name`, `zod_schema_name`, `valibot_schema_name`) is changed where you set it. Rename a typed channel event in the publication's `event:` and the channel's `publish`. Typed controller route arguments and the fields of inline `fields` constraints have no mapping option (their client names always come from `output_field_formatter`): rename them, or move the fields into an `Ash.Type.NewType` whose `typescript_field_names/0` maps them, as above.
 
 The `field_names` mapping also works for a field whose name isn't an identifier at all (`attribute :"attr-dash"` with `field_names "attr-dash": "attrDash"`).
 
@@ -189,14 +189,14 @@ The `field_names` mapping also works for a field whose name isn't an identifier 
 
 #### Error: "show_metadata contains unknown metadata fields"
 
-**Cause:** A `show_metadata` list names a field the action does not declare via `metadata`.
+**Cause:** A `show_metadata` list names a field the action does not declare via `metadata`. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Only list fields the action actually defines:
 
 ```elixir
 # Action defines: metadata :total_count, :integer
 rpc_action :list_tasks, :read_with_meta, show_metadata: [:total_count]  # ✅
-rpc_action :list_tasks, :read_with_meta, show_metadata: [:has_more]     # ❌ compile error
+rpc_action :list_tasks, :read_with_meta, show_metadata: [:has_more]     # ❌ rejected
 ```
 
 #### Error: "allowed_loads contains invalid load paths" (or denied_loads)
@@ -205,13 +205,15 @@ rpc_action :list_tasks, :read_with_meta, show_metadata: [:has_more]     # ❌ co
 
 Nested keywords under an aggregate or a calculation that doesn't return a resource or a union are rejected too (`has no fields to load under it`). Under a union, the next level names its members: an unknown member, or a member's field written directly under the union, is `no member :x in the union :content`, and nested keywords under a scalar member are rejected (`the member :note of the union :content … has no fields to load under it`).
 
+The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
+
 **Solution:** Fix the path; nested keywords are validated against the relationship's destination, the embedded resource, the resource a calculation returns, or the union's members:
 
 ```elixir
 rpc_action :list_todos, :read, allowed_loads: [:user, comments: [:author]]  # ✅
 rpc_action :list_todos, :read, denied_loads: [content: [text: [:display_text]]]  # ✅
-rpc_action :list_todos, :read, allowed_loads: [:usr]                        # ❌ compile error
-rpc_action :list_todos, :read, denied_loads: [comments: [:athor]]           # ❌ compile error
+rpc_action :list_todos, :read, allowed_loads: [:usr]                        # ❌ rejected
+rpc_action :list_todos, :read, denied_loads: [comments: [:athor]]           # ❌ rejected
 rpc_action :list_todos, :read, denied_loads: [content: [:display_text]]     # ❌ no member :display_text
 ```
 
@@ -232,7 +234,7 @@ rpc_action :list_todos, :read, denied_loads: [content: [:display_text]]     # �
 
 #### Error: "Invalid argument_names configuration found"
 
-**Cause:** An `argument_names` entry doesn't name a declared argument of an existing action. Raised when the resource compiles, one line per entry:
+**Cause:** An `argument_names` entry doesn't name a declared argument of an existing action. The resource verifier reports it as a warning when the resource compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it, one line per entry:
 
 ```
 - :title_1 of action :create on MyApp.Todo is an attribute the action accepts, not an argument: give it its client name with field_names
@@ -246,7 +248,7 @@ rpc_action :list_todos, :read, denied_loads: [content: [:display_text]]     # �
 
 #### Error: "No `:manifest` module configured"
 
-**Cause:** AshTypescript requires an app-wide manifest module, and the `manifest` config key isn't set. This is required as of the manifest-module release — projects created with an older version must add it when upgrading.
+**Cause:** AshTypescript requires an app-wide manifest module, and the `manifest` config key isn't set. This is required since v0.18 — projects created with an older version must add it when upgrading.
 
 **Solution:** Declare a manifest module and register it:
 ```elixir
@@ -261,15 +263,15 @@ config :ash_typescript, manifest: MyApp.AshTypescriptManifest
 
 New projects get this automatically from `mix igniter.install ash_typescript`. See [Configuration Reference](configuration.md#manifest-module-required).
 
-#### Compile errors point at your manifest module
+#### Compile errors and warnings point at your manifest module
 
-**Cause:** This is expected — all RPC configuration verifiers run when the manifest module compiles, not when each domain compiles. Errors about `typescript_rpc` blocks, duplicate names, `public?` requirements, or load restrictions are raised from the manifest module even though the fix belongs in a domain or resource.
+**Cause:** This is expected — all RPC configuration checks run when the manifest module compiles, not when each domain compiles. Problems with `typescript_rpc` blocks, duplicate names, `public?` requirements, or load restrictions are reported from the manifest module even though the fix belongs in a domain or resource. Most come from verifiers, which Spark reports as compile warnings (errors under `mix compile --warnings-as-errors`); `mix ash_typescript.codegen` re-runs them and fails. Others, such as "Invalid generated names found." and `AshRpc.Manifest.NameCollisionError`, are compile errors.
 
 **Solution:** Read the error body — it names the offending domain/resource/action. Fix it there; the manifest module itself rarely needs changes.
 
 #### Error: "Unsupported types found — AshTypescript cannot map them to TypeScript"
 
-**Cause:** A type module reachable from your RPC configuration (resource attribute, action input/return, metadata, embedded resource field) has no TypeScript mapping. The error lists every offending type with its location.
+**Cause:** A type module reachable from your RPC configuration (resource attribute, action input/return, metadata, embedded resource field) has no TypeScript mapping. The error lists every offending type with its location. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Declare it in the manifest module's `custom_types` section with its base type (or, on a type you own, implement `typescript_type/0`):
 
@@ -283,13 +285,13 @@ See [Custom Types](../advanced/custom-types.md).
 
 #### Error: "undeclared custom type" / "Undeclared map-like custom types found"
 
-**Cause:** A custom type whose values are maps or structs (`storage_type :map`, or composite) has no declared fields, so its keys have no client names. An RPC action, typed query, typed controller route or channel publication that reaches it fails with "returns (or accepts) an undeclared custom type, `MyApp.Thing`, at `<path>`". Other uses are listed under "Undeclared map-like custom types found".
+**Cause:** A custom type whose values are maps or structs (`storage_type :map`, or composite) has no declared fields, so its keys have no client names. An RPC action, typed query, typed controller route or channel publication that reaches it fails the manifest compile with "returns (or accepts) an undeclared custom type, `MyApp.Thing`, at `<path>`". Other uses are listed under "Undeclared map-like custom types found", which the manifest verifier reports as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Declare its fields: a `map` entry in the manifest's `custom_types`, `typescript_fields/0` on the type, or `composite?/1` + `composite_types/1`. If the type still exports `typescript_type/0` (or has a `scalar` entry), remove it. See [Map-Like Custom Types](../advanced/custom-types.md#map-like-custom-types).
 
 #### Error: "Map-like custom types that declare a TypeScript type"
 
-**Cause:** A map-like custom type, or one with declared fields, exports `typescript_type/0` or is covered by a `scalar` entry. Its TypeScript type is generated from its fields, so it can't be declared.
+**Cause:** A map-like custom type, or one with declared fields, exports `typescript_type/0` or is covered by a `scalar` entry. Its TypeScript type is generated from its fields, so it can't be declared. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Remove `typescript_type/0` (or turn the `scalar` entry into a `map` one) and declare the fields. For more precise member types, use scalar custom types with their own TypeScript mapping as field types. To upgrade a v0.19 type that named its TypeScript type, see [Map-like custom types declare fields](../upgrading/upgrading-to-0.20.md#map-like-custom-types-declare-fields).
 
@@ -502,17 +504,17 @@ return {
 
 **Wrong:**
 ```typescript
-// ❌ Context is read-only, modifications lost
+// ❌ Throws when the caller passes no hookCtx, and mutates the caller's object
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
   const ctx = config.hookCtx;
-  ctx.startTime = Date.now();  // Lost!
+  ctx.startTime = Date.now();  // TypeError if hookCtx is undefined
   return config;
 }
 ```
 
 **Correct:**
 ```typescript
-// ✅ Return modified context
+// ✅ Return a new context, which works with or without one
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
   const ctx = config.hookCtx || {};
   return {

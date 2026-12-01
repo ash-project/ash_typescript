@@ -110,8 +110,9 @@ end
 
 Each key must be a declared argument of the action. An entry wins over the client name of a
 field the argument shares a name with. An attribute the action accepts is a field, so it takes its
-client name from `field_names`; an `argument_names` entry for it fails compilation, as does one
-for an input or action that doesn't exist.
+client name from `field_names`; an `argument_names` entry for it is rejected, as is one
+for an input or action that doesn't exist (a compile warning when the resource compiles, an error
+under `mix compile --warnings-as-errors`, and `mix ash_typescript.codegen` fails with it).
 
 **Generated TypeScript:**
 
@@ -139,9 +140,9 @@ defmodule MyApp.CustomMetadata do
     subtype_of: :map,
     constraints: [
       fields: [
-        field_1: [type: :string],
-        is_active?: [type: :boolean],
-        line_2: [type: :string]
+        field_1: [type: :string, allow_nil?: false],
+        is_active?: [type: :boolean, allow_nil?: false],
+        line_2: [type: :string, allow_nil?: false]
       ]
     ]
 
@@ -171,15 +172,15 @@ defmodule MyApp.Resource do
 end
 ```
 
-**Generated TypeScript:**
+**Generated TypeScript** (the type of `metadata` in a result that selects all three fields; the attribute itself is nullable):
 
 ```typescript
-type Resource = {
+type SelectedResource = {
   metadata: {
     field1: string;      // Mapped from field_1
     isActive: boolean;   // Mapped from is_active?
     line2: string;       // Mapped from line_2
-  }
+  } | null
 }
 ```
 
@@ -305,8 +306,9 @@ value that isn't one, or a `client_name` in a `custom_types` `map` entry (see
 [Declaring Fields in the Manifest](custom-types.md#declaring-fields-in-the-manifest)),
 fails the manifest ("Invalid generated names found.") wherever the manifest reaches
 it. A `field_names` value that isn't a string, or a key that isn't a field or doesn't
-need a mapping, fails the resource's compilation ("Invalid field_names configuration
-found").
+need a mapping, is rejected with "Invalid field_names configuration found": a compile
+warning when the resource compiles (an error under `mix compile --warnings-as-errors`), and
+`mix ash_typescript.codegen` fails with it.
 
 The generated TypeScript and the RPC runtime read these names from the same place, so
 every name in the generated client is one the server accepts and sends: resource

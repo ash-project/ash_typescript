@@ -64,9 +64,10 @@ The installer performs the following tasks:
 | Option | Description |
 |--------|-------------|
 | `--framework` | Frontend framework to set up: `react`, `vue`, `svelte`, or `solid` (prompts interactively when omitted) |
-| `--bundler` | Bundler to use: `esbuild` (default) or `vite` |
-| `--bun` | Use Bun instead of npm for package management |
-| `--inertia` | Install with Inertia.js support for SSR (requires a framework and `--bundler esbuild`) |
+| `--bundler` | Bundler to use: `esbuild` (default) or `vite`. For Vite, pass `--bundler vite` on the command line: that is what adds the `phoenix_vite` dependency |
+| `--bun` | Use Bun instead of npm for package management (when omitted, asked only for a framework with esbuild) |
+| `--inertia` | Install with Inertia.js support for SSR. Needs a framework other than `solid` and the `esbuild` bundler; with no framework, with `solid` or with `--bundler vite`, the installer reports an error and stops. When omitted, the installer asks only where Inertia applies |
+| `--yes` | Skip the prompts and use the defaults: no framework, esbuild, npm, no Inertia |
 
 #### When to Use
 
@@ -120,8 +121,8 @@ mix ash_typescript.codegen --output myfolder/client.ts
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `--run-endpoint PATH` | `string` | `/rpc/run` | RPC run endpoint path (alias: `-r`) |
-| `--validate-endpoint PATH` | `string` | `/rpc/validate` | RPC validate endpoint path (alias: `-v`) |
+| `--run-endpoint PATH` | `string` | the `run_endpoint` config, else `/rpc/run` | RPC run endpoint path (alias: `-r`) |
+| `--validate-endpoint PATH` | `string` | the `validate_endpoint` config, else `/rpc/validate` | RPC validate endpoint path (alias: `-v`) |
 | `--check` | `boolean` | `false` | Raise `Ash.Error.Framework.PendingCodegen` if generated code is out of date. Covers every generated artifact, including the Markdown and JSON manifests (the JSON manifest's `generatedAt` stamp is ignored, so a date-only difference is not a diff). Only bypassed when `--dev` is also passed and `always_regenerate: true` is configured. |
 | `--dev` | `boolean` | `false` | Marks a development-plug invocation (`AshPhoenix.Plug.CheckCodegenStatus` passes `--dev --check`); combined with `always_regenerate: true`, files are written instead of raising |
 | `--dry-run` | `boolean` | `false` | Print files that would change to stdout (with `#<path>:` headers) without writing them — manifests included |
@@ -131,8 +132,9 @@ Output file locations are otherwise controlled by configuration (`output_file` a
 
 ### Overriding the output location
 
-`--output` overrides the `output_file` config, which is the path every other
-generated file auto-derives from. A path ending in `.ts` is used verbatim as the
+`--output` overrides the `output_file` config, from which the types, Zod,
+Valibot and routes files (and the RPC namespace files) derive their locations
+when their own keys are unset. A path ending in `.ts` is used verbatim as the
 RPC functions file; anything else is treated as a directory and gets
 `ash_rpc.ts` appended.
 
@@ -146,10 +148,12 @@ mix ash_typescript.codegen --output myfolder/client.ts
 ```
 
 Paths set **explicitly** via `types_output_file`, `zod_output_file`,
-`valibot_output_file`, `routes_output_file` or `typed_channels_output_file` still
-win over the derived location — `--output` only moves the paths that were left to
-auto-derive. To relocate everything, either leave those keys unset or override
-them in config as well.
+`valibot_output_file` or `routes_output_file` still win over the derived
+location — `--output` only moves the paths that were left to auto-derive. To
+relocate everything, either leave those keys unset or override them in config as
+well. `typed_channels_output_file`, `manifest_file` and `json_manifest_file` have
+no derived location: they are written only where configured, and `--output`
+doesn't move them.
 
 #### Generated Content
 
@@ -176,9 +180,9 @@ When run, this task generates:
    - Nested validation support
 
 5. **Form Validation Functions** (when `generate_validation_functions: true`)
-   - Client-side validation helpers
-   - Error message handling
-   - Field-level validation
+   - A `validate*` function per action, which sends the input to the server's validate endpoint
+   - Returns field-level errors without running the action
+   - For checks in the browser, use the Zod or Valibot schemas
 
 6. **Typed Query Constants**
    - Pre-configured field selections
@@ -192,9 +196,22 @@ When run, this task generates:
 
 8. **Typed Controller Route Helpers** (if configured)
    - Path helpers for all routes
-   - Typed async fetch functions for mutation routes
+   - Typed async fetch functions for mutation routes and for GET routes that declare `returns`
    - Input types from route arguments
    - See [Typed Controllers](../guides/typed-controllers.md) for details
+
+9. **Typed Channel Helpers** (when `typed_channels_output_file` is set and the manifest module lists typed channels)
+   - Channel factory, typed event subscription and cleanup functions
+   - See [Typed Channels](../guides/typed-channels.md) for details
+
+10. **Namespace Files** (when `enable_namespace_files` or `enable_controller_namespace_files` is true)
+    - One re-export file per namespace
+    - See [Namespace Files](../features/developer-experience.md#namespace-files)
+
+11. **Manifests** (when `manifest_file` / `json_manifest_file` is set)
+    - A Markdown manifest of the RPC actions and typed controller routes
+    - A JSON manifest for tools built on the generated code
+    - See [Manifest Generation](../features/developer-experience.md#manifest-generation) and [JSON Manifest](../features/developer-experience.md#json-manifest)
 
 #### Examples
 

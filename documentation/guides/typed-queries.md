@@ -71,7 +71,8 @@ end
 // (a get-style action gives the record type)
 export type DashboardTodo = Array<InferResult<TodoResourceSchema, ["id", "title", "priority", { user: ["name"] }]>>;
 
-// (satisfies the fields type of the RPC action the typed query runs, e.g. ListTodosFields)
+// (satisfies the fields type of an rpc_action that exposes the same action,
+// e.g. ListTodosFields, when one exists; otherwise there is no satisfies clause)
 export const dashboardTodoFields = [
   "id", "title", "priority", { user: ["name"] }
 ] satisfies ListTodosFields;
@@ -155,7 +156,8 @@ end
 - `params`: a map with any of `:input`, `:page`, `:filter` and `:sort`. It is
   required; pass `%{}` when there are none. The query's `fields` are always
   the configured ones.
-- `conn`: the source of the actor, tenant and context.
+- `conn`: a `Plug.Conn`, a `Phoenix.Socket` or an `AshRpc.Context`, the source
+  of the actor, tenant and context.
 - `opts`: `manifest:` runs against the given manifest instead of the
   configured one.
 
@@ -254,8 +256,9 @@ The generated fields constant allows client-side re-fetching with the same shape
 
 `fields` takes every selection an RPC call's `fields` takes, and is checked
 against the resource when the manifest compiles. A has_many or many_to_many
-relationship can take the same query options as in TypeScript, in keyword or
-map form:
+relationship can take the same query options as in TypeScript (see
+[Relationship Query Options](field-selection.md#relationship-query-options)),
+in keyword or map form:
 
 ```elixir
 typed_query :todos_with_recent_comments, :read do
@@ -366,6 +369,7 @@ end
 | `ts_result_type_name` | No | Name for the generated TypeScript result type (default: the query name in PascalCase plus `Result`). It can't be a JavaScript reserved word or a predefined TypeScript type name (`string`, `any`, …) |
 | `ts_fields_const_name` | No | Name for the generated fields constant (default: the formatted query name). The constant's name can't be a JavaScript reserved word (`delete`, `new`, …), so a query named `:delete` needs another name or a `ts_fields_const_name` |
 | `fields` | Yes | Pre-configured field selection array |
+| `description` | No | JSDoc description for the generated result type and fields constant |
 
 ## Best Practices
 

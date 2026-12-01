@@ -28,7 +28,7 @@ config :ash_typescript, require_tenant_parameters: true
 - Best for frontend applications that manage tenant context in state
 
 **When `false` (default - implicit tenants)**:
-- Tenant is extracted from the Phoenix connection (e.g., from session, JWT claims, or custom plug)
+- Tenant is the one set on the conn with `Ash.PlugHelpers.set_tenant/2` (for example in a plug that reads your session or token), or `socket.assigns[:ash_tenant]` on channels
 - The `tenant` parameter is **optional** in TypeScript function signatures — you can still pass one explicitly to override
 
 ## Explicit Tenant Parameters
@@ -108,8 +108,9 @@ request uses `socket.assigns[:ash_tenant]`; a `tenant` parameter overrides it,
 on channels as on HTTP (where it overrides the conn's tenant).
 
 The server doesn't check the `tenant` parameter against the socket or conn: a
-value that isn't a string or an integer is rejected with
-`invalid_tenant_type`, and any other value is passed to Ash, where an invalid
+value that isn't a string, an integer or a boolean (an object, an array, a
+float) is rejected with `invalid_tenant_type`, `null` keeps the conn's or
+socket's tenant, and any other value is passed to Ash, where an invalid
 or unauthorized tenant surfaces as a normal Ash or policy error. If a client
 must not choose another tenant than the one its socket or conn carries,
 enforce that in your resources' policies or multitenancy configuration.

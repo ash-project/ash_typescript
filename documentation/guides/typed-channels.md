@@ -451,13 +451,21 @@ onMount(() => {
 
 ## Compile-Time Verification
 
-The DSL verifier checks your configuration at compile time:
+The DSL verifier checks your configuration when the channel module compiles.
+Its errors are reported as compile warnings (errors under
+`mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with
+them:
 
 | Check | Severity | What It Catches |
 |-------|----------|----------------|
-| Event exists | Error | Declared event doesn't match any publication on the resource |
-| Unique events | Error | Same event name used across multiple resources in one channel |
+| Event exists | Error (compile warning, fails codegen) | Declared event doesn't match any publication on the resource |
+| Unique events | Error (compile warning, fails codegen) | Same event name used across multiple resources in one channel |
 | `public?: true` | Warning | Publication not marked as public |
+
+The `public?` warning is printed to stderr rather than as a compiler warning, so
+it doesn't fail `mix compile --warnings-as-errors`. Silence it with
+`config :ash_typescript, warn_on_non_public_publications: false` (see
+[Configuration](../reference/configuration.md#typed-channel-warnings)).
 
 The payload rules above (`returns` required, a typed map, plain data) are checked
 when the manifest module compiles, not by this verifier.

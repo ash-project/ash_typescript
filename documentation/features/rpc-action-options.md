@@ -37,7 +37,7 @@ Control which relationships and calculations clients can request using `allowed_
 
 Load restrictions shape the API surface of an action — they are **not** an authorization mechanism. Access control is handled by your Ash policies (including field policies), which apply to every load regardless of these options. Use load restrictions to keep an endpoint's loadable surface tight, most commonly to stop clients from requesting expensive loads (heavy aggregates, deep relationship trees) on actions that don't need them.
 
-Both lists are validated at compile time: every entry must resolve to a loadable public field (relationship, calculation, aggregate, embedded-resource or union attribute), with nested keywords checked against the relationship's destination, the embedded resource, the resource a calculation returns, or a union's members. Calculations and aggregates that return no resource or union take no nested keywords. Typos fail compilation instead of silently never matching.
+Both lists are checked when the manifest compiles: every entry must resolve to a loadable public field (relationship, calculation, aggregate, embedded-resource or union attribute), with nested keywords checked against the relationship's destination, the embedded resource, the resource a calculation returns, or a union's members. Calculations and aggregates that return no resource or union take no nested keywords. A typo is reported as a compile warning (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it, instead of the entry silently never matching.
 
 ### allowed_loads (Whitelist)
 
@@ -151,7 +151,7 @@ const denied = await listTodos({
 });
 ```
 
-A member's own fields go under the member, never directly under the union: `content: [:display_text]` fails to compile (there is no member `display_text`), and so does an entry under a scalar member (`content: [note: [:x]]`).
+A member's own fields go under the member, never directly under the union: `content: [:display_text]` is rejected (there is no member `display_text`), and so is an entry under a scalar member (`content: [note: [:x]]`).
 
 ### Attributes Are Never Restricted
 
@@ -511,7 +511,7 @@ See [Action Metadata](action-metadata.md) for details.
 | `not_found_error?` | `boolean \| nil` | `nil` (global `not_found_error?`, default `true`) | Error vs null on not found |
 | `identities` | `list(atom)` | `[:_primary_key]` | Allowed identity lookups |
 | `read_action` | `atom` | `nil` | Read action used to find records for update and destroy |
-| `show_metadata` | `list(atom) \| boolean \| nil` | `nil` | Metadata fields to expose |
+| `show_metadata` | `list(atom) \| boolean \| nil` | `nil` | Metadata fields to expose: `nil` or `true` all, `false` or `[]` none, a list those fields |
 | `metadata_field_names` | `list({atom, string})` | `[]` | Metadata field name mappings |
 | `namespace` | `string` | `nil` | Organize action into namespace |
 | `description` | `string` | `nil` | Custom JSDoc description |

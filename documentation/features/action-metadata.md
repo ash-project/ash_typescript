@@ -38,11 +38,11 @@ end
 
 ### Configuration Options
 
-- `show_metadata: nil` (default) - All metadata fields from the action are exposed
+- `show_metadata: nil` (default) or `true` - All metadata fields from the action are exposed
 - `show_metadata: false` or `[]` - Metadata is completely disabled
 - `show_metadata: [:field1, :field2]` - Only specified fields are exposed
 
-Listed fields are validated at compile time — naming a field the action's `metadata` declarations don't define is a compile error.
+Listed fields are checked when the manifest compiles: naming a field the action's `metadata` declarations don't define is reported as a compile warning (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 ## TypeScript Usage
 
@@ -92,7 +92,8 @@ import { createTask } from './ash_rpc';
 const result = await createTask({
   fields: ["id", "title"],
   input: { title: "New Task" },
-  // Select which metadata fields to receive — without this, `metadata` is typed empty
+  // Select which metadata fields to read; without it the response still
+  // carries every exposed metadata field, but `metadata` is typed `{}`
   metadataFields: ["operationId", "createdAtServer"]
 });
 
@@ -180,7 +181,9 @@ type TaskWithMetadata = {
   apiVersion?: string;                 // Metadata field (allow_nil? true)
 }
 
-// For mutations with separate metadata
+// For mutations with separate metadata. The generated type is
+// `metadata: Pick<CreateTaskMetadata, MetadataFields[number]>`, so it holds the
+// fields listed in `metadataFields`; this is the type after selecting both:
 type CreateTaskResult = {
   success: true;
   data: {
@@ -282,6 +285,18 @@ from line1.
 
 A `metadata_field_names` value is used as written, so it only has to be an
 identifier (`field_1: "field_1"` is accepted).
+
+Client names must also be unique. On read actions, metadata is merged into each
+record, so an exposed metadata field's client name can't be one of the resource's
+field client names, and two exposed metadata fields of one action can't share a
+client name. Compiling the manifest raises `AshRpc.Manifest.NameCollisionError`:
+
+```
+Client name collision in metadata of entrypoint "read_tasks": metadata :status and field :status of MyApp.Task both map to "status"
+```
+
+Rename the metadata field, map it to another name with `metadata_field_names`, or
+leave it out of `show_metadata`.
 
 ## Next Steps
 
