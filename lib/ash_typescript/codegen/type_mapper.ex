@@ -588,8 +588,10 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
   # `custom_fields?` as in `map_type_info/3`: true for a member of a declared
   # custom type's definition. `seen` holds the resources being expanded, so a
-  # recursive embedded resource stops at an untyped map instead of looping.
-  defp map_plain_output_type(type, custom_fields?, seen \\ MapSet.new())
+  # recursive embedded resource stops at an untyped map instead of looping. It
+  # is a plain map, keyed by resource (dialyzer flags a `MapSet` threaded
+  # through this recursion as opaque).
+  defp map_plain_output_type(type, custom_fields?, seen \\ %{})
 
   defp map_plain_output_type(%Type{kind: :type_ref, module: module}, _custom_fields?, seen) do
     definition = Introspection.named_type_definition(module)
@@ -621,10 +623,10 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
     case Map.get(AshTypescript.resource_lookup(), resource) do
       %Ash.Info.Manifest.Resource{} = api_resource ->
-        if MapSet.member?(seen, resource) do
+        if Map.has_key?(seen, resource) do
           AshTypescript.untyped_map_type()
         else
-          seen = MapSet.put(seen, resource)
+          seen = Map.put(seen, resource, true)
 
           field_types =
             api_resource

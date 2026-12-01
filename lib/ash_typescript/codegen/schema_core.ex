@@ -860,14 +860,16 @@ defmodule AshTypescript.Codegen.SchemaCore do
 
     api_resource
     |> Ash.Info.Manifest.Resource.fields_by_kind(:attribute)
-    |> Enum.flat_map(&resource_deps(formatter, &1.type, resource_set, MapSet.new()))
+    |> Enum.flat_map(&resource_deps(formatter, &1.type, resource_set, %{}))
     |> Enum.uniq()
   end
 
   # The resource schemas (those in `resource_set`) a type references eagerly:
   # through arrays, union members, inline typed containers and inline
   # (unnamed) named types. A named custom-type schema references resources
-  # lazily, so the walk stops at one. `named` guards recursive named types.
+  # lazily, so the walk stops at one. `named` guards recursive named types: the
+  # modules being expanded, as the keys of a plain map (dialyzer flags a
+  # `MapSet` threaded through this recursion as opaque).
   defp resource_deps(formatter, %SpecType{kind: :array, item_type: item}, set, named),
     do: resource_deps(formatter, item, set, named)
 
@@ -886,10 +888,10 @@ defmodule AshTypescript.Codegen.SchemaCore do
     definition = Introspection.named_type_definition(module)
 
     cond do
-      MapSet.member?(named, module) -> []
+      Map.has_key?(named, module) -> []
       map_entry_schema(formatter, type) != nil -> []
       custom_type_schema_name(formatter, definition) != nil -> []
-      true -> resource_deps(formatter, definition, set, MapSet.put(named, module))
+      true -> resource_deps(formatter, definition, set, Map.put(named, module, true))
     end
   end
 
