@@ -9,7 +9,8 @@ SPDX-License-Identifier: MIT
 
 ## Quick Reference
 
-**Critical**: Declare a manifest module + `config :ash_typescript, manifest: ...`, add `AshTypescript.Rpc` extension to domain, run `mix ash_typescript.codegen`
+**Critical**: Declare a manifest module + `config :ash_typescript, manifest: ...`, add the `AshTypescript.Rpc` extension to the domain and `AshTypescript.Resource` to each exposed resource, route `run_endpoint` / `validate_endpoint` to a controller calling `AshRpc.Plug`, run `mix ash_typescript.codegen`
+**Runtime**: the server runtime is `AshRpc.*` with `AshTypescript.RpcProfile` (not `AshTypescript.Rpc.run_action`)
 **Authentication**: Use `buildCSRFHeaders()` for Phoenix CSRF protection
 **Controller Routes**: Use `AshTypescript.TypedController` for controller-style actions with `conn` access
 **Typed Channels**: Use `AshTypescript.TypedChannel` for typed PubSub event subscriptions
@@ -58,7 +59,7 @@ SPDX-License-Identifier: MIT
 | **Related Actions** | `see: [:create_todo]` | Link in JSDoc |
 | **Description** | `description: "Custom desc"` | Override JSDoc description |
 | **Channel Function** | `actionNameChannel({channel, resultHandler})` | Phoenix channel RPC |
-| **Validation Fn** | `validateActionName({...})` | Client-side validation |
+| **Validation Fn** | `validateActionName({...})` | Validates on the server without running the action; needs `generate_validation_functions: true` (client-side: Zod/Valibot schemas) |
 | **Scalar Custom Type** | manifest `custom_types do scalar Mod, :integer, constraints: [min: 1] end`, or `def typescript_type, do: "number"` on a type you own | Hand-rolled single-value type; `ts_type`/`zod`/`valibot` replace the generated ones. `import_into_generated` only for TypeScript you maintain yourself |
 | **Map-Like Custom Type** | `def typescript_fields, do: [primary: [type: :string]]`, or a manifest `map Mod do field :a, :string end` | `:map`/composite type; select `{ palette: ["primary"] }` |
 | **Custom Types In The Manifest** | manifest `custom_types do scalar Mod, :string; map Mod do field :a, :string end end` | Works for types you own and dependencies'; replaces the removed `type_mapping_overrides` / `zod_`/`valibot_mapping_overrides` config |
@@ -106,13 +107,13 @@ SPDX-License-Identifier: MIT
 
 *Can be disabled with `enable_filter?: false` / `enable_sort?: false`
 
-†Update `input` is optional (`input?:`) — accepted attributes are never required on an update.
+†Update `input` is optional (`input?:`) unless the action requires attributes (`require_attributes`) or has required arguments.
 
 ## Core Patterns
 
 ### Basic Setup
 
-Requires ash `~> 3.27`. Three required pieces: a manifest module, the `manifest:` config, and a domain with the RPC extension. `mix igniter.install ash_typescript` scaffolds the first two.
+Requires ash `~> 3.27`. Required pieces: a manifest module, the `manifest:` config, a domain with the RPC extension, the `AshTypescript.Resource` extension on each resource it exposes, and an RPC controller with routes. `mix igniter.install ash_typescript` scaffolds all but the domain and resources.
 
 ```elixir
 # 1. Manifest module (required — codegen and runtime read all shape from it)
@@ -135,7 +136,70 @@ defmodule MyApp.Domain do
     end
   end
 end
+
+# 4. Each resource in typescript_rpc
+defmodule MyApp.Todo do
+  use Ash.Resource, domain: MyApp.Domain, extensions: [AshTypescript.Resource]
+
+  typescript do
+    type_name "Todo"
+  end
+end
 ```
+
+### Server Endpoints
+
+```elixir
+# RPC controller: AshRpc.Plug sends the JSON response itself (always HTTP 200)
+defmodule MyAppWeb.AshTypescriptRpcController do
+  use MyAppWeb, :controller
+
+  def run(conn, _params), do: AshRpc.Plug.run(conn, AshTypescript.RpcProfile)
+  def validate(conn, _params), do: AshRpc.Plug.validate(conn, AshTypescript.RpcProfile)
+end
+
+# Router: the paths are run_endpoint / validate_endpoint (defaults shown).
+# Under :browser the client must send buildCSRFHeaders()
+scope "/", MyAppWeb do
+  pipe_through :browser
+  post "/rpc/run", AshTypescriptRpcController, :run
+  post "/rpc/validate", AshTypescriptRpcController, :validate
+end
+
+# Channel RPC (generate_phx_channel_rpc_actions: true): injects handle_in "run" / "validate"
+defmodule MyAppWeb.AshTypescriptRpcChannel do
+  use Phoenix.Channel
+  use AshRpc.Channel, profile: AshTypescript.RpcProfile
+
+  @impl true
+  def join("ash_typescript_rpc:" <> _id, _payload, socket), do: {:ok, socket}
+end
+```
+
+| Call from Elixir | Syntax |
+|------------------|--------|
+| Run an RPC action | `AshRpc.run_action(AshTypescript.RpcProfile, conn_or_socket, params)` (`params` as the client sends them) |
+| Validate | `AshRpc.validate_action(AshTypescript.RpcProfile, conn_or_socket, params)` |
+| No conn or socket (LiveView, job) | pass `%AshRpc.Context{actor: user, tenant: tenant}` as the source |
+| Typed query | `AshTypescript.run_typed_query(:name, %{}, conn)` (`params` required: `:input`, `:page`, `:filter`, `:sort`) |
+
+All return client-formatted maps (`%{"success" => true, "data" => ...}` / `%{"success" => false, "errors" => [...]}`), never tuples. Actor, tenant and context come from the conn (`Ash.PlugHelpers`) or `socket.assigns[:ash_actor | :ash_tenant | :ash_context]`.
+
+### Typed Queries (Server-Side Rendering)
+
+```elixir
+typescript_rpc do
+  resource MyApp.Todo do
+    typed_query :dashboard_todos, :read do
+      ts_result_type_name "DashboardTodosResult"   # default: name in PascalCase + Result
+      ts_fields_const_name "dashboardTodos"         # default: the formatted name
+      fields [:id, :title, %{user: [:name]}]       # internal (Elixir) names
+    end
+  end
+end
+```
+
+Codegen emits the `DashboardTodosResult` type and a `dashboardTodos` fields const (to re-fetch with the same fields from the client); the server runs it with `AshTypescript.run_typed_query(:dashboard_todos, %{}, conn)`.
 
 ### TypeScript Usage
 
@@ -241,14 +305,30 @@ authPath()                          // → "/auth"
 // GET with query args → path with query params
 searchPath({ q: "test", page: 1 }) // → "/search?q=test&page=1"
 
-// POST → typed async function (via executeTypedControllerRequest helper)
+// POST → typed async function (plus loginPath())
 login({ code: "abc" }, { headers: { "X-CSRF-Token": token } })
+
+// Route with `returns` → {Route}Result type; in :full mode a GET route then gets a fetch function too
+const res = await currentUser();   // Promise<TypedControllerResponse<CurrentUserResult>>
+if (res.ok) { const user = await res.json(); }
 
 // PATCH with path params + input
 updateProvider({ provider: "github" }, { enabled: true })
 ```
 
-**Function parameter order**: `path` (if path params) → `input` (if args) → `config?: TypedControllerConfig`
+**Function parameter order**: `path` (if path params) → `input` (or `query` for a GET) → `config?: TypedControllerConfig`
+
+**Typed responses**: declare `returns` (+ `constraints`) on a route and respond with `AshTypescript.TypedController.json/2`, which sends the declared fields under their client names:
+
+```elixir
+get :current_user do
+  returns :map
+  constraints fields: [user_id: [type: :uuid, allow_nil?: false]]
+  run fn conn, _params -> AshTypescript.TypedController.json(conn, %{user_id: conn.assigns.user.id}) end
+end
+```
+
+Without `returns`, a mutation's fetch function resolves to a plain `Response` and a GET route only gets a path helper.
 
 **Modes**: `:full` generates path helpers + fetch functions (+ Zod schemas if enabled). `:paths_only` generates only path helpers.
 
@@ -290,7 +370,7 @@ defmodule MyAppWeb.OrgChannel do
   end
 
   @impl true
-  def join("org:" <> org_id, _payload, socket), do: {:ok, socket}
+  def join("org:" <> _org_id, _payload, socket), do: {:ok, socket}
 end
 ```
 
@@ -368,7 +448,8 @@ for (const action of manifest.actions) {
 | Missing `extensions: [AshTypescript.Rpc]` | Add to domain |
 | Missing `typescript` block on resource | Add `AshTypescript.Resource` extension + `typescript do type_name "X" end` |
 | No `rpc_action` declarations | Explicitly declare each action |
-| Compile error points at your manifest module | Expected — all RPC verifiers run when the manifest module compiles, not the domain |
+| Compile warning or error points at your manifest module | Expected — the RPC checks run when the manifest module compiles, not the domain. Verifier failures are warnings (errors under `--warnings-as-errors`) and fail codegen |
+| `UndefinedFunctionError` for `AshTypescript.Rpc.run_action/3` / `validate_action/3` / `run_typed_query/4` | The runtime moved: `AshRpc.run_action(AshTypescript.RpcProfile, conn, params)`, `AshRpc.Plug.run/2` in controllers, `AshTypescript.run_typed_query(name, params, conn)` |
 | Filter syntax `{ field: false }` | Use operators: `{ field: { eq: false } }` |
 | "Union input must be a map" / "contains multiple member keys" | Wrap union inputs in exactly one member key: `{ memberName: value }` |
 | Missing `fields` parameter | Always include `fields: [...]` |
@@ -485,7 +566,7 @@ Not exhaustive — see `documentation/reference/configuration.md` for the full k
 ## Commands
 
 ```bash
-mix igniter.install ash_typescript      # Scaffold config + manifest module
+mix igniter.install ash_typescript      # Scaffold config, manifest module, RPC controller + routes
 mix ash_typescript.codegen              # Generate
 mix ash_typescript.codegen --check      # Verify up-to-date (CI)
 mix ash_typescript.codegen --dry-run    # Preview

@@ -26,10 +26,12 @@ to the page that documents the current behaviour where there is one.
    `typed_controllers`, `typed_channels` and the `*_mapping_overrides` keys
    from config onto the manifest module, and move a resource's
    `typescript_field_names/0` to `field_names` ([Configuration](#configuration)).
-3. Fix what the manifest now rejects when it compiles: untyped structs,
-   invalid generated names (client names, function and schema names, type
-   aliases), metadata names that collide with fields, load restrictions
-   with entries under leaf fields ([Compile-time checks](#compile-time-checks)).
+3. Fix what the manifest now rejects when it compiles (untyped structs,
+   invalid generated names such as client names, function and schema names
+   and type aliases, metadata names that collide with fields), and the new
+   compile warnings that fail codegen (load restrictions with entries under
+   leaf fields, `argument_names` entries that aren't arguments)
+   ([Compile-time checks](#compile-time-checks)).
 4. Check hand-written clients, error handling and error handlers: request keys,
    `required` errors, `unknown_*` errors, filter values the field's type can't
    cast, calculations selected inside aggregate or typed values, the `tenant`
@@ -46,7 +48,7 @@ to the page that documents the current behaviour where there is one.
    with fields or over a union, declare the fields of map-like custom types,
    update client field selections and filter values, and check the Money,
    ULID, Ltree and AshUUID changes ([Custom types](#custom-types)).
-8. If you call internal modules or implement a schema formatter, see
+8. If you call internal modules, see
    [For library and extension authors](#for-library-and-extension-authors).
 
 ## Server endpoints
@@ -111,6 +113,7 @@ defmodule MyAppWeb.AshTypescriptRpcChannel do
   use Phoenix.Channel
   use AshRpc.Channel, profile: AshTypescript.RpcProfile
 
+  @impl true
   def join("ash_typescript_rpc:" <> _id, _payload, socket), do: {:ok, socket}
 end
 ```
@@ -254,8 +257,8 @@ end
   (`{Mod, "string"}`) becomes `scalar Mod, :string`; any other keeps
   `ts_type "…"`.
 - A type with `typescript_type/0` that only had zod or valibot overrides gets a
-  `scalar` entry with just `zod` and `valibot`. Without `ts_type`, the entry
-  doesn't replace `typescript_type/0`.
+  `scalar` entry with its base type and only `zod` / `valibot` (no `ts_type`).
+  Without `ts_type`, the entry doesn't replace `typescript_type/0`.
 - An override for a map-like type becomes a `map` entry with fields (see
   [Map-like custom types declare fields](#map-like-custom-types-declare-fields)).
 - `zod_import_into_generated` and `valibot_import_into_generated` stay in
@@ -420,15 +423,35 @@ configuration.". See [Troubleshooting](../reference/troubleshooting.md).
 
 An `allowed_loads` / `denied_loads` entry with entries under an aggregate or
 a calculation that holds no resource, embedded resource or union
-(`denied_loads: [comment_count: [:x]]`) now fails manifest compilation with
-"contains invalid load paths"; before, the nested entries were ignored. Remove
-them. Entries under a union name its members
+(`denied_loads: [comment_count: [:x]]`) is now reported as "contains invalid
+load paths": a warning when the manifest compiles (an error under
+`--warnings-as-errors`), and `mix ash_typescript.codegen` fails. Before, the
+nested entries were ignored. Remove them. Entries under a union name its members
 (`denied_loads: [content: [text: [:display_text]]]`), and entries under an
 aggregate that returns an embedded resource are checked against that
 resource. A restricted union is typed in the union's own shape, with only the
 restricted members replaced; code that named the old `__members` shape of a
 restricted schema reads the union's members directly. See
 [RPC Action Options](../features/rpc-action-options.md).
+
+### `argument_names` entries must name arguments
+
+An `argument_names` entry for an attribute the action accepts, for an input
+the action doesn't have, or for an action that doesn't exist was ignored. It
+is now reported as "Invalid argument_names configuration found": a warning
+when the resource compiles (an error under `--warnings-as-errors`), and
+`mix ash_typescript.codegen` fails. Each line names the entry:
+
+```
+Invalid argument_names configuration found:
+
+- :title of action :update on MyApp.Todo is an attribute the action accepts, not an argument: give it its client name with field_names
+```
+
+Move entries for accepted attributes to `field_names`, and remove the others.
+An entry for an argument that shares its name with a resource field now wins
+over that field's client name. See
+[Action Argument Mapping](../advanced/field-name-mapping.md#action-argument-mapping).
 
 ## Requests and errors
 
@@ -457,9 +480,11 @@ keys must be those names; before, they were passed through as sent. See
 
 ### Missing required inputs are `required`
 
-A missing required attribute or argument was `invalid_attribute` with the
-message `"is required"`. Both `run_action` and `validate_action` now report
-`required`. Before:
+`validate_action` reported a missing required attribute or argument as
+`invalid_attribute` with the message `"is required"`. It now reports
+`required`, as `run_action` already did. Both use a message template that
+names the field through `vars.field`, its client name; before, `run_action`'s
+message named the field in server casing. Before, from `validate_action`:
 
 ```json
 { "type": "invalid_attribute", "message": "is required", "fields": ["title"] }
@@ -505,8 +530,9 @@ integer field, a date string to a date, an enum value to its atom). The
 generated filter types already rule these values out. A generated client
 meets the errors only when it builds a filter from untyped data, such as a
 query string or an `any`, so check those call sites. A typed query whose
-relationship filter holds such a value now fails the manifest compile (see
-[Typed queries](../guides/typed-queries.md)).
+relationship filter holds such a value is now reported when the manifest
+compiles, as a warning (an error under `--warnings-as-errors`), and
+`mix ash_typescript.codegen` fails (see [Typed queries](../guides/typed-queries.md)).
 
 ### Calculations inside aggregate and typed values are errors
 
@@ -839,9 +865,11 @@ Clients select its sub-fields (`{ address: ["street"] }`). See
 A custom type whose values are maps or structs (`storage_type :map`, or
 composite) named a hand-written TypeScript type, was selected whole, and sent
 every key of its values. It now behaves like a typed map: it declares its
-fields (compiling the manifest fails until it does), clients select its
-sub-fields, only declared keys are sent and accepted, and its TypeScript type,
-input type and schemas are generated from the fields. It can't declare a
+fields (until it does, the manifest fails to compile where an RPC action,
+typed query, route or publication reaches it; elsewhere compiling it warns and
+codegen fails), clients select its sub-fields, only declared keys are sent and
+accepted, and its TypeScript type, input type and schemas are generated from
+the fields. It can't declare a
 TypeScript type itself.
 
 For a type you own, replace `typescript_type_name/0` with
@@ -970,16 +998,19 @@ These are built-in declarations now. See
   `AshRpc.Pipeline`, `AshRpc.RequestedFieldsProcessor`, `AshRpc.ErrorBuilder`),
   and `AshTypescript.ErrorFormatter` is now `AshRpc.ErrorFormatter`. They take
   an explicit `AshRpc.Runtime` (`AshRpc.Runtime.new(AshTypescript.RpcProfile)`)
-  instead of an OTP app name or global config. `AshTypescript.FieldFormatter`
-  remains for codegen.
+  instead of an OTP app name or global config.
 - `AshTypescript.Rpc.ValidationErrorSchemas` is removed.
-- An `AshTypescript.Codegen.SchemaFormatter` implementation drops
-  `mapping_overrides/0`, `third_party_types/0`, `ltree_array/0`,
-  `ltree_union/0`, `null_schema/0`, `aggregate_types/0` and
-  `atom_primitives/0`, and gains `library/0` (`:zod` or `:valibot`),
-  `wrap_lazy/1` (a deferred reference: `z.lazy(() => schema)`,
-  `v.lazy(() => schema)`) and `schema_type/1` (the type of a schema for a
-  TypeScript type: `z.ZodType<T>`, `v.GenericSchema<T>`).
+- ash_typescript's internal modules are no longer public API and are hidden
+  from the API docs: the codegen modules (`AshTypescript.Codegen` and its
+  generators, `AshTypescript.Rpc.Codegen.*`, the typed controller and typed
+  channel codegen, `AshTypescript.FieldFormatter`, `AshTypescript.Helpers`,
+  `AshTypescript.TypeSystem.Introspection`), the manifest's transformers,
+  verifiers and checks, and the custom type internals. Among the codegen
+  modules only `AshTypescript.Codegen.Orchestrator` stays public; generate
+  through it or `mix ash_typescript.codegen`. Codegen never took a schema
+  formatter of your own (it runs the built-in Zod and Valibot ones), so the
+  changed `AshTypescript.Codegen.SchemaFormatter` callbacks only matter to
+  code that called the schema generators directly.
 - `AshTypescript.TypedChannel.PayloadFormatter` takes the channel module:
   `format_payload(channel_module, resource, event, payload)` and
   `push_formatted(socket, channel_module, resource, event, payload)`. See
@@ -999,7 +1030,6 @@ These are built-in declarations now. See
 | `AshTypescript.Manifest.Custom.relationship_read_action/1`, `action_input_field_types/1` | `AshRpc.Manifest.Custom.relationship_read_action/1`, `action_input_field_types/1` |
 | `AshTypescript.Manifest.Custom.ash_typescript/1`, `resource_config/1` | none |
 | `AshTypescript.Manifest.Custom.metadata_field_mappings/1`, `reverse_metadata_field_mappings/1`, `exposed_metadata_fields/1`, `load_restrictions/1`, `filtering_enabled?/1`, `sorting_enabled?/1` | the fields of the wire `AshRpc.Entrypoint`, from `AshRpc.Manifest.entrypoint_lookup/1` |
-| `SchemaFormatter` callbacks `null_schema/0`, `aggregate_types/0`, `atom_primitives/0` | none (never called) |
 | `AshTypescript.Codegen.generate_all_schemas_for_resource/2,3`, `generate_input_schema/1` (and their `ResourceSchemas` twins), `SchemaCore.generate_schema_for_resource/2,3`, `ZodSchemaGenerator.generate_zod_schemas_for_resources/1`, `generate_zod_schema_for_resource/1`, `ValibotSchemaGenerator.generate_valibot_schema_for_resource/1` | `mix ash_typescript.codegen`, or `AshTypescript.Codegen.Orchestrator` |
 | `AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection.get_action!/2` | `Ash.Info.Manifest.get_action(Ash.Info.Manifest.action_lookup(manifest), resource, action)` (`nil` on a miss instead of raising) |
 | `ActionIntrospection.format_input_name/4,5`, `accepted_attribute?/3` | none (ash_rpc reports input name collisions) |
@@ -1008,7 +1038,8 @@ These are built-in declarations now. See
 | `AshTypescript.Rpc.Codegen.RpcConfigCollector.entrypoint_for/2` | the wire `AshRpc.Entrypoint`, from `AshRpc.Manifest.entrypoint_lookup/1` |
 | `AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes.get_exposed_metadata_fields/2` | `AshRpc.Introspection.get_exposed_metadata_fields/2` |
 
-Changed codegen functions:
+Changed codegen functions (their modules are internal now, so these matter
+only to code that called them before upgrading):
 
 | Before | After |
 |---|---|

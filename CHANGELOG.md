@@ -15,7 +15,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ### Breaking Changes:
 
-* resource: an `argument_names` entry must name a declared argument of its action. An entry for an attribute the action accepts, an unknown input or an unknown action fails compilation (`Invalid argument_names configuration found`); before, it was ignored. An entry now also wins over the client name of a field the argument shares a name with, and the generated-name check reports it when it is not a TypeScript identifier. Map accepted attributes with `field_names`
+* resource: an `argument_names` entry must name a declared argument of its action. An entry for an attribute the action accepts, an unknown input or an unknown action is reported as `Invalid argument_names configuration found`, a warning when the resource compiles (an error under `--warnings-as-errors`), and fails codegen; before, it was ignored. An entry now also wins over the client name of a field the argument shares a name with, and the generated-name check reports it when it is not a TypeScript identifier. Map accepted attributes with `field_names` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#argument_names-entries-must-name-arguments))
 
 * rpc: the server-side RPC runtime moved to the `AshRpc` namespace in the new `ash_rpc` dependency, with `AshTypescript.RpcProfile` as ash_typescript's profile. See the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md) for before/after examples:
 
@@ -43,7 +43,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
     * `AshTypescript.rpc_action_lookup/1`
 
-    * `AshTypescript.FieldFormatter.format_fields/2` and `format_output_field_names/2` (same signatures in `AshRpc.FieldFormatter`), and `parse_input_field/2`, `parse_input_fields/2`, `parse_input_value/2`, `format_sort_string/2`, `resolve_field_name/2` and `compute_field_name/2` (no replacement: request keys are matched exactly; `format_field_name/2` remains)
+    * `AshTypescript.FieldFormatter.format_fields/2` and `format_output_field_names/2` (same signatures in `AshRpc.FieldFormatter`), and `parse_input_field/2`, `parse_input_fields/2`, `parse_input_value/2`, `format_sort_string/2`, `resolve_field_name/2` and `compute_field_name/2` (no replacement: request keys are matched exactly; `format_field_name/2` remains, internal now)
 
     * `AshTypescript.Manifest.Custom.authorize_bulk_strategy/1` (now `AshRpc.Manifest.Custom.authorize_bulk_strategy/1`), `reverse_field_name_mappings/1` (look names up with `AshRpc.Manifest.Custom.original_field_name/2`), `argument_name_mappings_for_action/2` (now `AshRpc.Manifest.Custom.argument_name_overrides/2`) and `action_input_expected_keys/2` (now `AshRpc.Manifest.Custom.action_expected_input_keys/1`, without the formatter)
 
@@ -61,13 +61,13 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
     * `AshTypescript.TypeSystem.Introspection.build_reverse_field_names_map/1`, `is_embedded_resource?/1`, `is_primitive_type?/1`, `get_inner_type/1`, `is_ash_type?/1`, `has_field_constraints?/1`, `get_field_spec_type/2`, `has_typescript_field_names?/1` and `unwrap_new_type/2`
 
-    * `AshTypescript.Codegen.FilterTypes.generate_filter_type/2`, `generate_filter_types/1,2` and `generate_filter_field_arrays/1` (use the forms that take a `resource_lookup`)
+    * `AshTypescript.Codegen.FilterTypes.generate_filter_type/2`, `generate_filter_types/1,2` and `generate_filter_field_arrays/1` (the forms that take a `resource_lookup` remain, internal now)
 
     * `AshTypescript.Rpc.Info.get_original_metadata_field_name/2`
 
-    * `AshTypescript.Installer.Esbuild.get_inertia_ssr_entry_file/1`
+    * `AshTypescript.Installer.Esbuild.get_inertia_ssr_entry_file/1` (an internal module)
 
-    * `AshTypescript.TypedChannel.Codegen.generate_channel_types/1,2` and `generate_channel_functions/1,2` (use `generate_all_channel_types/1` / `generate_all_channel_functions/1`)
+    * `AshTypescript.TypedChannel.Codegen.generate_channel_types/1,2` and `generate_channel_functions/1,2` (`generate_all_channel_types/1` / `generate_all_channel_functions/1` remain, internal now)
 
     * `AshTypescript.Rpc.Info.get_mapped_metadata_field_name/2`, `AshTypescript.Resource.Info.get_mapped_field_name/2` and `get_mapped_argument_name/3`, and `AshTypescript.TypeSystem.Introspection.get_typescript_field_names_map/1` (the explicit overrides are `AshTypescript.Resource.Info.typescript_field_names!/1` / `typescript_argument_names!/1`, the rpc_action's `metadata_field_names` and a type's `typescript_field_names/0`)
 
@@ -75,19 +75,19 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
     * `AshTypescript.Codegen.generate_all_schemas_for_resource/2,3` and `generate_input_schema/1` and their `ResourceSchemas` twins, `SchemaCore.generate_schema_for_resource/2,3`, `ZodSchemaGenerator.generate_zod_schemas_for_resources/1` and `generate_zod_schema_for_resource/1`, and `ValibotSchemaGenerator.generate_valibot_schema_for_resource/1` (run `mix ash_typescript.codegen`, or `AshTypescript.Codegen.Orchestrator`)
 
-    * `AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection.get_action!/2` (use `Ash.Info.Manifest.get_action/3` over `Ash.Info.Manifest.action_lookup/1`, which returns `nil` on a miss), `format_input_name/4,5` and `accepted_attribute?/3` (ash_rpc checks input name collisions); `AshTypescript.Helpers.camel_to_snake_case/1` and `formatted_args_field/0`; `AshTypescript.Rpc.output_field_formatter/0` (use `AshTypescript.output_field_formatter/0`)
+    * `AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection.get_action!/2` (use `Ash.Info.Manifest.get_action/3` over `Ash.Info.Manifest.action_lookup/1`, which returns `nil` on a miss), `format_input_name/4,5` and `accepted_attribute?/3` (ash_rpc checks input name collisions); `AshTypescript.Helpers.camel_to_snake_case/1` and `formatted_args_field/0`; `AshTypescript.Rpc.output_field_formatter/0` (use the `output_field_formatter` config key, fixed when the manifest compiles)
 
     * `AshTypescript.Rpc.Codegen.RpcConfigCollector.entrypoint_for/2` (read the wire `AshRpc.Entrypoint` from `AshRpc.Manifest.entrypoint_lookup/1`) and `AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes.get_exposed_metadata_fields/2` (call `AshRpc.Introspection.get_exposed_metadata_fields/2`, which it delegated to)
 
     * `AshTypescript.Rpc.ResultProcessor.normalize_value_for_json/1` (`AshRpc.ResultProcessor.normalize_primitive/2` does the same conversion)
 
-    * `TypedController.Codegen.RouteConfigCollector.get_typed_controllers/0` (replaced by `manifest_routes_config/1`) and `TypedController.Codegen.collect_referenced_resources/1` (internal; route arguments can no longer be resources)
+    * `TypedController.Codegen.RouteConfigCollector.get_typed_controllers/0` (replaced by `manifest_routes_config/1`, internal now) and `TypedController.Codegen.collect_referenced_resources/1` (internal; route arguments can no longer be resources)
 
   * functions now `@doc false` (test seams, no longer public API; run `mix ash_typescript.codegen` or `AshTypescript.Codegen.Orchestrator` instead):
 
     * `AshTypescript.Codegen.generate_ash_type_aliases/1` and `generate_unified_resource_schema/2` (and `ResourceSchemas.generate_unified_resource_schema/2`), `AshTypescript.Codegen.FilterTypes.generate_filter_type/1`, `AshTypescript.Codegen.ZodSchemaGenerator.generate_zod_schema/3` and `AshTypescript.Codegen.ValibotSchemaGenerator.generate_valibot_schema/3`
 
-  * changed public functions:
+  * changed public functions (all but `PayloadFormatter`'s are in codegen modules that are now internal):
 
     * `AshTypescript.Codegen.build_map_type/3` → `build_map_type/2`, which takes a decorated `%Ash.Info.Manifest.Type{}` and an optional field selection
 
@@ -163,13 +163,13 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * codegen: an `Ash.Type.NewType` with fields (a typed map, an `Ash.TypedStruct`, a struct with `fields`) or over a union that exports `typescript_type/0` fails manifest compilation, aliased or not: "Mod exports `typescript_type/0`: remove it; its TypeScript is generated from its fields or members." Before, an unaliased one was typed with the callback's string in its resource's `ResourceSchema` and inline in its `AttributesOnlySchema`, so sub-field selection wasn't typed (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#typescript_type-0-on-newtypes-with-fields-is-rejected))
 
-* codegen, rpc: map-like custom types (`storage_type :map`, or composite) must declare their fields (`typescript_fields/0`, a `custom_types` `map` entry, or `composite_types/1`); manifest compilation fails until they do, and they can't declare a TypeScript type. Clients select their sub-fields (a bare selection is `requires_field_selection`), only declared keys are sent and accepted, and each is exported as an alias (plus `<Name>Input`) with a named zod/valibot schema (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#map-like-custom-types-declare-fields) and [Declared custom types are exported](documentation/upgrading/upgrading-to-0.20.md#declared-custom-types-are-exported))
+* codegen, rpc: map-like custom types (`storage_type :map`, or composite) must declare their fields (`typescript_fields/0`, a `custom_types` `map` entry, or `composite_types/1`), and can't declare a TypeScript type; until then, the manifest fails to compile where an RPC action, typed query, route or publication reaches the type, and elsewhere compiling it warns (an error under `--warnings-as-errors`) and codegen fails. Clients select their sub-fields (a bare selection is `requires_field_selection`), only declared keys are sent and accepted, and each is exported as an alias (plus `<Name>Input`) with a named zod/valibot schema (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#map-like-custom-types-declare-fields) and [Declared custom types are exported](documentation/upgrading/upgrading-to-0.20.md#declared-custom-types-are-exported))
 
 * typed-controller, typed-channel: route arguments, route `returns` and publication `returns` must be plain data: a resource, embedded resource, union or recursive type is rejected at any depth, through NewTypes and declared custom types, when the manifest compiles. Route results and channel payloads send each typed map's declared fields only, under their client names (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#arguments-and-results-are-plain-data))
 
-* codegen, rpc: `AshMoney.Types.Money`, `AshDoubleEntry.ULID` and the Ltree types are built-in declarations: Money is a map of `currency` and `amount`, selected by sub-field, and its alias is `{currency: string, amount: Decimal}`; the `ULID` and Ltree aliases are exported only when used. `AshUUID.UUID` is no longer built in: declare `scalar AshUUID.UUID, :string` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#money-ulid-ltree-and-ashuuid))
+* codegen, rpc: `AshMoney.Types.Money`, `AshDoubleEntry.ULID` and the Ltree types are built-in declarations: Money is a map of `currency` and `amount`, selected by sub-field, and its alias is `{currency: string, amount: Decimal}`; the `ULID` and Ltree aliases are exported only when used. `AshUUID.UUID` is not built in: replace a `type_mapping_overrides` entry for it with `scalar AshUUID.UUID, :string` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#money-ulid-ltree-and-ashuuid))
 
-* codegen: an `AshTypescript.Codegen.SchemaFormatter` implementation drops `mapping_overrides/0`, `third_party_types/0`, `ltree_array/0`, `ltree_union/0`, `null_schema/0`, `aggregate_types/0` and `atom_primitives/0` (removed from the Zod and Valibot formatters too) and gains `library/0`, `wrap_lazy/1` and `schema_type/1`. `AshTypescript.ErrorFormatter` is now `AshRpc.ErrorFormatter` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#for-library-and-extension-authors))
+* codegen: the `AshTypescript.Codegen.SchemaFormatter` behaviour (implemented by the built-in Zod and Valibot generators, the only ones codegen runs) drops `mapping_overrides/0`, `third_party_types/0`, `ltree_array/0`, `ltree_union/0`, `null_schema/0`, `aggregate_types/0` and `atom_primitives/0` and gains `library/0`, `wrap_lazy/1` and `schema_type/1`. `AshTypescript.ErrorFormatter` is now `AshRpc.ErrorFormatter` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#for-library-and-extension-authors))
 
 * codegen: identity and `getBy` values, and action metadata of typed maps, are typed as plain objects and no longer carry `__type` / `__primitiveFields` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#declared-custom-types-are-exported))
 
@@ -181,15 +181,23 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * rpc: the generated channel functions push with the `timeout` and send the response to the `resultHandler` / `errorHandler` / `timeoutHandler` of the config `beforeChannelPush` returns, so the hook can set a default timeout (`return { ...config, timeout: config.timeout ?? 10000 }`) or wrap the handlers. Before, changes to them in the hook had no effect. The payload is still built from the caller's config. A hook that returns a config without the caller's handlers now drops them, so return `{ ...config, … }` (see [Lifecycle Hooks](documentation/features/lifecycle-hooks.md#what-beforechannelpush-can-change)) (see [the upgrade guide](documentation/upgrading/upgrading-to-0.20.md#beforechannelpush-sets-the-push-timeout-and-handlers))
 
-* rpc: an `allowed_loads` / `denied_loads` entry with entries under an aggregate or a calculation that holds no resource, embedded resource or union (`[comment_count: [:x]]`) fails manifest compilation; the nested entries were ignored before. Entries under an aggregate that returns an embedded resource are now checked against it
+* rpc: an `allowed_loads` / `denied_loads` entry with entries under an aggregate or a calculation that holds no resource, embedded resource or union (`[comment_count: [:x]]`) is reported as "contains invalid load paths", a warning when the manifest compiles (an error under `--warnings-as-errors`), and fails codegen; the nested entries were ignored before. Entries under an aggregate that returns an embedded resource are now checked against it
 
 * codegen: on an action that supports both offset and keyset pagination, a page with only `limit` is typed as the page `config :ash, :default_page_type` selects (Ash's default `:offset`), read when codegen runs. Before, it was always typed as a keyset page, while Ash returns an offset page unless `default_page_type` is `:keyset` (see [Querying Data](documentation/guides/querying-data.md#keyset-cursor-based-pagination)) (see [the upgrade guide](documentation/upgrading/upgrading-to-0.20.md#a-page-with-only-limit-follows-default_page_type))
+
+* docs: internal modules are hidden from the API docs (`@moduledoc false`) and are no longer public API: the codegen modules (`AshTypescript.Codegen` with its generators and helpers, `AshTypescript.Rpc.Codegen` and its submodules, the typed controller and typed channel codegen), `AshTypescript.FieldFormatter`, `AshTypescript.Helpers`, `AshTypescript.TypeSystem.Introspection`, `AshTypescript.CustomTypes`, the manifest's decorator and name checks, and the manifest, resource, typed controller and typed channel transformers and verifiers. Among the codegen modules only `AshTypescript.Codegen.Orchestrator` stays public: generate through it or `mix ash_typescript.codegen`. `AshTypescript.Manifest.run_verifiers/1`, `verify_for_domains/2`, `AshTypescript.RpcMappingSource.typed_query_entrypoint/1` and `AshTypescript.TypedController.RequestHandler.handle/4` are `@doc false` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#for-library-and-extension-authors))
+
+* typed-channel: typed maps and structs nested in a channel payload type, in arrays too, are plain objects like the payload itself; before, they were typed with the `__type` / `__primitiveFields` field-selection markers of RPC output types
 
 ### Features:
 
 * rpc: `allowed_loads` / `denied_loads` accept paths through union members (`content: [text: [:display_text]]`), for union attributes, calculations and aggregates and arrays of unions, checked at compile time and typed in the restricted schema. ash_rpc enforces them by the full path, member included. Unions are typed in their own union shape, with only the restricted members replaced; the old `__members` shape is gone
 
-* codegen: `AshTypescript.with_manifest/2`, a test helper, runs a function with another manifest as the process's manifest (for tests that vary the formatter or the typed modules). `AshTypescript.entrypoints/1`, `typed_query_lookup/1`, the other lookups and `AshTypescript.Manifest.Custom.resolve_resource/2` honour it, and `entrypoints/1` and `typed_query_lookup/1` accept a manifest struct as well as a manifest module
+* codegen: `AshTypescript.with_manifest/2`, a test helper, runs a function with another manifest as the calling process's manifest (for tests that vary the formatter or the typed modules): `AshTypescript.manifest/0`, codegen and typed controllers use it while the function runs
+
+* codegen: `AshTypescript.Manifest.redecorate/2` re-decorates a manifest with another `output_formatter`, typed controller routes and typed channel publications included, for tests that pass the result with `manifest:` or `AshTypescript.with_manifest/2` (see [Testing with another formatter](documentation/advanced/field-name-mapping.md#testing-with-another-formatter))
+
+* codegen: types can be exported under a TypeScript alias: `ts_alias` on a `custom_types` `scalar` entry (a string, or an MFA called with each use's constraints) or `map` entry, or a `typescript_type_alias/0` callback on the type. A `map` entry without fields opts an `Ash.Type.NewType` with fields (an `Ash.TypedStruct`, a typed map) into an exported alias with named zod/valibot schemas, and a `map` entry's `field` takes a `client_name` (see [Naming the Type](documentation/advanced/custom-types.md#naming-the-type))
 
 ### Improvements:
 
@@ -267,7 +275,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * codegen: every invalid typed query selection gets a readable line instead of the raw error tuple: sub-fields of a field without any ("Field 'title' at path [] does not support nested field selection"), relationship envelopes ("Relationship 'user' at path [] is to-one and does not accept query options", and lines for query options on a non-relationship, unknown query option keys, an invalid nested page, `args` combined with query options, `page` on an unpaginated relationship, `filter` / `sort` on a relationship that doesn't support it, `page` combined with `limit` / `offset`, and a negative `limit` / `offset`), an invalid entry in a typed field selection, and a field selection on a primitive
 
-* codegen: a typed query's relationship `filter` and `sort` are checked when the manifest compiles, as the runtime checks them when it builds the relationship's query: an unknown filter key, a filter statement that isn't a map or list of them, an operator value the operator can't take, and a sort that isn't a string or list of names fail with "Invalid filter for relationship 'comments' at path []: …" / "Invalid sort for …". Before, the manifest compiled and codegen raised "cannot render", or the request failed when it ran. A value the field's type can't cast (a tuple or a list for a string field) and a boolean filter are rejected there too
+* codegen: a typed query's relationship `filter` and `sort` are checked when the manifest compiles, as the runtime checks them when it builds the relationship's query: an unknown filter key, a filter statement that isn't a map or list of them, an operator value the operator can't take, and a sort that isn't a string or list of names are reported as "Invalid filter for relationship 'comments' at path []: …" / "Invalid sort for …", a warning when the manifest compiles (an error under `--warnings-as-errors`), and fail codegen. Before, codegen raised "cannot render", or the request failed when it ran. A value the field's type can't cast (a tuple or a list for a string field) and a boolean filter are rejected there too
 
 * codegen: typed query filters written as a list (of maps or a keyword list) render as `{ and: [...] }`, operators written as a keyword list as the map form, and a tuple field's value given as an Elixir tuple as the object of its element names (`{ latitude: 1.5, longitude: 2.5 }`); before, each raised "cannot render". A keyword field's value given as a keyword list (`options: %{eq: [priority: 1]}`) raises "cannot render"; write it as a map
 
@@ -276,6 +284,22 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 * verifiers: the "references action …, which does not exist on resource …" (rpc_action, typed query) and `field_names` "does not exist on resource …" lines name the resource without an `Elixir.` prefix
 
 * codegen: under a non-default `output_field_formatter`, RPC result types use its key for `data` (`Data` under `:pascal_case`), the pagination generics index the config by its `page` key, paginated result types are inferred from its page keys (`Offset`, `After`, …), and a calculation's result is typed from the fields selected under its `fields` key (`Fields`); before, the generated file didn't compile, page results were typed as plain arrays and those calculations as `{}`
+
+* codegen: without `run_endpoint` / `validate_endpoint` in config (or the `--run-endpoint` / `--validate-endpoint` options), the generated client calls the documented defaults `/rpc/run` and `/rpc/validate`; before, codegen raised `FunctionClauseError`. `AshTypescript.Codegen.Orchestrator.generate/2` reads `run_endpoint` / `validate_endpoint` from config when its options don't set them, as it does for the hooks; before, only the mix task read them
+
+* rpc: `show_metadata: true` exposes all of the action's metadata fields, like leaving it unset; before, compiling the manifest raised `CaseClauseError`
+
+* verifiers: the message for an rpc_action with both `get?` and `get_by` describes `get?` as the option for an action that returns at most one record; it said `get?` fetched by primary key, which it doesn't
+
+* typed-controller: under `typed_controller_path_params_style: :args`, a path parameter whose client name is a JavaScript reserved word is bound as the name plus `Param` (`showItemPath(newParam: string)` for `/items/:new`); before, the generated function didn't compile
+
+* installer: a fresh install writes the RPC routes with the `/rpc/run` and `/rpc/validate` paths; before, the paths were empty because the endpoint config wasn't set yet
+
+* installer: without `--bun` or `--inertia` (and without `--yes`), the installer asks whether to use Bun (for a framework with esbuild) and, where Inertia applies (a framework other than solid, with esbuild), whether to set it up, as documented; before, both were silently off
+
+* installer: `--inertia` with no framework, with `--framework solid` or with `--bundler vite` stops the install with the error that names the conflict instead of being ignored, and an invalid `--framework` or `--bundler` stops it before anything is set up
+
+* installer: choosing Vite at the bundler prompt in a project without `phoenix_vite` stops the install with a hint to rerun with `--bundler vite`, since the installer only adds `phoenix_vite` when the bundler is given on the command line; before, it went on to update an `assets/vite.config.mjs` nothing had created
 
 ## [v0.19.3](https://github.com/ash-project/ash_typescript/compare/v0.19.2...v0.19.3) (2026-10-24)
 
