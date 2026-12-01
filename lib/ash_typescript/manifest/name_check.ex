@@ -266,15 +266,16 @@ defmodule AshTypescript.Manifest.NameCheck do
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.flat_map(fn {{module, action_name}, [%{action: action} | _] = group} ->
       resource = Map.get(resource_lookup, module)
-      # The runtime names an input as a field only when it is a key of the
-      # resource's fields (relationships aren't); anything else is an argument.
+      # The runtime names an input by its argument_names entry first; without
+      # one, an input that is a key of the resource's fields (relationships
+      # aren't) takes the field's name, already checked as the field's slot.
       fields = (resource && resource.fields) || %{}
       overrides = RpcCustom.argument_name_overrides(resource, action_name)
 
       owner = {:action, action_name, module, TypeUses.rpc_names(group)}
 
       for {name, input} <- RpcCustom.action_expected_input_keys(action) || %{},
-          not Map.has_key?(fields, input) do
+          Map.has_key?(overrides, input) or not Map.has_key?(fields, input) do
         source =
           if Map.has_key?(overrides, input),
             do: {:argument_names, module, action_name},

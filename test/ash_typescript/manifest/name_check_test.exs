@@ -443,7 +443,7 @@ defmodule AshTypescript.Manifest.NameCheckTest do
                ]
     end
 
-    test "an argument sharing a field's name is the field's slot only" do
+    test "an argument sharing a field's name and without an argument_names entry is the field's slot only" do
       assert views(manifest(), raw_is(:title)) ==
                [slot(:resource_field, {:resource, T.Res}, :title, "title", :formatter)]
     end
@@ -2391,6 +2391,47 @@ defmodule AshTypescript.Manifest.NameCheckTest do
     end
   end
 
+  defmodule FieldArgRes do
+    @moduledoc false
+    use Ash.Resource,
+      domain: AshTypescript.Manifest.NameCheckTest.FieldArgDomain,
+      data_layer: Ash.DataLayer.Ets,
+      extensions: [AshTypescript.Resource]
+
+    typescript do
+      type_name "NameCheckFieldArgRes"
+      argument_names search: [title: "only-title"]
+    end
+
+    attributes do
+      uuid_primary_key :id
+      attribute :title, :string, public?: true
+    end
+
+    actions do
+      defaults [:read]
+
+      read :search do
+        argument :title, :string
+      end
+    end
+  end
+
+  defmodule FieldArgDomain do
+    @moduledoc false
+    use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+    typescript_rpc do
+      resource AshTypescript.Manifest.NameCheckTest.FieldArgRes do
+        rpc_action :search_field_arg, :search
+      end
+    end
+
+    resources do
+      resource AshTypescript.Manifest.NameCheckTest.FieldArgRes
+    end
+  end
+
   defmodule DashMappedRes do
     @moduledoc false
     use Ash.Resource,
@@ -2833,6 +2874,16 @@ defmodule AshTypescript.Manifest.NameCheckTest do
                ~s[  Resource #{inspect(T.MappedRes)}:\n] <>
                  ~s[    - field :attr_1 → "attr-dash" (field_names), not an identifier: ] <>
                  "change the field_names value\n"
+    end
+
+    test "an invalid argument_names value of an argument named like a field fails the compile" do
+      error =
+        assert_raise RuntimeError, fn -> InlineManifest.build!(domains: [T.FieldArgDomain]) end
+
+      assert error.message =~
+               ~s[  Resource #{inspect(T.FieldArgRes)}:\n] <>
+                 ~s[    - argument :title of action :search (RPC actions search_field_arg) → ] <>
+                 ~s["only-title" (argument_names), not an identifier: change the argument_names value\n]
     end
 
     test "a field_names mapping of a non-identifier key compiles, and codegen reads its value" do

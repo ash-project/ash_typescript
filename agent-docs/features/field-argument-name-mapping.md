@@ -242,7 +242,8 @@ compiles (run last by `DecorateManifest`). It walks one slot per name, read from
 - `:resource_field`: public attributes, relationships, calculations and aggregates of
   every decorated resource, embedded ones included;
 - `:calculation_argument`, `:action_argument` (once per `{resource, action}`; an input
-  named like a resource field is reported as the field), `:metadata_field`;
+  named like a resource field and without an `argument_names` entry takes the field's
+  name, so it is reported as the field), `:metadata_field`;
 - `:type_field` and `:union_member`: the fields of maps, keywords, tuples, structs
   and custom types, and union members, at every position `TypeUses.positions/1`
   returns (action arguments and returns, resource fields, routes, publications),

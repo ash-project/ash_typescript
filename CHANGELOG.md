@@ -15,7 +15,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ### Breaking Changes:
 
-* resource: an `argument_names` entry must name a declared argument of its action. An entry for an attribute the action accepts, an unknown input or an unknown action fails compilation (`Invalid argument_names configuration found`); before, it was ignored. An entry now also wins over the client name of a field the argument shares a name with. Map accepted attributes with `field_names`
+* resource: an `argument_names` entry must name a declared argument of its action. An entry for an attribute the action accepts, an unknown input or an unknown action fails compilation (`Invalid argument_names configuration found`); before, it was ignored. An entry now also wins over the client name of a field the argument shares a name with, and the generated-name check reports it when it is not a TypeScript identifier. Map accepted attributes with `field_names`
 
 * rpc: the server-side RPC runtime moved to the `AshRpc` namespace in the new `ash_rpc` dependency, with `AshTypescript.RpcProfile` as ash_typescript's profile. See the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md) for before/after examples:
 
