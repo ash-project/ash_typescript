@@ -18,11 +18,12 @@ if Code.ensure_loaded?(Igniter) do
     * `--framework` - The frontend framework to use (react, vue, svelte, solid).
       If omitted, you'll be prompted to choose one, or none (TypeScript RPC only).
 
-    * `--bundler` - The bundler to use (esbuild, vite). Default: esbuild. Only
-      used with a framework, and only asked for then.
+    * `--bundler` - The bundler to use (esbuild, vite). Default: esbuild. Needs
+      a framework; without one the install stops with an error.
       Vite is set up by `phoenix_vite`, which the installer only adds when
-      `--bundler vite` is given here; choosing Vite at the prompt in a project
-      without `phoenix_vite` stops the install and asks you to rerun with the flag.
+      `--framework` and `--bundler vite` are given here. The bundler is only
+      asked for when `phoenix_vite` is already set up (`assets/vite.config.mjs`);
+      otherwise esbuild is used and the closing notice says how to get Vite.
 
     * `--bun` - Use Bun instead of npm for package management. If omitted,
       you'll be asked when a framework is set up with esbuild (the only setup
@@ -32,6 +33,10 @@ if Code.ensure_loaded?(Igniter) do
       Requires a framework other than solid and `--bundler esbuild`; any other
       combination stops the install with an error. If omitted, you'll be asked
       when the framework and bundler support it.
+
+    The RPC routes are always mounted at `/rpc/run` and `/rpc/validate`.
+    `run_endpoint` and `validate_endpoint` only set the URL the generated
+    client calls; to serve RPC elsewhere, move the routes in the router too.
 
     ## Examples
 
@@ -48,8 +53,10 @@ if Code.ensure_loaded?(Igniter) do
 
     @impl Igniter.Mix.Task
     def info(argv, _source) do
+      {opts, _, _} = OptionParser.parse(argv, switches: [framework: :string, bundler: :string])
+
       installs =
-        if "--bundler" in argv and vite_requested?(argv),
+        if opts[:bundler] == "vite" and opts[:framework] in Framework.valid_frameworks(),
           do: [{:phoenix_vite, "~> 0.4.2"}],
           else: []
 
@@ -65,12 +72,6 @@ if Code.ensure_loaded?(Igniter) do
       }
     end
 
-    defp vite_requested?(argv) do
-      argv
-      |> Enum.chunk_every(2, 1, :discard)
-      |> Enum.any?(fn [flag, val] -> flag == "--bundler" and val == "vite" end)
-    end
-
     @impl Igniter.Mix.Task
     def igniter(igniter) do
       app_name = Igniter.Project.Application.app_name(igniter)
@@ -79,7 +80,7 @@ if Code.ensure_loaded?(Igniter) do
 
       # Resolve options: CLI flags take precedence, otherwise prompt interactively
       framework = resolve_framework(igniter, yes?)
-      bundler = resolve_bundler(igniter, framework, yes?)
+      {bundler, vite_hint?} = resolve_bundler(igniter, framework, yes?)
       use_bun = resolve_package_manager(igniter, framework, bundler, yes?)
       use_inertia = resolve_inertia(igniter, framework, bundler, yes?)
 
@@ -87,20 +88,31 @@ if Code.ensure_loaded?(Igniter) do
         igniter
         |> Framework.validate_framework(framework)
         |> Framework.validate_bundler(bundler)
+        |> validate_bundler_needs_framework(framework)
         |> validate_inertia_constraints(framework, bundler, use_inertia)
-        |> validate_vite_setup(framework, bundler)
+
+      # The Vite check's rerun hint only makes sense for otherwise valid options.
+      validated =
+        if issues_added?(validated, igniter),
+          do: validated,
+          else: validate_vite_setup(validated, framework, bundler)
 
       # An unsupported option stops the install before anything is set up.
-      if length(validated.issues) > length(igniter.issues) do
+      if issues_added?(validated, igniter) do
         validated
       else
-        install(igniter, app_name, web_module, framework, bundler, use_bun, use_inertia)
+        igniter
+        |> install(app_name, web_module, framework, bundler, use_bun, use_inertia)
+        |> add_next_steps_notice(framework, bundler, use_inertia, vite_hint?)
       end
     end
 
+    defp issues_added?(validated, igniter),
+      do: length(validated.issues) > length(igniter.issues)
+
     defp install(igniter, app_name, web_module, framework, bundler, use_bun, use_inertia) do
       # Core setup (always runs)
-      # Note: phoenix_vite is installed via `installs` in info/2 when --bundler vite
+      # Note: phoenix_vite is installed via `installs` in info/2 (--framework + --bundler vite)
       igniter =
         igniter
         |> Igniter.Project.IgniterConfig.add_extension(Igniter.Extensions.Phoenix)
@@ -116,14 +128,11 @@ if Code.ensure_loaded?(Igniter) do
         setup_framework(igniter, app_name, web_module, framework, bundler, use_bun, use_inertia)
 
       # Finalize
-      igniter =
-        if framework do
-          Igniter.add_task(igniter, "assets.setup")
-        else
-          igniter
-        end
-
-      add_next_steps_notice(igniter, framework, bundler, use_inertia)
+      if framework do
+        Igniter.add_task(igniter, "assets.setup")
+      else
+        igniter
+      end
     end
 
     # -- Interactive prompt resolution --
@@ -134,18 +143,24 @@ if Code.ensure_loaded?(Igniter) do
           if yes? do
             nil
           else
-            Igniter.Util.IO.select(
-              "Which frontend framework would you like to use?",
-              [nil, "react", "vue", "svelte", "solid"],
+            # `select/3` treats a `nil` item as an invalid choice, so "None" is
+            # a sentinel mapped back to `nil`.
+            "Which frontend framework would you like to use?"
+            |> Igniter.Util.IO.select(
+              ["none", "react", "vue", "svelte", "solid"],
               display: fn
-                nil -> "None (TypeScript RPC only)"
+                "none" -> "None (TypeScript RPC only)"
                 "react" -> "React"
                 "vue" -> "Vue"
                 "svelte" -> "Svelte"
                 "solid" -> "SolidJS"
               end,
-              default: nil
+              default: "none"
             )
+            |> case do
+              "none" -> nil
+              framework -> framework
+            end
           end
 
         value ->
@@ -153,29 +168,38 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
+    # Returns the bundler and whether the next-steps notice should say how to
+    # get Vite. Vite is only offered when phoenix_vite's config exists: without
+    # it, a Vite chosen at the prompt always fails (see `validate_vite_setup/3`).
     defp resolve_bundler(igniter, framework, yes?) do
-      if is_nil(framework) do
-        "esbuild"
-      else
-        case Keyword.get(igniter.args.options, :bundler) do
-          nil ->
-            if yes? do
-              "esbuild"
-            else
-              Igniter.Util.IO.select(
-                "Which bundler would you like to use?",
-                ["esbuild", "vite"],
-                display: fn
-                  "esbuild" -> "esbuild (Phoenix default)"
-                  "vite" -> "Vite"
-                end,
-                default: "esbuild"
-              )
-            end
+      bundler = Keyword.get(igniter.args.options, :bundler)
 
-          value ->
-            value
-        end
+      cond do
+        is_nil(framework) ->
+          {"esbuild", false}
+
+        bundler != nil ->
+          {bundler, false}
+
+        yes? ->
+          {"esbuild", false}
+
+        Igniter.exists?(igniter, "assets/vite.config.mjs") ->
+          bundler =
+            Igniter.Util.IO.select(
+              "Which bundler would you like to use?",
+              ["esbuild", "vite"],
+              display: fn
+                "esbuild" -> "esbuild (Phoenix default)"
+                "vite" -> "Vite"
+              end,
+              default: "esbuild"
+            )
+
+          {bundler, false}
+
+        true ->
+          {"esbuild", true}
       end
     end
 
@@ -221,6 +245,21 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
+    # `--bundler` only applies to a framework's setup; without a framework
+    # (none given, or "None" at the prompt) it would be silently ignored.
+    defp validate_bundler_needs_framework(igniter, nil) do
+      if Keyword.get(igniter.args.options, :bundler) do
+        Igniter.add_issue(
+          igniter,
+          "--bundler needs a framework: pass --framework too, or leave --bundler out."
+        )
+      else
+        igniter
+      end
+    end
+
+    defp validate_bundler_needs_framework(igniter, _framework), do: igniter
+
     defp validate_inertia_constraints(igniter, framework, bundler, use_inertia) do
       cond do
         use_inertia and is_nil(framework) ->
@@ -238,7 +277,8 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     # phoenix_vite is added by `installs` in `info/2`, which only sees the command
-    # line, so a Vite chosen at the prompt finds no `assets/vite.config.mjs`.
+    # line, so `--bundler vite` with a framework picked at the prompt finds no
+    # `assets/vite.config.mjs`.
     defp validate_vite_setup(igniter, framework, "vite") do
       if Igniter.exists?(igniter, "assets/vite.config.mjs") do
         igniter
@@ -436,12 +476,9 @@ if Code.ensure_loaded?(Igniter) do
       Igniter.create_new_file(igniter, controller_path, controller_content, on_exists: :warning)
     end
 
+    # The server routes are always mounted at the default paths: `run_endpoint`
+    # and `validate_endpoint` only set the URL the generated client calls.
     defp add_rpc_routes(igniter, web_module) do
-      run_endpoint = Application.get_env(:ash_typescript, :run_endpoint, @default_run_endpoint)
-
-      validate_endpoint =
-        Application.get_env(:ash_typescript, :validate_endpoint, @default_validate_endpoint)
-
       {igniter, router_module} = Igniter.Libs.Phoenix.select_router(igniter)
 
       with router_module when not is_nil(router_module) <- router_module,
@@ -454,12 +491,12 @@ if Code.ensure_loaded?(Igniter) do
           |> maybe_add_route(
             router_content,
             "AshTypescriptRpcController, :run",
-            "  post \"#{run_endpoint}\", AshTypescriptRpcController, :run"
+            "  post \"#{@default_run_endpoint}\", AshTypescriptRpcController, :run"
           )
           |> maybe_add_route(
             router_content,
             "AshTypescriptRpcController, :validate",
-            "  post \"#{validate_endpoint}\", AshTypescriptRpcController, :validate"
+            "  post \"#{@default_validate_endpoint}\", AshTypescriptRpcController, :validate"
           )
 
         if routes_to_add != [] do
@@ -493,7 +530,7 @@ if Code.ensure_loaded?(Igniter) do
 
     # -- Next steps notice --
 
-    defp add_next_steps_notice(igniter, nil, _bundler, _use_inertia) do
+    defp add_next_steps_notice(igniter, nil, _bundler, _use_inertia, _vite_hint?) do
       Igniter.add_notice(igniter, """
       AshTypescript installed!
 
@@ -507,7 +544,7 @@ if Code.ensure_loaded?(Igniter) do
       """)
     end
 
-    defp add_next_steps_notice(igniter, framework, bundler, use_inertia) do
+    defp add_next_steps_notice(igniter, framework, bundler, use_inertia, vite_hint?) do
       name = framework_display_name(framework)
 
       notice =
@@ -535,6 +572,14 @@ if Code.ensure_loaded?(Igniter) do
           Documentation: https://hexdocs.pm/ash_typescript
           """
         end
+
+      notice =
+        if vite_hint? and not use_inertia,
+          do:
+            notice <>
+              "\nTo use Vite, rerun with " <>
+              "`mix igniter.install ash_typescript --framework #{framework} --bundler vite`.\n",
+          else: notice
 
       Igniter.add_notice(igniter, notice)
     end

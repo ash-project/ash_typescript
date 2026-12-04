@@ -109,25 +109,33 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
     refute router =~ ~s("", AshTypescriptRpcController)
   end
 
-  test "falls back to the default for whichever endpoint is not configured" do
-    put_endpoints("/api/rpc/run", nil)
-
-    router = installed_router()
-
-    assert router =~ ~s("/api/rpc/run", AshTypescriptRpcController, :run)
-    assert router =~ ~s("/rpc/validate", AshTypescriptRpcController, :validate)
-    refute router =~ ~s("", AshTypescriptRpcController)
-  end
-
-  test "uses configured endpoint paths when adding RPC routes" do
+  test "mounts the RPC routes at /rpc/run and /rpc/validate whatever the endpoint config says" do
     put_endpoints("/api/rpc/run", "/api/rpc/validate")
 
     router = installed_router()
 
-    assert router =~ ~s("/api/rpc/run", AshTypescriptRpcController, :run)
-    assert router =~ ~s("/api/rpc/validate", AshTypescriptRpcController, :validate)
-    refute router =~ ~s("/rpc/run")
-    refute router =~ ~s("/rpc/validate")
+    assert router =~ ~s("/rpc/run", AshTypescriptRpcController, :run)
+    assert router =~ ~s("/rpc/validate", AshTypescriptRpcController, :validate)
+    refute router =~ "/api/rpc/"
+  end
+
+  test "a {:runtime_expr, ...} endpoint in config doesn't break the install" do
+    put_endpoints({:runtime_expr, "x"}, {:runtime_expr, "y"})
+
+    router = installed_router()
+
+    assert router =~ ~s("/rpc/run", AshTypescriptRpcController, :run)
+    assert router =~ ~s("/rpc/validate", AshTypescriptRpcController, :validate)
+  end
+
+  test "a full URL endpoint in config still mounts the fixed paths" do
+    put_endpoints("https://api.example.com/rpc/run", nil)
+
+    router = installed_router()
+
+    assert router =~ ~s("/rpc/run", AshTypescriptRpcController, :run)
+    assert router =~ ~s("/rpc/validate", AshTypescriptRpcController, :validate)
+    refute router =~ "https://api.example.com"
   end
 
   test "does not add RPC routes that are already in the router" do
@@ -190,6 +198,55 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
 
   defp install(argv, files \\ %{}),
     do: Igniter.compose_task(phx_test_project(files: files), "ash_typescript.install", argv)
+
+  describe "info/2" do
+    alias Mix.Tasks.AshTypescript.Install
+
+    test "adds phoenix_vite for --bundler vite with a framework" do
+      assert Install.info(["--framework", "react", "--bundler", "vite"], nil).installs ==
+               [{:phoenix_vite, "~> 0.4.2"}]
+    end
+
+    test "adds phoenix_vite for --bundler=vite" do
+      assert Install.info(["--framework=react", "--bundler=vite"], nil).installs ==
+               [{:phoenix_vite, "~> 0.4.2"}]
+    end
+
+    test "adds nothing for --bundler vite without --framework" do
+      assert Install.info(["--bundler", "vite"], nil).installs == []
+    end
+
+    test "adds nothing for an unsupported framework" do
+      assert Install.info(["--framework", "angular", "--bundler", "vite"], nil).installs == []
+    end
+  end
+
+  @bundler_needs_framework "--bundler needs a framework: pass --framework too, or leave --bundler out."
+
+  describe "--bundler without a framework" do
+    test "reports that it needs one and sets nothing up" do
+      igniter = install(["--yes", "--bundler", "vite"])
+
+      assert igniter.issues == [@bundler_needs_framework]
+      refute_creates(igniter, "lib/test_web/controllers/ash_typescript_rpc_controller.ex")
+    end
+
+    test "--bundler esbuild reports the same issue" do
+      igniter = install(["--yes", "--bundler", "esbuild"])
+
+      assert igniter.issues == [@bundler_needs_framework]
+    end
+  end
+
+  describe "an invalid framework" do
+    test "with --bundler vite reports only the framework issue" do
+      igniter = install(["--yes", "--framework", "angular", "--bundler", "vite"])
+
+      assert igniter.issues == [
+               "Invalid framework 'angular'. Supported: react, vue, svelte, solid"
+             ]
+    end
+  end
 
   describe "--bundler vite" do
     test "without phoenix_vite's config tells the user to rerun with the flag" do
@@ -309,6 +366,75 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
       assert_received {:mix_shell, :prompt, [framework_prompt]}
       assert framework_prompt =~ "framework"
       refute_received {:mix_shell, :prompt, _}
+    end
+
+    test "typing 0 at the framework prompt picks None" do
+      send(self(), {:mix_shell_input, :prompt, "0"})
+
+      igniter = install([])
+
+      assert igniter.issues == []
+      assert_received {:mix_shell, :prompt, [framework_prompt]}
+      assert framework_prompt =~ "framework"
+      refute_received {:mix_shell, :prompt, _}
+      refute_creates(igniter, "assets/js/index.tsx")
+    end
+
+    test "--bundler with None picked at the prompt reports that it needs a framework" do
+      send(self(), {:mix_shell_input, :prompt, "0"})
+
+      igniter = install(["--bundler", "vite"])
+
+      assert igniter.issues == [@bundler_needs_framework]
+    end
+
+    test "without phoenix_vite's config the bundler isn't asked and esbuild is used" do
+      send(self(), {:mix_shell_input, :prompt, "n"})
+      send(self(), {:mix_shell_input, :prompt, "n"})
+
+      igniter = install(["--framework", "react"])
+
+      assert igniter.issues == []
+      assert_received {:mix_shell, :prompt, ["Use Bun instead of npm? [Y/n]"]}
+      assert_received {:mix_shell, :prompt, ["Use Inertia.js for server-side rendering? [Y/n]"]}
+      refute_received {:mix_shell, :prompt, _}
+      assert_creates(igniter, "assets/js/index.tsx")
+      refute_creates(igniter, "assets/vite.config.mjs")
+
+      assert Enum.any?(
+               igniter.notices,
+               &(&1 =~
+                   "To use Vite, rerun with " <>
+                     "`mix igniter.install ash_typescript --framework react --bundler vite`.")
+             )
+    end
+
+    test "with Inertia chosen there is no Vite hint, since Inertia needs esbuild" do
+      send(self(), {:mix_shell_input, :prompt, "n"})
+      send(self(), {:mix_shell_input, :prompt, "y"})
+
+      igniter = install(["--framework", "react"])
+
+      assert igniter.issues == []
+      assert_received {:mix_shell, :prompt, ["Use Bun instead of npm? [Y/n]"]}
+      assert_received {:mix_shell, :prompt, ["Use Inertia.js for server-side rendering? [Y/n]"]}
+      assert_creates(igniter, "assets/js/ssr.tsx")
+      refute Enum.any?(igniter.notices, &(&1 =~ "--bundler vite"))
+    end
+
+    test "with phoenix_vite's config the bundler is asked" do
+      send(self(), {:mix_shell_input, :prompt, "1"})
+
+      igniter = install(["--framework", "react"], %{"assets/vite.config.mjs" => @vite_config})
+
+      assert igniter.issues == []
+      assert_received {:mix_shell, :prompt, [bundler_prompt]}
+      assert bundler_prompt =~ "Which bundler"
+      refute_received {:mix_shell, :prompt, _}
+
+      assert igniter.rewrite
+             |> Rewrite.source!("assets/vite.config.mjs")
+             |> Rewrite.Source.get(:content) =~ "react()"
     end
   end
 
