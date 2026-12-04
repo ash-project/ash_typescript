@@ -74,7 +74,7 @@ defmodule MyApp.AshTypescriptManifest do
     typed_controllers: [MyApp.Session],   # default [], the only source
     typed_channels: [MyApp.OrgChannel]    # default [], the only source
 
-  # Custom types the app doesn't own (replaces the removed *_mapping_overrides config)
+  # Custom types (any custom type, often ones the app doesn't own; replaces the removed *_mapping_overrides config)
   custom_types do
     scalar SomeLib.ObjectId, :string, zod: "CustomZodSchemas.objectId"
     map SomeLib.ColorPalette do
