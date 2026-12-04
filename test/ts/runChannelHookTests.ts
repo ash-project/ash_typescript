@@ -9,6 +9,7 @@
 import {
   executeActionChannelPush,
   executeValidationChannelPush,
+  listTodosChannel,
   validateCreateTodoChannel,
   validateGetUserByEmailChannel,
 } from "./generated";
@@ -49,8 +50,8 @@ async function runTest(name: string, fn: () => Promise<void>) {
   }
 }
 
-// Generated channel functions don't await the push: it happens once the
-// beforeChannelPush hook has resolved.
+// Tests that don't await a channel function wait for this instead: the push
+// happens once the beforeChannelPush hook has resolved.
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function assertEqual(actual: unknown, expected: unknown, what: string) {
@@ -107,6 +108,45 @@ async function main() {
     assertEqual(handled, ["ok", "error", "timeout"], "hook handlers");
     assertEqual(called, ["ok", "error", "timeout"], "caller handlers");
   });
+
+  await runTest("a throwing beforeChannelPush rejects the channel function's promise", async () => {
+    const channel = new FakeChannel();
+    let rejection: unknown = undefined;
+    try {
+      await listTodosChannel({
+        channel: channel as any,
+        fields: ["id"],
+        hookCtx: { throwInBeforePush: true },
+        resultHandler: () => {},
+      });
+    } catch (error) {
+      rejection = error;
+    }
+    if (!(rejection instanceof Error)) throw new Error("expected rejection");
+    assertEqual(rejection.message, "beforeChannelPush failed", "rejection");
+    assertEqual(channel.pushes.length, 0, "pushes");
+  });
+
+  await runTest(
+    "a throwing beforeValidationChannelPush rejects the validation channel function's promise",
+    async () => {
+      const channel = new FakeChannel();
+      let rejection: unknown = undefined;
+      try {
+        await validateCreateTodoChannel({
+          channel: channel as any,
+          input: { title: "Valid", userId: "123e4567-e89b-12d3-a456-426614174000" },
+          hookCtx: { throwInBeforePush: true },
+          resultHandler: () => {},
+        });
+      } catch (error) {
+        rejection = error;
+      }
+      if (!(rejection instanceof Error)) throw new Error("expected rejection");
+      assertEqual(rejection.message, "beforeValidationChannelPush failed", "rejection");
+      assertEqual(channel.pushes.length, 0, "pushes");
+    },
+  );
 
   await runTest("validation push uses the hook's default timeout", async () => {
     const channel = new FakeChannel();

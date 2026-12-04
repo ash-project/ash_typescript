@@ -36,6 +36,7 @@ import "./shouldFail/unexposedRelationships";
 import "./shouldFail/customTypes";
 import "./shouldFail/typeAliases";
 import "./shouldFail/structuredFilters";
+import "./shouldFail/errorPath";
 
 // Import Zod schema validation failure tests
 import "./zod/shouldFail/invalidZodUsage";

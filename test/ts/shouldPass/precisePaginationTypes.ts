@@ -173,4 +173,17 @@ if (testCountableKeysetPagination.success) {
   const type: "keyset" = testCountableKeysetPagination.data.type;
 }
 
+// Countable mixed action → a keyset page takes count too
+// (TS also accepts count here through the offset branch; the keyset count
+// is asserted in test/ash_typescript/codegen/pagination_types_test.exs)
+export const testCountableMixedKeysetPagination = await listTodos({
+  fields: ["id", "title"],
+  page: { limit: 10, after: "cursor123", count: true },
+});
+
+if (testCountableMixedKeysetPagination.success) {
+  const count: number | null | undefined = testCountableMixedKeysetPagination.data.count;
+  const type: "keyset" = testCountableMixedKeysetPagination.data.type;
+}
+
 console.log("Precise pagination type tests should compile successfully!");

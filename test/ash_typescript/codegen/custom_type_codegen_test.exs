@@ -222,9 +222,9 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
         assert TypeMapper.expand_input(
                  Introspection.named_type_definition(AshTypescript.Test.Theme)
                ) =~
-                 "code: string, codes?: Array<string> | null}"
+                 "code: string, codes?: Array<string> | null | undefined}"
 
-        assert theme_map =~ ~s(code: "a" | "b", codes?: Array<"a" | "b"> | null})
+        assert theme_map =~ ~s(code: "a" | "b", codes?: Array<"a" | "b"> | null | undefined})
       end)
     end
 
@@ -239,7 +239,7 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
 
   describe "scalar members keep their own mapping" do
     @theme_result ~s({color: `#${string}`, accent: `#${string}` | null, score: CustomTypes.PriorityScore | null, code: ExternalCode, codes: Array<ExternalCode> | null, __type: "TypedMap", __primitiveFields: "color" | "accent" | "score" | "code" | "codes"} | null;)
-    @theme_input ~s({color: `#${string}`, accent?: `#${string}` | null, score?: CustomTypes.PriorityScore | null, code: ExternalCode, codes?: Array<ExternalCode> | null} | null;)
+    @theme_input ~s({color: `#${string}`, accent?: `#${string}` | null | undefined, score?: CustomTypes.PriorityScore | null | undefined, code: ExternalCode, codes?: Array<ExternalCode> | null | undefined} | null | undefined;)
 
     test "in a declared custom type's result TypedMap", %{content: content} do
       assert content =~ "theme: " <> @theme_result
@@ -250,10 +250,11 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
     end
 
     test "in a declared custom type's input alias", %{content: content} do
-      assert content =~ "theme?: ThemeInput | null;"
+      assert content =~ "theme?: ThemeInput | null | undefined;"
 
       assert content =~
-               "export type ThemeInput = " <> String.replace_suffix(@theme_input, " | null;", ";")
+               "export type ThemeInput = " <>
+                 String.replace_suffix(@theme_input, " | null | undefined;", ";")
     end
 
     test "in a NewType over :map's input object", %{content: content} do
@@ -290,7 +291,7 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
     end
 
     test "the input type references its alias", %{content: content} do
-      assert content =~ "price?: Money | null;"
+      assert content =~ "price?: Money | null | undefined;"
     end
 
     test "the zod and valibot schemas reference its named schemas", %{content: content} do
@@ -309,7 +310,7 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
 
   describe "a type declaring typescript_fields/0 (Todo.color_palette)" do
     test "the input type references its alias", %{content: content} do
-      assert content =~ "colorPalette?: ColorPalette | null;"
+      assert content =~ "colorPalette?: ColorPalette | null | undefined;"
     end
 
     test "the zod and valibot schemas reference its named schemas", %{content: content} do

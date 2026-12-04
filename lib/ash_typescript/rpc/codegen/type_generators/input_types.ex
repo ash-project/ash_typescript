@@ -47,7 +47,11 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.InputTypes do
 
       field_lines =
         Enum.map(input_field_defs, fn {name, type, optional} ->
-          "  #{name}#{if optional, do: "?", else: ""}: #{type};"
+          if optional do
+            "  #{name}?: #{type} | undefined;"
+          else
+            "  #{name}: #{type};"
+          end
         end)
 
       """

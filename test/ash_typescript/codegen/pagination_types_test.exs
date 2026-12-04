@@ -75,8 +75,10 @@ defmodule AshTypescript.Codegen.PaginationTypesTest do
     end
 
     test "required mixed pagination", %{content: content} do
-      # :list_mixed_required has offset and keyset, required?: true pagination:
-      # the result is either page shape, told apart by `type`.
+      # :list_mixed_required has offset and keyset, required?: true, countable
+      # pagination: the result is either page shape, told apart by `type`. The
+      # `never` keys keep offset and keyset params from mixing, and both
+      # branches take `count`, as the runtime counts either page.
       assert content =~
                """
                export type InferListMixedRequiredTodosResult<
@@ -92,11 +94,15 @@ defmodule AshTypescript.Codegen.PaginationTypesTest do
                    {
                      limit?: number;
                      offset?: number;
+                     after?: never;
+                     before?: never;
                      count?: boolean;
                    } | {
                      limit?: number;
                      after?: string;
                      before?: string;
+                     offset?: never;
+                     count?: boolean;
                    }
                  );
                """

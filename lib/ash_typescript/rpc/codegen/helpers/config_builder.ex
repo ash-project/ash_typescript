@@ -460,24 +460,27 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
       ]
   end
 
+  # The `never` keys keep a page from mixing offset and keyset params (a union
+  # accepts a key of either branch otherwise); both branches take `count`.
   defp generate_mixed_pagination_config_fields(limit_required, supports_countable, optional_mark) do
-    offset_fields = [
-      "      #{formatted_limit_field()}#{limit_required}: number;",
-      "      #{formatted_offset_field()}?: number;"
-    ]
+    count_fields =
+      if supports_countable, do: ["      #{formatted_count_field()}?: boolean;"], else: []
 
     offset_fields =
-      if supports_countable do
-        offset_fields ++ ["      #{formatted_count_field()}?: boolean;"]
-      else
-        offset_fields
-      end
+      [
+        "      #{formatted_limit_field()}#{limit_required}: number;",
+        "      #{formatted_offset_field()}?: number;",
+        "      #{formatted_after_field()}?: never;",
+        "      #{formatted_before_field()}?: never;"
+      ] ++ count_fields
 
-    keyset_fields = [
-      "      #{formatted_limit_field()}#{limit_required}: number;",
-      "      #{formatted_after_field()}?: string;",
-      "      #{formatted_before_field()}?: string;"
-    ]
+    keyset_fields =
+      [
+        "      #{formatted_limit_field()}#{limit_required}: number;",
+        "      #{formatted_after_field()}?: string;",
+        "      #{formatted_before_field()}?: string;",
+        "      #{formatted_offset_field()}?: never;"
+      ] ++ count_fields
 
     [
       "  #{formatted_page_field()}#{optional_mark}: ("

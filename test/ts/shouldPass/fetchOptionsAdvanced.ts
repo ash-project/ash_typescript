@@ -316,7 +316,7 @@ if (comprehensiveValidation.success) {
     const shortMessage: string = error.shortMessage;
     const vars: Record<string, any> = error.vars;
     const fields: string[] = error.fields;
-    const path: string[] = error.path;
+    const path: Array<string | number> = error.path;
     const details: Record<string, any> | undefined = error.details;
   });
 }

@@ -333,4 +333,51 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       assert typescript =~ "export type ValidationHookContext = Record<string, any>;"
     end
   end
+
+  # A context type is only used where a hook of its kind can read it: without
+  # one, the config interface keeps Record<string, any>, so an unimported
+  # context type can't break compilation.
+  describe "config interface hookCtx" do
+    for {interface, context_key, hooks} <- [
+          {"ActionConfig", :rpc_action_hook_context_type,
+           [:rpc_action_before_request_hook, :rpc_action_after_request_hook]},
+          {"ValidationConfig", :rpc_validation_hook_context_type,
+           [:rpc_validation_before_request_hook, :rpc_validation_after_request_hook]},
+          {"ActionChannelConfig", :rpc_action_channel_hook_context_type,
+           [:rpc_action_before_channel_push_hook, :rpc_action_after_channel_response_hook]},
+          {"ValidationChannelConfig", :rpc_validation_channel_hook_context_type,
+           [
+             :rpc_validation_before_channel_push_hook,
+             :rpc_validation_after_channel_response_hook
+           ]}
+        ] do
+      test "a context type without a hook doesn't type #{interface}.hookCtx" do
+        Application.put_env(:ash_typescript, unquote(context_key), "Missing.Ctx")
+        Enum.each(unquote(hooks), &Application.delete_env(:ash_typescript, &1))
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert config_interface(typescript, unquote(interface)) =~
+                 "hookCtx?: Record<string, any> | undefined;"
+
+        refute typescript =~ "Missing.Ctx"
+      end
+
+      test "a context type with a hook types #{interface}.hookCtx" do
+        Application.put_env(:ash_typescript, unquote(context_key), "Present.Ctx")
+        Application.put_env(:ash_typescript, hd(unquote(hooks)), "Hooks.hook")
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert config_interface(typescript, unquote(interface)) =~
+                 "hookCtx?: Present.Ctx | undefined;"
+      end
+    end
+  end
+
+  defp config_interface(typescript, name) do
+    [_, rest] = String.split(typescript, "export interface #{name} {", parts: 2)
+    [interface | _] = String.split(rest, "\n}\n", parts: 2)
+    interface
+  end
 end

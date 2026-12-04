@@ -5,7 +5,7 @@
 // Wrong Pagination Types - shouldFail
 // Tests that using wrong pagination parameters produces type errors
 
-import { listRecentTodos, searchPaginatedTodos } from "../generated";
+import { listRecentTodos, listTodos, searchPaginatedTodos } from "../generated";
 
 // ERROR: listRecentTodos only supports keyset pagination, but offset is being used
 export const testKeysetActionWithOffsetPagination = await listRecentTodos({
@@ -35,6 +35,13 @@ export const testOffsetActionWithBefore = await searchPaginatedTodos({
   fields: ["id", "title"],
   // @ts-expect-error - before is type never for offset-only actions
   page: { before: "cursor456", limit: 10 },
+});
+
+// ERROR: listTodos supports offset and keyset pagination, but not both in one page
+export const testMixedActionWithOffsetAndAfter = await listTodos({
+  fields: ["id", "title"],
+  // @ts-expect-error - offset and keyset can't be mixed
+  page: { limit: 10, offset: 0, after: "cursor123" },
 });
 
 console.log("These tests should NOT compile - they demonstrate type safety!");

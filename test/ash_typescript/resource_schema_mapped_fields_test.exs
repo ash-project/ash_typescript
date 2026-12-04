@@ -240,7 +240,7 @@ defmodule AshTypescript.ResourceSchemaMappedFieldsTest do
       assert result =~ "createdBy: string;"
       refute result =~ "created_by?:"
 
-      assert result =~ "isPublic?: boolean;"
+      assert result =~ "isPublic?: boolean | undefined;"
       refute result =~ "is_public?:"
     end
 
@@ -259,7 +259,7 @@ defmodule AshTypescript.ResourceSchemaMappedFieldsTest do
 
       # createdBy is required (allow_nil?: false, no default)
       assert result =~ "createdBy: string;"
-      refute result =~ "createdBy?: string;"
+      refute result =~ "createdBy?:"
       refute result =~ "created_by?:"
     end
 
@@ -268,14 +268,14 @@ defmodule AshTypescript.ResourceSchemaMappedFieldsTest do
       result = input_schema(embedded_resource)
 
       # isPublic has a default, should be optional in input
-      assert result =~ "isPublic?: boolean;"
+      assert result =~ "isPublic?: boolean | undefined;"
       refute result =~ "is_public?:"
 
       # notes is allow_nil?: true, should be optional
-      assert result =~ "notes?: string | null;"
+      assert result =~ "notes?: string | null | undefined;"
 
       # priorityLevel is allow_nil?: true, should be optional
-      assert result =~ "priorityLevel?: number | null;"
+      assert result =~ "priorityLevel?: number | null | undefined;"
     end
   end
 

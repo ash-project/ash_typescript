@@ -37,6 +37,8 @@
      deps: [:test_codegen]},
     {:compile_should_pass, "mix cmd --cd test/ts npm run compileShouldPass",
      deps: [:test_codegen]},
+    {:compile_should_pass_exact_optional,
+     "mix cmd --cd test/ts npm run compileShouldPassExactOptional", deps: [:test_codegen]},
     {:compile_should_fail, "mix cmd --cd test/ts npm run compileShouldFail",
      deps: [:test_codegen]},
     {:test_zod, "mix cmd --cd test/ts npm run testZod", deps: [:test_codegen]},

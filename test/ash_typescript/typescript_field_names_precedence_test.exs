@@ -69,8 +69,8 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
         types = CodegenTestHelper.types_content(files)
 
         assert types =~
-                 "{totalCount1: number, isComplete?: boolean | null, " <>
-                   "#{unquote(last_updated_at)}?: UtcDateTime | null}"
+                 "{totalCount1: number, isComplete?: boolean | null | undefined, " <>
+                   "#{unquote(last_updated_at)}?: UtcDateTime | null | undefined}"
       end
 
       test "validation schemas use mappings as-is", %{files: files} do

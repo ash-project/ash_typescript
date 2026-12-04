@@ -81,7 +81,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.ChannelRenderer do
     """
     #{jsdoc}
     export async function #{function_name}#{generic_part}(config: #{config_type_def}) {
-      executeActionChannelPush<#{result_type_for_handler}>(
+      return executeActionChannelPush<#{result_type_for_handler}>(
         config.#{format_output_field(:channel)},
         #{payload_def},
         config.#{timeout_field},
@@ -151,7 +151,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.ChannelRenderer do
     """
     #{jsdoc}
     export async function #{function_name}(config: #{config_type_def}) {
-      executeValidationChannelPush<ValidationResult>(
+      return executeValidationChannelPush<ValidationResult>(
         config.#{format_output_field(:channel)},
         #{payload_def},
         config.#{timeout_field},

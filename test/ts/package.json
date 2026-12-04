@@ -13,6 +13,7 @@
     "compileGeneratedTypedChannels": "tsc generated_typed_channels.ts --lib DOM,es2022 --module es2022 --target es2022 --strict --exactOptionalPropertyTypes --moduleResolution node --esModuleInterop --noEmit -noErrorTruncation",
     "compileGeneratedSchemas": "tsc ash_zod.ts ash_valibot.ts --lib DOM,es2022 --module es2022 --target es2022 --strict --exactOptionalPropertyTypes --moduleResolution node --esModuleInterop --noEmit -noErrorTruncation",
     "compileShouldPass": "tsc shouldPass.ts --lib DOM,es2022 --module es2022 --target es2022 --strict --moduleResolution node --esModuleInterop --noEmit -noErrorTruncation",
+    "compileShouldPassExactOptional": "tsc shouldPass/zodParsedInput.ts --lib DOM,es2022 --module es2022 --target es2022 --strict --exactOptionalPropertyTypes --moduleResolution node --esModuleInterop --noEmit -noErrorTruncation",
     "compileShouldFail": "tsc shouldFail.ts --lib DOM,es2022 --module es2022 --target es2022 --strict --moduleResolution node --esModuleInterop --noEmit -noErrorTruncation",
     "testZod": "tsc runZodTests.ts --lib DOM,es2022 --module commonjs --target es2022 --strict --moduleResolution node --esModuleInterop --skipLibCheck --rootDir . --outDir build/zod && node build/zod/runZodTests.js",
     "testValibot": "tsc runValibotTests.ts --lib DOM,es2022 --module commonjs --target es2022 --strict --moduleResolution node --esModuleInterop --skipLibCheck --rootDir . --outDir build/valibot && node build/valibot/runValibotTests.js",

@@ -375,9 +375,9 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
 
         if field.allow_nil? || field.has_default? do
           if field.allow_nil? do
-            "  #{formatted_name}?: #{base_type} | null;"
+            "  #{formatted_name}?: #{base_type} | null | undefined;"
           else
-            "  #{formatted_name}?: #{base_type};"
+            "  #{formatted_name}?: #{base_type} | undefined;"
           end
         else
           "  #{formatted_name}: #{base_type};"

@@ -159,16 +159,32 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       Map.get(hook_config, :rpc_validation_after_channel_response_hook)
 
     action_hook_context_type =
-      Map.get(hook_config, :rpc_action_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_action_hook_context_type,
+        action_before_hook || action_after_hook
+      )
 
     validation_hook_context_type =
-      Map.get(hook_config, :rpc_validation_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_validation_hook_context_type,
+        validation_before_hook || validation_after_hook
+      )
 
     action_channel_hook_context_type =
-      Map.get(hook_config, :rpc_action_channel_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_action_channel_hook_context_type,
+        action_channel_before_hook || action_channel_after_hook
+      )
 
     validation_channel_hook_context_type =
-      Map.get(hook_config, :rpc_validation_channel_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_validation_channel_hook_context_type,
+        validation_channel_before_hook || validation_channel_after_hook
+      )
 
     action_helper =
       generate_action_rpc_request_helper(
@@ -397,6 +413,16 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
 
     #{validation_channel_helper}
     """
+  end
+
+  # A context type only applies where a hook of its kind reads the context,
+  # the same rule the function configs and the exported aliases follow.
+  defp hook_context_type(hook_config, key, hook) do
+    if hook do
+      Map.get(hook_config, key, "Record<string, any>")
+    else
+      "Record<string, any>"
+    end
   end
 
   defp generate_action_rpc_request_helper(endpoint, before_hook, after_hook) do

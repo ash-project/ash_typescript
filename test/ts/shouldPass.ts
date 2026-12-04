@@ -28,6 +28,7 @@ import "./shouldPass/channelLifecycleHooks";
 import "./shouldPass/untypedMaps";
 import "./shouldPass/conditionalPagination";
 import "./shouldPass/precisePaginationTypes";
+import "./shouldPass/zodParsedInput";
 import "./shouldPass/requiredPagination";
 import "./shouldPass/errorFields";
 import "./shouldPass/typedControllerResults";

@@ -14,11 +14,17 @@ export interface ActionChannelHookContext {
   // Set by tests: the hook replaces the handlers with ones that record the
   // response type here before calling the caller's handler.
   hookHandled?: Array<"ok" | "error" | "timeout">;
+  // Set by tests: beforeChannelPush throws, so the channel function's
+  // promise must reject with this error.
+  throwInBeforePush?: boolean;
 }
 
 export interface ValidationChannelHookContext {
   formId?: string;
   validationLevel?: "strict" | "normal";
+  // Set by tests: beforeValidationChannelPush throws, so the validation
+  // channel function's promise must reject with this error.
+  throwInBeforePush?: boolean;
 }
 
 export async function beforeChannelPush(
@@ -26,6 +32,10 @@ export async function beforeChannelPush(
   config: ActionChannelConfig,
 ): Promise<ActionChannelConfig> {
   const ctx = config.hookCtx;
+
+  if (ctx?.throwInBeforePush) {
+    throw new Error("beforeChannelPush failed");
+  }
 
   if (ctx?.trackPerformance) {
     ctx.startTime = Date.now();
@@ -94,6 +104,10 @@ export async function beforeValidationChannelPush(
   config: ValidationChannelConfig,
 ): Promise<ValidationChannelConfig> {
   const ctx = config.hookCtx;
+
+  if (ctx?.throwInBeforePush) {
+    throw new Error("beforeValidationChannelPush failed");
+  }
 
   console.log(`[Validation Channel beforePush] ${actionName}`, {
     formId: ctx?.formId,

@@ -329,6 +329,17 @@ defmodule AshTypescript.Rpc.ChannelLifecycleHooksCodegenTest do
     end
   end
 
+  describe "channel functions" do
+    test "channel functions return the push promise" do
+      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      assert typescript =~ "\n  return executeActionChannelPush<"
+      assert typescript =~ "\n  return executeValidationChannelPush<ValidationResult>("
+      refute typescript =~ ~r/\n  executeActionChannelPush</
+      refute typescript =~ ~r/\n  executeValidationChannelPush</
+    end
+  end
+
   defp channel_push_helper(typescript, name) do
     [_, rest] = String.split(typescript, "export async function #{name}<T>(", parts: 2)
     [helper | _] = String.split(rest, "\n}\n", parts: 2)

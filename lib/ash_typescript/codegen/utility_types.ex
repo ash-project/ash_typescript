@@ -534,6 +534,17 @@ defmodule AshTypescript.Codegen.UtilityTypes do
      * }
      *
      * @example
+     * // An error on the second item of an array input: indexes are numbers
+     * const error: AshRpcError = {
+     *   #{formatted_error_type_field()}: "invalid_attribute",
+     *   #{formatted_error_message_field()}: "must be less than or equal to %{max}",
+     *   #{formatted_error_short_message_field()}: "Invalid attribute",
+     *   #{formatted_error_vars_field()}: { field: "priorityScore", max: 100 },
+     *   #{formatted_error_fields_field()}: ["priorityScore"],
+     *   #{formatted_error_path_field()}: ["metadataHistory", 1]
+     * }
+     *
+     * @example
      * // An internal error withholds detail and carries a correlation ID
      * const error: AshRpcError = {
      *   #{formatted_error_type_field()}: "internal_error",
@@ -556,8 +567,8 @@ defmodule AshTypescript.Codegen.UtilityTypes do
       #{formatted_error_vars_field()}: Record<string, any>;
       /** List of affected field names (for field-level errors) */
       #{formatted_error_fields_field()}: string[];
-      /** Path to the error location in the data structure */
-      #{formatted_error_path_field()}: string[];
+      /** Path to the error location in the data structure (array indexes are numbers) */
+      #{formatted_error_path_field()}: Array<string | number>;
       /** Optional map with extra details (e.g., suggestions, hints) */
       #{formatted_error_details_field()}?: Record<string, any>;
       /**

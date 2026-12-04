@@ -378,9 +378,7 @@ defmodule AshTypescript.Codegen.SchemaCore do
   Each schema follows the schemas it references, except the schemas on a
   cycle (`recursive_resources/2`): those are lazy (`wrap_lazy/1`) and cast
   to the resource's input type (`schema_type/1`), so they can reference
-  themselves and schemas declared after them. A cast, not an annotation:
-  the schema's optional fields accept `undefined`, which the input type's
-  optional fields don't under `exactOptionalPropertyTypes`.
+  themselves and schemas declared after them.
   """
   def generate_schemas_for_resources(formatter, resources) do
     if formatter.generate_schemas_enabled?() and resources != [] do

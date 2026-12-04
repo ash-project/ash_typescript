@@ -122,6 +122,7 @@ defmodule AshTypescript.Codegen.PaginationMetadataTypesTest do
 
     [config] = Regex.run(~r/export type ReadTasksMetadataMixedConfig = \{.*?\n\};/s, content)
     assert config =~ "after?: string;"
+    assert config =~ "offset?: never;"
     refute config =~ "count?: boolean;"
   end
 

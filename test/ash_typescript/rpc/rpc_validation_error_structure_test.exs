@@ -63,4 +63,28 @@ defmodule AshTypescript.Rpc.RpcValidationErrorStructureTest do
       end
     end
   end
+
+  describe "error paths" do
+    test "an error on an array item carries its index as an integer path segment" do
+      conn = TestHelpers.build_rpc_conn()
+
+      result =
+        AshRpc.validate_action(AshTypescript.RpcProfile, conn, %{
+          "action" => "create_todo",
+          "input" => %{
+            "title" => "Indexed",
+            "userId" => Ash.UUID.generate(),
+            "metadataHistory" => [
+              %{"category" => "ok"},
+              %{"category" => "bad", "priorityScore" => 500}
+            ]
+          }
+        })
+
+      assert result["success"] == false
+      paths = Enum.map(result["errors"], & &1["path"])
+
+      assert ["metadataHistory", 1] in paths
+    end
+  end
 end

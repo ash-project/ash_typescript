@@ -21,9 +21,9 @@ defmodule AshTypescript.Codegen.NamedNewTypesTest do
   alias AshTypescript.Test.InlineManifest
 
   @task_stats "{totalCount: number | null, completed: boolean | null, isUrgent: boolean | null, averageDuration: number | null}"
-  @task_stats_input "{totalCount?: number | null, completed?: boolean | null, isUrgent?: boolean | null, averageDuration?: number | null}"
+  @task_stats_input "{totalCount?: number | null | undefined, completed?: boolean | null | undefined, isUrgent?: boolean | null | undefined, averageDuration?: number | null | undefined}"
   @timestamp "{createdBy: string, createdAt: UtcDateTime, updatedBy: string | null, updatedAt: UtcDateTime | null}"
-  @timestamp_input "{createdBy: string, createdAt: UtcDateTime, updatedBy?: string | null, updatedAt?: UtcDateTime | null}"
+  @timestamp_input "{createdBy: string, createdAt: UtcDateTime, updatedBy?: string | null | undefined, updatedAt?: UtcDateTime | null | undefined}"
 
   # A scalar custom type whose `scalar` entry maps it as an atom with
   # `one_of` constraints, and has no `ts_type`.
@@ -266,16 +266,20 @@ defmodule AshTypescript.Codegen.NamedNewTypesTest do
       stats = filter_block(types, "InputParsingResourceFilterInput", "stats")
 
       assert stats =~
-               "    eq?: {totalCount1: number, isComplete?: boolean | null, lastUpdatedAt?: UtcDateTime | null};\n"
+               "    eq?: {totalCount1: number, isComplete?: boolean | null | undefined, lastUpdatedAt?: UtcDateTime | null | undefined};\n"
     end
   end
 
   describe "positions" do
     test "RPC inputs reference the input aliases", %{rpc: rpc} do
-      assert count(rpc, "  stats?: TaskStatsInput | null;\n") == 6
+      assert count(rpc, "  stats?: TaskStatsInput | null | undefined;\n") == 6
       refute rpc =~ "stats?: {totalCount?"
 
-      assert count(rpc, "  timestampInfo?: AshTypescriptTestTodoTimestampInput | null;\n") == 3
+      assert count(
+               rpc,
+               "  timestampInfo?: AshTypescriptTestTodoTimestampInput | null | undefined;\n"
+             ) == 3
+
       refute rpc =~ "timestampInfo?: {createdBy"
 
       import_line =
@@ -392,7 +396,7 @@ defmodule AshTypescript.Codegen.NamedNewTypesTest do
 
       assert "export type AshTypescriptCodegenNamedNewTypesTestReport = {stats: TaskStats | null};" in lines
 
-      assert "export type AshTypescriptCodegenNamedNewTypesTestReportInput = {stats?: TaskStatsInput | null};" in lines
+      assert "export type AshTypescriptCodegenNamedNewTypesTestReportInput = {stats?: TaskStatsInput | null | undefined};" in lines
 
       assert "export type TaskStats = #{@task_stats};" in lines
       assert "export type AshTypescriptCodegenNamedNewTypesTestPriced = {price: Money};" in lines

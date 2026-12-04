@@ -172,7 +172,7 @@ defmodule AshTypescript.Codegen.ManifestNamesMismatchTest do
 
         # `value` is the action input, named by the formatter
         assert snippet(rpc, "export type EchoStructNoInstanceInput = {", "\n};") =~
-                 ~r/\b[Vv]alue: \{isDone: boolean, countOne\?: number \| null\}/
+                 ~r/\b[Vv]alue: \{isDone: boolean, countOne\?: number \| null \| undefined\}/
 
         # A field-bearing `:struct` without instance_of is field-selectable
         output = snippet(rpc, "export type EchoStructNoInstanceFields = ")

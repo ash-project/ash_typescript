@@ -487,7 +487,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
         formatted_field_name = ClientNames.type_field(container, field_name)
 
         optional_marker = if allow_nil, do: "?", else: ""
-        null_type = if allow_nil, do: " | null", else: ""
+        null_type = if allow_nil, do: " | null | undefined", else: ""
         "#{formatted_field_name}#{optional_marker}: #{field_type_str}#{null_type}"
       end)
 

@@ -377,7 +377,7 @@ defmodule AshTypescript.Codegen.ScalarAliasesTest do
       assert customid_filter =~ "in?: Array<CustomIdentifier>;"
       refute customid_filter =~ "string"
 
-      assert rpc =~ "  customId?: CustomIdentifier | null;"
+      assert rpc =~ "  customId?: CustomIdentifier | null | undefined;"
       refute rpc =~ "customId?: string"
       assert zod =~ "customId: CustomZodSchemas.objectId"
     end
@@ -389,7 +389,7 @@ defmodule AshTypescript.Codegen.ScalarAliasesTest do
                ~r/export type Theme = \{[^\n]*code: ExternalCode, codes: Array<ExternalCode> \| null\};/
 
       assert types =~
-               ~r/export type ThemeInput = \{[^\n]*code: ExternalCode, codes\?: Array<ExternalCode> \| null\};/
+               ~r/export type ThemeInput = \{[^\n]*code: ExternalCode, codes\?: Array<ExternalCode> \| null \| undefined\};/
 
       refute types =~ "code-${string}`, codes"
     end
@@ -406,8 +406,8 @@ defmodule AshTypescript.Codegen.ScalarAliasesTest do
       assert filter |> nested("  hierarchy?: {") =~ "eq?: AshPostgresLtreeFlexible;"
       assert filter |> nested("  strictHierarchy?: {") =~ "eq?: AshPostgresLtreeArray;"
 
-      assert rpc =~ "  hierarchy?: AshPostgresLtreeFlexible | null;"
-      assert rpc =~ "  strictHierarchy?: AshPostgresLtreeArray | null;"
+      assert rpc =~ "  hierarchy?: AshPostgresLtreeFlexible | null | undefined;"
+      assert rpc =~ "  strictHierarchy?: AshPostgresLtreeArray | null | undefined;"
       refute rpc =~ "hierarchy?: string"
       refute rpc =~ "Hierarchy?: string"
     end
@@ -428,7 +428,7 @@ defmodule AshTypescript.Codegen.ScalarAliasesTest do
         assert import_line =~ ~r/\b#{name}\b/
       end
 
-      assert rpc =~ "code: ExternalCode, codes?: Array<ExternalCode> | null}"
+      assert rpc =~ "code: ExternalCode, codes?: Array<ExternalCode> | null | undefined}"
     end
   end
 

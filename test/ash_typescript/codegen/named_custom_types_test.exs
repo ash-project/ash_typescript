@@ -17,7 +17,7 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
   alias AshTypescript.Test.Task
 
   @theme_plain ~s({color: `#${string}`, accent: `#${string}` | null, score: CustomTypes.PriorityScore | null, code: ExternalCode, codes: Array<ExternalCode> | null})
-  @theme_input ~s({color: `#${string}`, accent?: `#${string}` | null, score?: CustomTypes.PriorityScore | null, code: ExternalCode, codes?: Array<ExternalCode> | null})
+  @theme_input ~s({color: `#${string}`, accent?: `#${string}` | null | undefined, score?: CustomTypes.PriorityScore | null | undefined, code: ExternalCode, codes?: Array<ExternalCode> | null | undefined})
 
   setup_all do
     {:ok, files} = AshTypescript.Test.CodegenTestHelper.generate_files()
@@ -52,7 +52,7 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
     test "an Input alias only where the input rendering differs", %{types: types} do
       assert "export type ThemeInput = #{@theme_input};" in lines(types)
 
-      assert "export type LineItemInput = {label: string, price: Money, meta?: TaskMetadataInputSchema | null};" in lines(
+      assert "export type LineItemInput = {label: string, price: Money, meta?: TaskMetadataInputSchema | null | undefined};" in lines(
                types
              )
 
@@ -112,22 +112,22 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
     test "Task inputs reference the aliases; a NewType over :map stays inline", %{rpc: rpc} do
       refute rpc =~ "price?: {currency"
       refute rpc =~ "geoPoint?: {lat"
-      assert rpc =~ "  geoPoint?: GeoPoint | null;"
+      assert rpc =~ "  geoPoint?: GeoPoint | null | undefined;"
       refute rpc =~ "theme?: {color"
-      assert rpc =~ "  themeMap?: #{@theme_input} | null;"
+      assert rpc =~ "  themeMap?: #{@theme_input} | null | undefined;"
     end
 
     test "RPC input types reference the aliases", %{rpc: rpc} do
       create_task = rpc |> String.split("export type CreateTaskInput = {") |> Enum.at(1)
       create_task = create_task |> String.split("};") |> hd()
 
-      assert create_task =~ "  price?: Money | null;"
-      assert create_task =~ "  theme?: ThemeInput | null;"
+      assert create_task =~ "  price?: Money | null | undefined;"
+      assert create_task =~ "  theme?: ThemeInput | null | undefined;"
 
       create_todo = rpc |> String.split("export type CreateTodoInput = {") |> Enum.at(1)
       create_todo = create_todo |> String.split("};") |> hd()
 
-      assert create_todo =~ "  colorPalette?: ColorPalette | null;"
+      assert create_todo =~ "  colorPalette?: ColorPalette | null | undefined;"
 
       assert rpc =~ "export type EchoLineItemInput = {\n  lineItem: LineItemInput;\n};"
     end
@@ -171,7 +171,7 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
 
     test "filter values of other typed maps take their input shape", %{types: types} do
       assert types =~
-               "    eq?: {totalCount1: number, isComplete?: boolean | null, lastUpdatedAt?: UtcDateTime | null};\n"
+               "    eq?: {totalCount1: number, isComplete?: boolean | null | undefined, lastUpdatedAt?: UtcDateTime | null | undefined};\n"
 
       refute types =~ ~r/^    eq\?: \{totalCount1.*__type/m
     end
@@ -182,7 +182,7 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
       content = filter_block(types, "InputParsingResourceFilterInput", "content")
 
       assert content =~
-               ~s(    eq?: { data: {itemCount: number, isCached?: boolean | null} } | { simpleValue: string };)
+               ~s(    eq?: { data: {itemCount: number, isCached?: boolean | null | undefined} } | { simpleValue: string };)
 
       refute content =~ "text:"
 
