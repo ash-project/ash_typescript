@@ -25,12 +25,12 @@ import { getTodo } from './ash_rpc';
 
 const todo = await getTodo({
   fields: ["id", "title", "completed", "priority"],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
   // TypeScript knows exact shape:
-  // { id: string, title: string, completed: boolean, priority: string }
+  // { id: string, title: string, completed: boolean | null, priority: string | null }
   console.log(todo.data.title);
 }
 ```
@@ -50,12 +50,12 @@ const todo = await getTodo({
     "title",
     { user: ["name", "email", "avatarUrl"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
   console.log("Todo:", todo.data.title);
-  console.log("Created by:", todo.data.user.name);
+  console.log("Created by:", todo.data.user?.name); // a belongs_to is nullable unless allow_nil? false
 }
 ```
 
@@ -72,7 +72,7 @@ const todo = await getTodo({
       tags: ["name", "color"]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -98,7 +98,7 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -119,7 +119,7 @@ const todo = await getTodo({
       }
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success && todo.data) {
@@ -157,7 +157,7 @@ const todo = await getTodo({
     "completionPercentage",  // Calculated field
     "timeRemaining"          // Calculated field
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -173,7 +173,7 @@ const todo = await getTodo({
       relatedItem: [{ article: ["id", "title"] }]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -192,7 +192,7 @@ const todo = await getTodo({
       }
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -204,7 +204,7 @@ const todo = await getTodo({
     "id",
     { filteredData: { args: { afterDate: "2024-01-01" } } }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -218,7 +218,7 @@ const todo = await getTodo({
     "id",
     { settings: ["theme", "notifications", "timezone"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -230,11 +230,11 @@ const todo = await getTodo({
     "id",
     { attachments: ["filename", "size", "url"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
-  todo.data.attachments.forEach(attachment => {
+  todo.data.attachments?.forEach(attachment => {
     console.log(`${attachment.filename} (${attachment.size} bytes)`);
   });
 }
@@ -251,7 +251,7 @@ const todo = await getTodo({
     // metadataReport is a typed map: { total: :integer, rows: array of embedded resources }
     { metadataReport: ["total", { rows: ["category", "priorityScore"] }] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -297,7 +297,7 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -341,7 +341,7 @@ async function fetchTodoDetail(id: string) {
         tags: ["name", "color"]
       }
     ],
-    input: { id }
+    getBy: { id }
   });
 }
 ```

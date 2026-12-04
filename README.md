@@ -62,7 +62,7 @@ Generated TypeScript clients are unaffected — the generated types never offere
 
 ```typescript
 const todo = await getTodo({
-  input: { id: todoId },
+  getBy: { id: todoId },
   fields: [
     "id",
     {
@@ -80,7 +80,7 @@ if (todo.success && todo.data) {
   const page = todo.data.comments; // paged shape, same as top-level pagination
   page.results; // Array<{ id, content, rating }>
   page.hasMore; // boolean
-  page.count;   // number | null
+  page.count;   // number | null | undefined
 }
 ```
 

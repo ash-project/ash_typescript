@@ -18,7 +18,7 @@ For optimal user experience, combine both validation layers:
 
 ```typescript
 import { createTodoZodSchema } from './ash_zod';
-import { validateCreateTodo, createTodo } from './ash_rpc';
+import { validateCreateTodo, createTodo, buildCSRFHeaders } from './ash_rpc';
 
 async function handleSubmit(formData: unknown) {
   // Layer 1: Instant client-side validation
@@ -28,7 +28,10 @@ async function handleSubmit(formData: unknown) {
   }
 
   // Layer 2: Server-side validation (only if Zod passes)
-  const serverResult = await validateCreateTodo({ input: zodResult.data });
+  const serverResult = await validateCreateTodo({
+    input: zodResult.data,
+    headers: buildCSRFHeaders()
+  });
   if (!serverResult.success) {
     return serverResult;
   }
@@ -36,7 +39,8 @@ async function handleSubmit(formData: unknown) {
   // Both passed - submit the form
   return await createTodo({
     fields: ["id", "title"],
-    input: zodResult.data
+    input: zodResult.data,
+    headers: buildCSRFHeaders()
   });
 }
 ```
@@ -56,7 +60,7 @@ config :ash_typescript,
 
 ### Generated Schemas
 
-For each action, AshTypescript generates a Zod schema based on the action's inputs (accepted attributes and arguments):
+For each action with inputs, AshTypescript generates a Zod schema based on the action's inputs (accepted attributes and arguments):
 
 ```typescript
 // Generated schema
@@ -172,16 +176,24 @@ config :ash_typescript,
 Validation functions perform server-side validation without executing the action:
 
 ```typescript
-import { validateCreateTodo, createTodo } from './ash_rpc';
+import {
+  validateCreateTodo,
+  createTodo,
+  buildCSRFHeaders,
+  type CreateTodoInput
+} from './ash_rpc';
 
-async function handleSubmit(formData) {
+async function handleSubmit(formData: CreateTodoInput) {
   // Validate on server
-  const validation = await validateCreateTodo({ input: formData });
+  const validation = await validateCreateTodo({
+    input: formData,
+    headers: buildCSRFHeaders()
+  });
 
   if (!validation.success) {
     validation.errors.forEach(error => {
       const field = error.fields[0] || 'form';
-      showFieldError(field, error.message);
+      showFieldError(field, interpolateMessage(error));
     });
     return;
   }
@@ -189,10 +201,16 @@ async function handleSubmit(formData) {
   // Validation passed - submit
   const result = await createTodo({
     fields: ["id", "title"],
-    input: formData
+    input: formData,
+    headers: buildCSRFHeaders()
   });
 }
 ```
+
+Error messages are templates (`"attribute %{field} is required"`), so the
+examples on this page show them through `interpolateMessage`, the helper from
+[Message Interpolation](error-handling.md#message-interpolation) (or show
+`error.shortMessage`).
 
 Server-side validation builds the action's query, changeset or action input
 with Ash directly (it doesn't use AshPhoenix) and reports errors with the same
@@ -243,7 +261,7 @@ function onInputChange(channel: Channel, formData: CreateTodoInput) {
           clearAllErrors();
         } else {
           result.errors.forEach(error => {
-            showFieldError(error.fields[0], error.message);
+            showFieldError(error.fields[0], interpolateMessage(error));
           });
         }
       },
@@ -267,6 +285,7 @@ import {
   createTodo,
   buildCSRFHeaders
 } from './ash_rpc';
+import { interpolateMessage } from './errors'; // your Message Interpolation helper
 
 type FormData = z.infer<typeof createTodoZodSchema>;
 type FieldErrors = Partial<Record<keyof FormData | 'form', string>>;
@@ -311,7 +330,7 @@ export function TodoForm({ onSuccess }: { onSuccess: () => void }) {
         const fieldErrors: FieldErrors = {};
         validation.errors.forEach(error => {
           const field = (error.fields[0] || 'form') as keyof FormData | 'form';
-          fieldErrors[field] = error.message;
+          fieldErrors[field] = interpolateMessage(error);
         });
         setErrors(fieldErrors);
         return;
@@ -327,7 +346,8 @@ export function TodoForm({ onSuccess }: { onSuccess: () => void }) {
       if (result.success) {
         onSuccess();
       } else {
-        setErrors({ form: result.errors[0]?.message || 'Submission failed' });
+        const firstError = result.errors[0];
+        setErrors({ form: firstError ? interpolateMessage(firstError) : 'Submission failed' });
       }
     } finally {
       setIsSubmitting(false);

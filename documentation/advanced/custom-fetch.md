@@ -48,7 +48,7 @@ try {
 
 An aborted or timed-out request rejects with the fetch error (`AbortError`, `TimeoutError`) instead of resolving to `{ success: false, ... }`, so wrap the call in `try/catch`. For RPC and validation functions, only a received response with a non-2xx status becomes a `network_error` result. The `afterRequest` hook doesn't run for a rejected fetch.
 
-See the [MDN Fetch API documentation](https://developer.mozilla.org/en-US/docs/Web/API/fetch#options) for all available options. The generated function sets `method`, `headers` and `body` itself, so those keys in `fetchOptions` are ignored; pass headers with the `headers` option. The exception is a typed controller GET function, which sends no body and so keeps a `body` from `fetchOptions` (and `fetch` rejects a GET request with a body): leave `body` out.
+See the [MDN Fetch API documentation](https://developer.mozilla.org/en-US/docs/Web/API/fetch#options) for all available options. The generated function sets `method`, `headers` and `body` itself, so those keys in `fetchOptions` are ignored; pass headers with the `headers` option. The exception is a typed controller function that sends no body (a GET, or a route without arguments): it keeps a `body` from `fetchOptions` (and `fetch` rejects a GET request with a body), so leave `body` out.
 
 ## Custom Fetch Functions
 

@@ -76,6 +76,10 @@ defmodule AshTypescript.TypedChannel do
           {:ok, socket}
         end
       end
+
+  ## Options of `use`
+
+  `use AshTypescript.TypedChannel` takes no options of its own.
   """
 
   use Spark.Dsl,

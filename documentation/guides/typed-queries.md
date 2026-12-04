@@ -184,8 +184,8 @@ failure response with a `typed_query_not_found` error.
   {#each todos as todo (todo.id)}
     <li>
       {todo.title}              <!-- ✅ Autocomplete works -->
-      {todo.user.name}          <!-- ✅ Type-safe nested access -->
-      {todo.priority}           <!-- ✅ TypeScript knows it's "low" | "medium" | "high" -->
+      {todo.user?.name}         <!-- ✅ Type-safe nested access (a belongs_to is nullable unless allow_nil? false) -->
+      {todo.priority}           <!-- ✅ TypeScript knows it's "low" | "medium" | "high" | null -->
     </li>
   {/each}
 </ul>
@@ -206,8 +206,8 @@ export default function TodoList({ todos }: Props) {
       {todos.map(todo => (
         <li key={todo.id}>
           {todo.title}           {/* ✅ Autocomplete works */}
-          {todo.user.name}       {/* ✅ Type-safe nested access */}
-          {todo.priority}        {/* ✅ TypeScript knows it's "low" | "medium" | "high" */}
+          {todo.user?.name}      {/* ✅ Type-safe nested access (a belongs_to is nullable unless allow_nil? false) */}
+          {todo.priority}        {/* ✅ TypeScript knows it's "low" | "medium" | "high" | null */}
         </li>
       ))}
     </ul>
@@ -290,10 +290,12 @@ union value wrapped in its member, `%{content: %{eq: %{priority_value: 8}}}`; a
 typed map, keyword or tuple as a map of its fields) and rendered in the input
 shape the generated filter types take, with client names. Filters and sorts are
 checked when the manifest compiles as the runtime checks them: an unknown field,
-a value an operator can't take or a sort that isn't a list of names fails the
-compile with a line naming the relationship ("Invalid filter for relationship
-'comments' at path []: No such field bogus for resource MyApp.Comment"). That
-includes a value the field's type can't cast (a tuple or list for a string
+a value an operator can't take or a sort that isn't a list of names is reported
+with a line naming the relationship ("Invalid filter for relationship
+'comments' at path []: No such field bogus for resource MyApp.Comment"), as a
+warning when the manifest compiles (an error under
+`mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with
+it. That includes a value the field's type can't cast (a tuple or list for a string
 field: "Invalid filter value at [:filter, :author_name, :eq]:
 {:invalid_filter_value, \"A value of the field's type\"}") and a filter that is
 a boolean ("Invalid filter value at [:filter]: :invalid_filter_statement").
@@ -313,26 +315,42 @@ Use **atom keys** for arguments (you're in Elixir), wrapped in `:input`. Atom
 keys are the Elixir names (`:user_id`); string keys are matched as the client
 names the generated TypeScript uses (`"userId"` under `:camel_case`).
 
+Typed queries take no `get_by` or `get?` option. To fetch one record, base the
+query on a read action with `get? true` that takes the lookup values as
+arguments: its result type is then the record instead of an array, and a miss
+is a `not_found` error (under the global `not_found_error?`, `true` by default).
+
+```elixir
+# On the resource
+read :get_by_id do
+  get? true
+  argument :id, :uuid, allow_nil?: false
+  filter expr(id == ^arg(:id))
+end
+
+# In the resource's block in the domain's typescript_rpc
+typed_query :todo_detail, :get_by_id do
+  ts_result_type_name "TodoDetail"
+  fields [:id, :title, :description, %{user: [:name]}]
+end
+```
+
 ```elixir
 def show(conn, %{"id" => id}) do
-  todo =
-    case AshTypescript.run_typed_query(
-           :todo_detail,
-           %{input: %{id: id}},  # ✅ Atom keys, wrapped in :input
-           conn
-         ) do
-      %{"success" => true, "data" => data} -> data
-      _ -> nil
-    end
+  case AshTypescript.run_typed_query(
+         :todo_detail,
+         %{input: %{id: id}},  # ✅ Atom keys, wrapped in :input
+         conn
+       ) do
+    %{"success" => true, "data" => todo} ->
+      conn
+      |> assign_prop(:todo, todo)
+      |> render_inertia("TodoDetail")
 
-  if todo do
-    conn
-    |> assign_prop(:todo, todo)
-    |> render_inertia("TodoDetail")
-  else
-    conn
-    |> put_flash(:error, "Todo not found")
-    |> redirect(to: "/todos")
+    %{"success" => false} ->
+      conn
+      |> put_flash(:error, "Todo not found")
+      |> redirect(to: "/todos")
   end
 end
 ```
@@ -394,7 +412,7 @@ When possible, design typed queries to fetch all needed data in a single call ra
 
 ```elixir
 # Good - single query with nested data
-typed_query :todo_detail, :read do
+typed_query :todo_detail, :get_by_id do
   fields [
     :id, :title, :description, :completed,
     %{user: [:name, :email], comments: [:id, :text, %{author: [:name]}]}

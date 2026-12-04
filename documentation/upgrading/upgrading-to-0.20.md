@@ -38,12 +38,16 @@ to the page that documents the current behaviour where there is one.
    param, untyped data, `typed_query_action`, validation without AshPhoenix
    ([Requests and errors](#requests-and-errors)).
 5. Check client code that reads `nextPage` after a page with only `limit`,
-   and `beforeChannelPush` hooks that return a new config
-   ([Generated client](#generated-client)).
+   `beforeChannelPush` hooks that return a new config, and code that reads
+   `AshRpcError.path` ([Generated client](#generated-client),
+   [`AshRpcError.path`](#ashrpcerror-path-holds-array-indexes-as-numbers)).
 6. Fix typed controller request keys, route arguments and publication
    `returns` that aren't plain data, structured route arguments sent in the
-   URL, and reserved route, action and typed query names
-   ([Typed controllers](#typed-controllers), [Typed channels](#typed-channels)).
+   URL, and reserved route, action and typed query names, and check clients
+   that send `null` for a route argument with a default, which no longer
+   applies ([Typed controllers](#typed-controllers),
+   [A sent `null`](#a-sent-null-no-longer-gets-the-default),
+   [Typed channels](#typed-channels)).
 7. Rename `typescript_type_name/0`, remove `typescript_type/0` from NewTypes
    with fields or over a union, declare the fields of map-like custom types,
    update client field selections and filter values, and check the Money,
@@ -134,7 +138,8 @@ too skips the macro and calls `AshRpc.Channel.run/3` and
 Both return the same client-formatted maps as before. The second argument can
 also be a socket or an `%AshRpc.Context{}` (for LiveViews and background jobs).
 An exception raised while handling a request no longer propagates to the
-caller: it is logged and returned as an `unknown_error` failure response. See
+caller: it is logged and returned as a generic failure response
+(`unknown_error` for a plain exception). See
 [Calling the Runtime from Elixir](../getting-started/installation.md#calling-the-runtime-from-elixir).
 
 ### Typed queries
@@ -150,7 +155,9 @@ AshTypescript.run_typed_query(:todo_detail, %{input: %{id: id}}, conn)
 ```
 
 The OTP app argument is gone, and `params` is required (pass `%{}` when there
-are none). The return value is unchanged. See
+are none). The return value is unchanged. (`:todo_detail` here is a typed query
+on a read action with `get? true` and an `id` argument: typed queries take no
+`get_by`.) See
 [Typed Queries](../guides/typed-queries.md#step-2-use-in-your-phoenix-controller).
 
 ### Error protocol and error handlers
@@ -171,9 +178,11 @@ still set in the domain's `typescript_rpc` section. See
 ### Field formatters are fixed at compile time
 
 `output_field_formatter` and the global `not_found_error?` are read when the
-manifest module compiles. Editing them in `config/*.exs` recompiles the
-manifest, but changing them at runtime (`Application.put_env/3`,
-`config/runtime.exs`) has no effect. Tests that changed the formatter with
+manifest module compiles. Editing them in `config/config.exs` or the
+environment config files recompiles the manifest. Changing them at runtime has
+no effect (`Application.put_env/3`), and a different value in
+`config/runtime.exs` is ignored under Mix and stops a release from booting
+(Elixir's compile-env check). Tests that changed the formatter with
 `put_env` re-decorate the manifest and pass it explicitly instead: see
 [Testing with another formatter](../advanced/field-name-mapping.md#testing-with-another-formatter).
 
@@ -403,7 +412,7 @@ field_names configuration found": a key that isn't a field or doesn't need a
 mapping, a value that isn't a string) are unchanged, except that a key that
 isn't an identifier now needs a mapping (see "Newly allowed").
 
-See [Troubleshooting](../reference/troubleshooting.md#error-invalid-generated-names-found),
+See [Troubleshooting](../reference/troubleshooting.md#invalid-generated-names),
 [Declaring Fields in the Manifest](../advanced/custom-types.md#declaring-fields-in-the-manifest)
 and [Field Name Mapping](../advanced/field-name-mapping.md).
 
@@ -430,9 +439,20 @@ nested entries were ignored. Remove them. Entries under a union name its members
 (`denied_loads: [content: [text: [:display_text]]]`), and entries under an
 aggregate that returns an embedded resource are checked against that
 resource. A restricted union is typed in the union's own shape, with only the
-restricted members replaced; code that named the old `__members` shape of a
-restricted schema reads the union's members directly. See
+restricted members replaced. See
 [RPC Action Options](../features/rpc-action-options.md).
+
+### Unsupported types in calculation arguments and tuples
+
+The "Unsupported types found — AshTypescript cannot map them to TypeScript"
+check now also covers calculation arguments and the elements of tuple types.
+An app with an unmapped type there now gets this warning when the manifest
+compiles (an error under `--warnings-as-errors`), and
+`mix ash_typescript.codegen` fails. The fix is the same as for any other
+unsupported type: declare the type in the manifest module's `custom_types`
+section (`scalar TheModule, :string`), or implement `typescript_type/0` on a
+type you own. See
+[Troubleshooting](../reference/troubleshooting.md#environment-and-configuration-errors).
 
 ### `argument_names` entries must name arguments
 
@@ -597,9 +617,13 @@ resources' policies or multitenancy configuration. See
 
 A domain's `error_handler` and `show_raised_errors?` were only applied to
 validation errors; errors raised while executing the action in `run_action`
-skipped them. They now apply to the Ash errors and exceptions of both, so a
-handler may see types it never saw before (`forbidden`, `not_found`, ...).
-Check that your handler handles them. See
+skipped them. They now apply to the errors of building and running the action
+in both (Ash's own errors and exceptions), so a handler may see types it never
+saw before (`forbidden`, `not_found`, ...). Check that your handler handles
+them. They still don't see the errors the runtime reports while parsing the
+request (`action_not_found`, `unknown_input`, field-selection errors, ...), nor
+an exception that escapes the action and is caught by the runtime (logged, and
+returned as a generic error). See
 [Custom Error Handlers](../guides/error-handling.md#custom-error-handlers).
 
 ### Validation no longer uses AshPhoenix
@@ -660,6 +684,15 @@ export async function beforeChannelPush(
 
 See [What beforeChannelPush Can Change](../features/lifecycle-hooks.md#what-beforechannelpush-can-change).
 
+### `AshRpcError.path` holds array indexes as numbers
+
+The runtime sends an array index in an error's `path` as a number
+(`["metadataHistory", 1]`), and the generated `AshRpcError` now types `path` as
+`Array<string | number>` (was `string[]`). Code that assigns `error.path` to a
+`string[]` or calls string methods on its segments no longer compiles: widen
+the type, or convert the segments (`error.path.map(String)`). See
+[Error Handling](../guides/error-handling.md).
+
 ## Typed controllers
 
 ### Request keys
@@ -679,6 +712,13 @@ Keys are now resolved per source and matched exactly:
 
 Generated route helpers already send these names. See
 [Request Handling](../guides/typed-controllers.md#request-handling).
+
+### A sent `null` no longer gets the default
+
+A `null` sent for a nilable argument with a `default` (or a `""` that casts to
+`nil`) now reaches the handler as `nil`; before, it got the default. Only an
+omitted argument gets the default. Clients that send `null` to mean "use the
+default" leave the key out instead.
 
 ### Arguments and results are plain data
 
@@ -920,11 +960,11 @@ action that returns one needs `fields`:
 
 ```typescript
 // Before
-const todo = await getTodo({ input: { id }, fields: ["id", "colorPalette"] });
+const todo = await getTodo({ getBy: { id }, fields: ["id", "colorPalette"] });
 
 // After
 const todo = await getTodo({
-  input: { id },
+  getBy: { id },
   fields: ["id", { colorPalette: ["primary", "secondary", "accent"] }],
 });
 ```
@@ -954,8 +994,7 @@ becomes `MyAppColorPalette`). See
   with a generated name warns when the manifest compiles and fails codegen
   (see [Name Collisions](../advanced/custom-types.md#name-collisions)).
 - Filter values, identity and `getBy` values and action metadata of typed maps
-  no longer carry `__type` / `__primitiveFields`. Code that read those keys from
-  a metadata type no longer compiles.
+  no longer carry `__type` / `__primitiveFields`.
 
 ### Structured filter values take the input shape
 
@@ -985,8 +1024,9 @@ These are built-in declarations now. See
   contain `format_options`. The `Money` alias is now
   `{currency: string, amount: Decimal}` (was `{ amount: string; currency: string }`);
   `Decimal` is `string`, so values stay assignable both ways.
-- The `ULID`, `AshPostgresLtreeArray` and `AshPostgresLtreeFlexible` aliases are
-  now exported only when a field uses them.
+- A used Ltree type now exports only the alias it uses
+  (`AshPostgresLtreeFlexible` or `AshPostgresLtreeArray`), not both. `ULID` is
+  unchanged.
 - `AshUUID.UUID` is not built in. Replace its `type_mapping_overrides` entry
   with `scalar AshUUID.UUID, :string`, not `:uuid`.
 - A `custom_types` entry for one of these modules replaces the built-in.

@@ -22,7 +22,7 @@ const todo = await getTodo({
     "id", "title",
     { content: ["note", { checklist: ["title", "completedCount"] }] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -88,7 +88,7 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -98,7 +98,7 @@ A union value sent as input (an action argument or accepted attribute) is wrappe
 
 ```typescript
 // Generated input type for the `content` attribute
-content?: { note: string } | { checklist: TodoContentChecklistInputSchema } | ... | null;
+content?: { note: string } | { checklist: TodoContentChecklistInputSchema } | ... | null | undefined;
 ```
 
 ```typescript

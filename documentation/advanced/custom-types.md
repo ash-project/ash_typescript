@@ -62,7 +62,7 @@ end
 
 ```typescript
 // a resource attribute `priority_score` of this type
-priorityScore?: number | null;
+priorityScore?: number | null | undefined;
 
 // ash_zod.ts
 priorityScore: z.number().int().min(1).max(100).nullable().optional(),
@@ -148,7 +148,8 @@ listing each offender and its location.
 
 When a type is maintained in TypeScript, such as a branded type your own code
 shares, reference it from `ts_type` (or `typescript_type/0`) and import its
-module into the generated files with `import_into_generated`:
+module into the generated files with `import_into_generated` (the types, RPC
+and routes files import it):
 
 ```elixir
 # the manifest module
@@ -169,7 +170,7 @@ export type ObjectId = string & { readonly __brand: "ObjectId" };
 
 // generated
 import * as CustomTypes from "./customTypes";
-ownerId?: CustomTypes.ObjectId | null;
+ownerId?: CustomTypes.ObjectId | null | undefined;
 ```
 
 This is the exception: the generated code then depends on a file codegen
@@ -205,8 +206,9 @@ manifest fails to compile otherwise, with "Invalid generated names found." and a
 line such as `- field :lat → "la-t" (client_name), not an identifier: change the
 field's client_name in the map entry`. A field without `client_name` is named by
 the `output_field_formatter`, and that name must be a valid identifier too:
-`:is_on?` needs `client_name: "isOn"`. Only entries for types the manifest
-reaches are checked.
+`:is_on?` needs `client_name: "isOn"`, and so does a raw name with an
+underscore before a digit (`:line_1` needs `client_name: "line1"`), as for
+resource fields. Only entries for types the manifest reaches are checked.
 
 ```elixir
 custom_types do
@@ -265,7 +267,10 @@ For each custom type, the first of these that applies supplies its fields:
 4. `composite_types/1`, when `composite?/1` is true.
 
 `typescript_field_names/0` names the fields from steps 2-4. Its names are used
-as written and must be TypeScript identifiers too. A non-identifier name fails
+as written and must be TypeScript identifiers too. A field from steps 2-4
+without an entry there is named by the `output_field_formatter`, under the
+same rules as a `map` entry's fields: a name with a `?` or an underscore
+before a digit (`line_1`) needs a `typescript_field_names/0` entry. A non-identifier name fails
 the manifest ("Invalid generated names found.") wherever the manifest reaches
 the type.
 
@@ -295,7 +300,7 @@ A map-like custom type is selected by sub-field, like a typed map:
 
 ```typescript
 const todo = await getTodo({
-  input: { id: "todo-123" },
+  getBy: { id: "todo-123" },
   fields: ["id", { colorPalette: ["primary", "accent"] }],
 });
 ```
@@ -322,7 +327,7 @@ one is exported from the shared types file (`ash_types.ts`) as an alias (see
 // Declared custom types
 export type Money = {currency: string, amount: Decimal};
 export type Theme = {color: `#${string}`, accent: `#${string}` | null, code: `code-${string}`};
-export type ThemeInput = {color: `#${string}`, accent?: `#${string}` | null, code: `code-${string}`};
+export type ThemeInput = {color: `#${string}`, accent?: `#${string}` | null | undefined, code: `code-${string}`};
 ```
 
 The alias has every key, with nullable fields typed `T | null`: the shape the
@@ -355,7 +360,7 @@ colorPalette: {primary: string, secondary: string, accent: string | null,
   __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"} | null;
 
 // input
-colorPalette?: ColorPaletteInput | null;
+colorPalette?: ColorPaletteInput | null | undefined;
 ```
 
 A result with every field selected is assignable to the alias:
@@ -389,7 +394,7 @@ An embedded-resource field of a declared type is rendered in the type's alias
 as a plain object of the resource's public attributes
 (`LineItem = {…, meta: {createdBy: string, …} | null}`). The input alias
 references the resource's input schema
-(`LineItemInput = {…, meta?: TaskMetadataInputSchema | null}`).
+(`LineItemInput = {…, meta?: TaskMetadataInputSchema | null | undefined}`).
 
 Its zod and valibot schemas are objects of its fields, named once per type
 (see [Named Schemas](#named-schemas)), unless its `map` entry has `zod` /
@@ -400,7 +405,11 @@ Its zod and valibot schemas are objects of its fields, named once per type
 A map-like custom type, or one with declared fields, can't name its TypeScript
 type: the generated type has to match the fields clients select and the keys
 the server sends. If such a type exports `typescript_type/0`, or a `scalar`
-entry covers it, compiling the manifest fails with a migration message. A `map`
+entry covers it, compiling the manifest warns with a migration message ("Map-like
+custom types that declare a TypeScript type"; an error under
+`mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails. A
+type that also declares no fields fails the compile with the undeclared-type
+error where an RPC action, typed query, route or publication reaches it. A `map`
 entry has no `ts_type` option. To upgrade a v0.19 type that named its
 TypeScript type, see
 [Map-like custom types declare fields](../upgrading/upgrading-to-0.20.md#map-like-custom-types-declare-fields).
@@ -419,6 +428,8 @@ end
 defmodule MyApp.ColorPalette do
   use Ash.Type
   # storage_type :map, cast_input/2 (below), ...
+  def typescript_type_alias, do: "ColorPalette"
+
   def typescript_fields do
     [
       primary: [type: MyApp.HexColor, allow_nil?: false],
@@ -439,6 +450,7 @@ custom_types do
   end
 
   map SomeLib.ColorPalette do
+    ts_alias "ColorPalette"
     field :primary, SomeLib.HexColor, allow_nil?: false
     field :secondary, SomeLib.HexColor, allow_nil?: false
     field :accent, SomeLib.HexColor
@@ -453,9 +465,11 @@ Either form generates:
 colorPalette: {primary: `#${string}`, secondary: `#${string}`, accent: `#${string}` | null,
   __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"} | null;
 
-// aliases, referenced by inputs (`colorPalette?: ColorPaletteInput | null`)
+// aliases (named by typescript_type_alias/0 or ts_alias; without one they'd be
+// MyAppColorPalette / SomeLibColorPalette), referenced by inputs
+// (`colorPalette?: ColorPaletteInput | null | undefined`)
 export type ColorPalette = {primary: `#${string}`, secondary: `#${string}`, accent: `#${string}` | null};
-export type ColorPaletteInput = {primary: `#${string}`, secondary: `#${string}`, accent?: `#${string}` | null};
+export type ColorPaletteInput = {primary: `#${string}`, secondary: `#${string}`, accent?: `#${string}` | null | undefined};
 ```
 
 and zod/valibot string schemas with the regex from `match`.
@@ -544,7 +558,7 @@ end
 An aliased NewType behaves like a map-like custom type: the alias has every
 key (`Address = {street: string, city: string, zip: string | null}`), an
 `<Name>Input` alias is generated when its input shape differs
-(`AddressInput = {street: string, city: string, zip?: string | null}`), the
+(`AddressInput = {street: string, city: string, zip?: string | null | undefined}`), the
 positions in [Generated TypeScript](#generated-typescript) reference them, and
 it gets named zod and valibot schemas (`AddressZodSchema`). Result types keep
 the field-selection form. Its keys are its client names, so
@@ -917,8 +931,8 @@ export const createTaskZodSchema = z.object({
 });
 ```
 
-These keys are separate from `import_into_generated`, which targets the types
-and RPC files. Keeping them separate stops unrelated modules from being pulled
+These keys are separate from `import_into_generated`, which targets the types,
+RPC and routes files. Keeping them separate stops unrelated modules from being pulled
 into the schema files, where they could create import cycles.
 
 ### Choosing an Approach
@@ -936,7 +950,7 @@ into the schema files, where they could create import cycles.
 
 ## Untyped Map Type Configuration
 
-By default, AshTypescript generates `Record<string, any>` for untyped maps (`:map`, `:keyword` and `:tuple` without `fields` constraints). You can configure this to use stricter types.
+By default, AshTypescript generates `Record<string, any>` for untyped maps (`:map` without `fields` constraints, and a keyword or tuple with `fields: []`). You can configure this to use stricter types.
 
 ### Configuration
 
@@ -958,8 +972,7 @@ config :ash_typescript,
 This configuration applies to all untyped maps:
 
 - `Ash.Type.Map` without `fields` constraint
-- `Ash.Type.Keyword` without `fields` constraint
-- `Ash.Type.Tuple` without `fields` constraint
+- `Ash.Type.Keyword` and `Ash.Type.Tuple` with `fields: []` (both require the `fields` constraint)
 
 **Maps with field constraints are NOT affected** and will still generate typed objects.
 An `Ash.Type.Struct` without `fields` constraints (or with an empty `fields`
@@ -991,7 +1004,7 @@ constraints.
 
 ```typescript
 // More permissive - values can be used directly
-const todo = await getTodo({ input: { id: "todo-123" }, fields: ["id", "customData"] });
+const todo = await getTodo({ getBy: { id: "todo-123" }, fields: ["id", "customData"] });
 if (todo.success && todo.data.customData) {
   const value = todo.data.customData.someField;  // OK - no error
   console.log(value.toUpperCase());              // Runtime error if not a string!
@@ -1002,7 +1015,7 @@ if (todo.success && todo.data.customData) {
 
 ```typescript
 // Stricter - requires type checking before use
-const todo = await getTodo({ input: { id: "todo-123" }, fields: ["id", "customData"] });
+const todo = await getTodo({ getBy: { id: "todo-123" }, fields: ["id", "customData"] });
 if (todo.success && todo.data.customData) {
   const value = todo.data.customData.someField;     // Type: unknown
   console.log(value.toUpperCase());                 // ❌ TypeScript error!
@@ -1041,7 +1054,7 @@ config :ash_typescript,
   ]
 ```
 
-This generates:
+The types, RPC and routes files each import them:
 
 ```typescript
 import * as CustomTypes from "./customTypes";

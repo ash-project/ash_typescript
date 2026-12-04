@@ -116,7 +116,7 @@ const result = await getTodo({
 
 if (result.success) {
   console.log("Todo:", result.data.title);
-  console.log("Created by:", result.data.user.name);
+  console.log("Created by:", result.data.user?.name); // a belongs_to is nullable unless allow_nil? false
   console.log("Tags:", result.data.tags.map(t => t.name).join(", "));
 }
 ```
@@ -141,7 +141,8 @@ if (result.success) {
 } else {
   // TypeScript knows result.errors exists here
   result.errors.forEach(error => {
-    console.error(`${error.message}`);
+    // message is a template (%{field}); fill it in from error.vars
+    console.error(interpolateMessage(error));
 
     // Field-specific errors include the field name
     if (error.fields.length > 0) {
@@ -150,6 +151,8 @@ if (result.success) {
   });
 }
 ```
+
+`interpolateMessage` is a small helper of your own; [Message Interpolation](../guides/error-handling.md#message-interpolation) shows one.
 
 ## CSRF and Authentication Headers
 

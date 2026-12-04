@@ -56,9 +56,9 @@ This guide covers common issues you may encounter when using AshTypescript and h
 
 #### Changing a field formatter has no effect
 
-**Cause:** `output_field_formatter` and `not_found_error?` are read when the manifest module compiles. Runtime changes (`Application.put_env/3`, `config/runtime.exs`) are ignored.
+**Cause:** `output_field_formatter` and `not_found_error?` are read when the manifest module compiles. Changing them at runtime has no effect (`Application.put_env/3`), and a different value in `config/runtime.exs` is ignored under Mix and stops a release from booting (Elixir's compile-env check).
 
-**Solution:** Set them in `config/config.exs` (or an environment config file). The manifest tracks them with `Application.compile_env/3` and recompiles when they change.
+**Solution:** Set them in `config/config.exs` or the environment config files. The manifest tracks them with `Application.compile_env/3` and recompiles when they change.
 
 ### Type Inference Issues
 
@@ -141,9 +141,11 @@ The same goes for function and const names made from an `rpc_action`, `typed_que
 
 ```elixir
 defmodule MyApp.Task do
-  use Ash.Resource, extensions: [AshTypescript.Resource]
+  use Ash.Resource, domain: MyApp.Domain, extensions: [AshTypescript.Resource]
 
   typescript do
+    type_name "Task"
+
     field_names [
       address_line_1: "addressLine1",
       is_active?: "isActive"
@@ -152,6 +154,18 @@ defmodule MyApp.Task do
     argument_names [
       update: [field_2: "field2"]
     ]
+  end
+
+  attributes do
+    uuid_primary_key :id
+    attribute :address_line_1, :string, public?: true
+    attribute :is_active?, :boolean, public?: true
+  end
+
+  actions do
+    update :update do
+      argument :field_2, :string
+    end
   end
 end
 
@@ -271,7 +285,7 @@ New projects get this automatically from `mix igniter.install ash_typescript`. S
 
 #### Error: "Unsupported types found — AshTypescript cannot map them to TypeScript"
 
-**Cause:** A type module reachable from your RPC configuration (resource attribute, action input/return, metadata, embedded resource field) has no TypeScript mapping. The error lists every offending type with its location. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
+**Cause:** A type module reachable from your RPC configuration (resource attribute, calculation argument, action input/return, metadata, embedded resource field, tuple element) has no TypeScript mapping. The error lists every offending type with its location. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Declare it in the manifest module's `custom_types` section with its base type (or, on a type you own, implement `typescript_type/0`):
 
@@ -378,7 +392,7 @@ Only aliases the manifest uses are checked: an entry for a type no action, route
 
 #### Codegen error: "Duplicate exported type names", "... imports types from ... that it also declares", "... imports names that it also imports from ... or declares", or an alias / schema that "is an `import_name`"
 
-**Cause:** A custom type's alias equals another export of the types file (a typed channel payload type), a name the RPC, routes or typed channels file declares itself (an action's `XInput`), a name a generated file imports itself (`Channel` from phoenix in the RPC file, `z` / `v` in the schema files, an `import * as` module), or an `import_name` of `import_into_generated` / `typed_controller_import_into_generated`; or its named schema (the alias plus the schema suffix) equals such an imported name or an `import_name` of `zod_import_into_generated` / `valibot_import_into_generated`. Codegen stops before writing any file. The import check covers every generated name, so a typed channel module named `Channel` fails it too when channel RPC actions are generated.
+**Cause:** A custom type's alias equals another export of the types file (a typed channel payload type), a name the RPC, routes or typed channels file declares itself (an action's `XInput`), a name a generated file imports itself (`Channel` from phoenix in the RPC file, `z` / `v` in the schema files, an `import * as` module), or an `import_name` of `import_into_generated` / `typed_controller_import_into_generated`; or its named schema (the alias plus the schema suffix) equals such an imported name or an `import_name` of `zod_import_into_generated` / `valibot_import_into_generated`. The routes file imports both `import_into_generated` and `typed_controller_import_into_generated`, so an `import_name` of either that equals a name the routes file declares (a route function or input type) or imports from the types file fails it too. Codegen stops before writing any file. The import check covers every generated name, so a typed channel module named `Channel` fails it too when channel RPC actions are generated.
 
 **Solution:** The message names the type: rename its alias (and with it its schemas) with `ts_alias "…"` on its `map` or `scalar` entry (or `typescript_type_alias/0` on the type, when no entry sets `ts_alias`), or change the `import_name`.
 
@@ -504,7 +518,7 @@ return {
 
 **Wrong:**
 ```typescript
-// ❌ Throws when the caller passes no hookCtx, and mutates the caller's object
+// ❌ Throws when the caller passes no hookCtx
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
   const ctx = config.hookCtx;
   ctx.startTime = Date.now();  // TypeError if hookCtx is undefined
@@ -524,13 +538,16 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 }
 ```
 
+Writing into `config.hookCtx` when it is set works too, but it changes the object the caller passed (a context reused across concurrent calls gets its `startTime` overwritten), so returning a new context is preferred.
+
 #### Hook Not Executing
 
 **Checklist:**
 - Verify hook functions are exported from the configured module
 - Check that `import_into_generated` includes the hooks module
-- Regenerate types with `mix ash.codegen --dev`
+- Regenerate types with `mix ash_typescript.codegen`
 - Ensure hook function names match the configuration exactly
+- For validation hooks, verify that `generate_validation_functions: true` is set
 - For channel hooks: Verify that `generate_phx_channel_rpc_actions: true` is set in config
 
 #### TypeScript Errors with Hook Context
@@ -603,12 +620,12 @@ shape as RPC errors (`AshRpcError`):
 
 ```elixir
 # ❌ Wrong — returns a tuple
-run fn conn, params ->
+run fn _conn, _params ->
   {:ok, "result"}
 end
 
 # ✅ Correct — returns conn
-run fn conn, params ->
+run fn conn, _params ->
   Plug.Conn.send_resp(conn, 200, "OK")
 end
 ```
@@ -659,9 +676,9 @@ config :ash_typescript,
 
 #### Multi-Mount Ambiguity Error
 
-**Cause:** A controller action is mounted at multiple paths without unique `as:` options.
+**Cause:** A controller action is mounted at multiple paths whose scopes don't have unique `as:` options, so two mounts would get the same helper names. One mount without `as:` is fine (`as:` on all but one).
 
-**Solution:** Add `as:` to each scope:
+**Solution:** Give each scope a unique `as:`, or leave it off one of them (that mount keeps the unprefixed names, `authPath`, and the others get prefixed ones, `adminAuthPath`):
 
 ```elixir
 # ❌ Wrong — ambiguous
@@ -691,7 +708,7 @@ end
 # Router: patch "/providers/:provider", SessionController, :update_provider
 
 patch :update_provider do
-  argument :provider, :string  # Must match :provider in the path
+  argument :provider, :string, allow_nil?: false  # in the path at every mount
   argument :enabled, :boolean, allow_nil?: false
   run fn conn, params -> handle_update(conn, params) end
 end
@@ -727,6 +744,21 @@ argument :id, :string, allow_nil?: false
 # ✅ Correct
 argument :id, :string  # allow_nil?: true (default) is correct here
 ```
+
+#### Warning: "Typed controller routes that don't match the router"
+
+**Cause:** Codegen compares each listed route with the configured router and prints one warning listing every mismatch. The router decides the generated code; the DSL verb is the route's declared intent. A line reads either
+
+- "Route :login of MyApp.Session is declared POST but MyAppWeb.Router mounts it as GET at /login: the generated code follows the router. Make them agree." (a `route :x` without a method counts as GET), or
+- "Route :login of MyApp.Session is not mounted by MyAppWeb.Router: its helpers are generated with an empty path ("")."
+
+**Solution:** Change the router entry or the DSL verb so they agree, and mount every listed route in the router.
+
+#### Warning: "No router is configured"
+
+**Cause:** Typed controller routes are generated but `config :ash_typescript, router:` is unset (or names a module that isn't a Phoenix router), so every route helper is generated with an empty path (`""`).
+
+**Solution:** Set `config :ash_typescript, router: MyAppWeb.Router`.
 
 #### Error Handler Not Transforming Errors
 
@@ -776,6 +808,36 @@ end
 **Cause:** Channel payloads are typed maps (Phoenix only pushes JSON objects). A scalar, enum or array payload, an opaque custom type, `:term` or an unconstrained `:map` is rejected when the manifest module compiles.
 
 **Solution:** Use `returns: :map` with `fields` constraints (or a `:struct`, `:keyword` or `:tuple` with `fields`, a TypedStruct, or a NewType of one), and put the value in a field. Fields inside it may be untyped. Resources, unions and recursive types inside the payload are rejected too: see "returns a resource / an embedded resource / a union / a recursive type" under Typed Controller Issues.
+
+#### Error: "No publication with event X found on Mod."
+
+**Cause:** A `publish` in the `typed_channel` block names an event that no `publish` / `publish_all` entry of the resource's `pub_sub` block declares. The channel's verifier reports it as a compile warning (an error under `--warnings-as-errors`), and codegen fails with it.
+
+**Solution:** Add `event: "x"` to the matching publication in the resource's `pub_sub` block, or fix the event name in the channel. See [Compile-Time Verification](../guides/typed-channels.md#compile-time-verification).
+
+#### Error: "Duplicate event names found in typed_channel"
+
+**Cause:** Two resources in one typed channel declare the same event name. Reported like the missing-event error above.
+
+**Solution:** Give each event a name that is unique within the channel.
+
+#### Error: "Payload type name conflict detected across typed channels."
+
+**Cause:** Events in different channels produce the same `<Event>Payload` type name but have different payload types. Codegen fails.
+
+**Solution:** Rename the conflicting events, or make them return the same type. See [Multi-Channel Payload Deduplication](../guides/typed-channels.md#multi-channel-payload-deduplication).
+
+#### Warning: "AshTypescript.TypedChannel is being used in module X without `use Phoenix.Channel`"
+
+**Cause:** The typed channel module isn't a Phoenix channel, so AshTypescript can't inject the payload interception and payloads would reach clients unformatted.
+
+**Solution:** Add `use Phoenix.Channel` and a `join/3` to the module. See [Payload Formatting](../guides/typed-channels.md#payload-formatting).
+
+#### Warning: "An intercept for event ... has not yet been defined"
+
+**Cause:** Phoenix's warning for a hand-written `handle_out/3` clause for a declared event that isn't in your own `intercept/1` list. Phoenix checks the list before AshTypescript merges the typed events in.
+
+**Solution:** Add the event to your own `intercept/1` list too (listing it twice is harmless). See [Payload Formatting](../guides/typed-channels.md#payload-formatting).
 
 #### Warning: "config :ash_typescript, :warn_on_missing_channel_returns is no longer read and is ignored"
 

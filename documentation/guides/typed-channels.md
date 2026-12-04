@@ -146,7 +146,7 @@ defmodule MyAppWeb.UserSocket do
   channel "org:*", MyAppWeb.OrgChannel
 
   @impl true
-  def connect(params, socket, _connect_info) do
+  def connect(_params, socket, _connect_info) do
     {:ok, socket}
   end
 
@@ -378,7 +378,7 @@ The generated payload types use the configured `output_field_formatter` (e.g. `c
 
 Things to know:
 
-- Formatting happens at the websocket boundary only. Elixir-side subscribers of the same PubSub topics (e.g. LiveViews) still receive the raw, untransformed payload.
+- Formatting happens at the websocket boundary only. Elixir-side subscribers of the same PubSub topics (e.g. LiveViews) still receive the broadcast payload as is: the publication's `transform` result, unformatted (snake_case atom keys).
 - Your own `intercept` calls and `handle_out/3` clauses are preserved — the typed events are merged into the intercept list, and no clause is injected for an event you already handle yourself, so your clause owns the push (and you are responsible for formatting that payload).
 - If you do write your own `handle_out/3` for a declared event, add it to your own `intercept/1` list as well. Phoenix checks the intercept list at definition time, before AshTypescript merges the typed events in, so it otherwise prints a spurious "An intercept for event ... has not yet been defined" warning. Listing it twice is harmless — the lists are deduplicated.
 - Each typed map and struct in the payload is sent with its declared fields only, under their client names; other keys are dropped.

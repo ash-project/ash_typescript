@@ -94,7 +94,7 @@ defmodule MyAppWeb.UserSocket do
   channel "ash_typescript_rpc:*", MyAppWeb.AshTypescriptRpcChannel
 
   @impl true
-  def connect(params, socket, _connect_info) do
+  def connect(_params, socket, _connect_info) do
     # AshTypescript assumes that socket.assigns.ash_actor & socket.assigns.ash_tenant are correctly set if needed.
     # This should be done during the socket connection setup, usually by decrypting the auth token sent by the client.
     # See https://hexdocs.pm/phoenix/channels.html#using-token-authentication for more information.
@@ -152,7 +152,7 @@ end
 
 **Important Notes:**
 - Actor, tenant and context are read from `socket.assigns.ash_actor`, `socket.assigns.ash_tenant` and `socket.assigns.ash_context`. Set them during socket connection if your app uses authentication or multitenancy
-- A `tenant` parameter sent with the request overrides `socket.assigns.ash_tenant`, exactly as it does over HTTP. A value that isn't a string or an integer is rejected with `invalid_tenant_type`; any other value is passed to Ash unchecked, so invalid or unauthorized tenants surface as normal Ash/policy errors
+- A `tenant` parameter sent with the request overrides `socket.assigns.ash_tenant`, exactly as it does over HTTP. The server doesn't check it against the socket: a value that isn't a string, an integer or a boolean (an object, an array, a float) is rejected with `invalid_tenant_type`, `null` keeps the socket's tenant, and any other value is passed to Ash, where an invalid or unauthorized tenant surfaces as a normal Ash or policy error (see [Multitenancy](multitenancy.md#channel-based-rpc))
 
 ## Channel Function Features
 
@@ -177,7 +177,7 @@ listTodosChannel({
 // Complex field selection
 getTodoChannel({
   channel: ashTypeScriptRpcChannel,
-  input: { id: "todo-123" },
+  getBy: { id: "todo-123" },
   fields: [
     "id", "title", "description",
     {
@@ -210,7 +210,9 @@ createTodoChannel({
     } else {
       // Handle validation errors, etc.
       result.errors.forEach(error => {
-        console.error(`Error: ${error.message}`);
+        // message is a template; interpolateMessage is the helper from
+        // the Error Handling guide's Message Interpolation section
+        console.error(`Error: ${interpolateMessage(error)}`);
         if (error.fields.length > 0) {
           console.error(`Fields: ${error.fields.join(', ')}`);
         }

@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 
 ## Quick Reference
 
-**Critical**: Declare a manifest module + `config :ash_typescript, manifest: ...`, add the `AshTypescript.Rpc` extension to the domain and `AshTypescript.Resource` to each exposed resource, route `run_endpoint` / `validate_endpoint` to a controller calling `AshRpc.Plug`, run `mix ash_typescript.codegen`
+**Critical**: Declare a manifest module + `config :ash_typescript, manifest: ...`, add the `AshTypescript.Rpc` extension to the domain and `AshTypescript.Resource` to each exposed resource, mount the routes the client calls (`run_endpoint` / `validate_endpoint`, client-side only; default `/rpc/run` / `/rpc/validate`) on a controller calling `AshRpc.Plug`, run `mix ash_typescript.codegen`
 **Runtime**: the server runtime is `AshRpc.*` with `AshTypescript.RpcProfile` (not `AshTypescript.Rpc.run_action`)
 **Authentication**: Use `buildCSRFHeaders()` for Phoenix CSRF protection
 **Controller Routes**: Use `AshTypescript.TypedController` for controller-style actions with `conn` access
@@ -21,20 +21,20 @@ SPDX-License-Identifier: MIT
 | Pattern | Syntax | Example |
 |---------|--------|---------|
 | **Domain Setup** | `use Ash.Domain, extensions: [AshTypescript.Rpc]` | Required extension |
-| **RPC Action** | `rpc_action :name, :action_type` | `rpc_action :list_todos, :read` |
+| **RPC Action** | `rpc_action :name, :action_name` | `rpc_action :list_todos, :read` |
 | **Basic Call** | `functionName({ fields: [...] })` | `listTodos({ fields: ["id", "title"] })` |
 | **Field Selection** | `["field1", {"nested": ["field2"]}]` | Relationships in objects |
 | **Union Fields** | `{ unionField: ["member1", {"member2": [...]}] }` | Selective union member access |
 | **Union Input** | `input: { field: { memberName: value } }` | Wrapped format required (exactly one member key) |
 | **Calculation (no args)** | `{ calc: ["field1", ...] }` | Simple nested syntax |
-| **Calculation (with args)** | `{ calc: { args: {...}, fields: [...] } }` | Args + fields object |
+| **Calculation (with args)** | `{ calc: { args: {...}, fields: [...] } }`, or `{ calc: { args: {...} } }` for a scalar result | Args + fields object |
 | **Filter Syntax** | `{ field: { eq: value } }` | Always use operator objects |
 | **Sort** | `"-field"` or `["-field1", "field2"]` | `-`/`+`/`--`/`++` prefixes; array for multi-field |
 | **CSRF Headers** | `headers: buildCSRFHeaders()` | Phoenix CSRF protection |
 | **Input Args** | `input: { argName: value }` | Action arguments |
 | **Identity (PK)** | `identity: "id-123"` | Primary key lookup |
 | **Identity (Named)** | `identity: { email: "a@b.com" }` | Named identity lookup |
-| **Identities Config** | `identities: [:_primary_key, :email]` | Allowed lookup methods |
+| **Identities Config** | `identities: [:_primary_key, :unique_email]` | Allowed lookup methods (identity names, not fields) |
 | **Actor-Scoped** | `identities: []` | No identity param needed |
 | **Get Action** | `get?: true` or `get_by: [:email]` | Single record lookup |
 | **Not Found** | `not_found_error?: false` | Return null instead of error |
@@ -158,7 +158,8 @@ defmodule MyAppWeb.AshTypescriptRpcController do
   def validate(conn, _params), do: AshRpc.Plug.validate(conn, AshTypescript.RpcProfile)
 end
 
-# Router: the paths are run_endpoint / validate_endpoint (defaults shown).
+# Router: mount them at the paths the client calls (run_endpoint /
+# validate_endpoint, client-side only; defaults shown).
 # Under :browser the client must send buildCSRFHeaders()
 scope "/", MyAppWeb do
   pipe_through :browser
@@ -240,6 +241,7 @@ createTodoChannel({
 ```elixir
 # Resource attributes/calculations
 typescript do
+  type_name "Todo"
   field_names [field_1: "field1", is_active?: "isActive"]
   argument_names [search: [filter_1: "filter1"]]
 end
@@ -330,13 +332,14 @@ end
 
 Without `returns`, a mutation's fetch function resolves to a plain `Response` and a GET route only gets a path helper.
 
-**Modes**: `:full` generates path helpers + fetch functions (+ Zod schemas if enabled). `:paths_only` generates only path helpers.
+**Modes**: `:full`: path helpers, fetch functions and input types. `:paths_only`: no fetch functions or input types. Result types and Zod/Valibot schemas (when enabled) are generated in both.
 
 ### Typed Controller Constraints
 
 - Handlers must return `%Plug.Conn{}` directly — no `{:ok, conn}` wrapping
-- Multi-mount requires unique `as:` options on scopes for disambiguation
+- Multi-mount requires unique `as:` options on scopes for disambiguation (one mount may have none: it keeps the unprefixed names)
 - Not an Ash resource — standalone Spark DSL with colocated arguments
+- The router's verb decides the generated code (fetch function, query string or body); codegen warns when it differs from the DSL method or when the router doesn't mount a route
 - Path param `allow_nil?` must match presence: always present → `false`, sometimes present (multi-mount) → `true`
 - Arguments follow Ash action-argument semantics: `constraints:` are validated at compile time and enforced at runtime — a failure returns 422 without invoking the handler
 - An omitted argument gets its `default`, whatever `allow_nil?` (like a create/update action argument); a sent `null` stays `nil`. An empty string on a non-nilable (`allow_nil?: false`) string argument → 422 `is required`, default or not; on a nilable string argument the handler receives `nil`. Strings are trimmed by default (`trim?`)
@@ -424,7 +427,7 @@ config :ash_typescript,
 The manifest contains:
 - **`files`** — generated file locations with `importPath` (for TS imports, always relative, no `.ts`) and `filename` (format controlled by config)
 - **`actions`** — every RPC action with: `functionName`, `actionType` (read/create/update/destroy/action), `get`, `namespace`, `resource`, `description`, `types` (result, fields, inferResult, input, config, filterInput — only present when applicable), `pagination`, `enableFilter`, `enableSort`, `variants`/`variantNames`, `deprecated`, `see`, `input` (none/optional/required)
-- **`typedControllerRoutes`** — each route with: `functionName`, `method`, `path`, `pathParams`, `mutation`, plus `types` when the route has input arguments
+- **`typedControllerRoutes`** — each route with: `functionName`, `method`, `path`, `pathParams`, `mutation`, plus `types` when the route has an input or result type or schemas
 - **`resources`** — per-resource relationship query capabilities (`pagination`, `filterable`, `sortable`) for nested relationship query options
 - **`version`** — semver string (currently `"1.1"`) for consumer compatibility, and `generatedAt` (date string)
 
@@ -462,8 +465,8 @@ for (const action of manifest.actions) {
 | Typed channel payload unformatted, "is not in the manifest" warning | Add the channel to the manifest module's `typed_channels:` |
 | Codegen warning "not listed in the manifest" | Add the named modules to the manifest module's `typed_controllers:` / `typed_channels:` and recompile |
 | Routes not generated | List the controller in `use AshTypescript.Manifest, typed_controllers: [...]` and set `router:` in config; `routes_output_file:` auto-derives |
-| Multi-mount ambiguity error | Add unique `as:` option to each scope |
-| Path param without matching argument | Add `argument :param, :string` to route |
+| Multi-mount ambiguity error | Add a unique `as:` to each scope, or leave it off one of them |
+| Path param without matching argument | Add `argument :param, :string` to route (with `allow_nil?: false` when it is in the path at every mount) |
 | Path param `allow_nil?` mismatch | Always-present → `false`; sometimes-present → `true` |
 | Route hooks not firing | Check `typed_controller_import_into_generated` + hook names |
 | Typed channel event not found | Event name must match `event:` option on resource's `pub_sub` publication |
@@ -485,7 +488,7 @@ for (const action of manifest.actions) {
 | "a field-less `map` entry is only for an `Ash.Type.NewType` with fields" / "The fields of … come from the type" | Field-less `map` entries only opt NewTypes with fields into an alias; custom types declare their fields, NewTypes don't |
 | "exports `typescript_type/0`: remove it; its TypeScript is generated from its fields or members" | A NewType with fields or over a union can't name its TypeScript, aliased or not: remove the callback (opt into an alias to export a name) |
 | "an MFA `ts_alias` needs an MFA `ts_type`" / "The TypeScript alias `X` of a scalar has more than one body" | One scalar alias name names one TypeScript type: MFA `ts_alias` with an MFA `ts_type`, a name per body |
-| TypedMap field with embedded-resource member rejects string selection | Use nested selection: `{ field: [{ rows: [...] }] }` (composite members require explicit field selection since 0.18) |
+| TypedMap field with embedded-resource member: string selection is a TypeScript error | Use nested selection: `{ field: [{ rows: [...] }] }`. The generated types reject the string form (since 0.18); the runtime still accepts it |
 | Typed channels not generated | List the channel in `use AshTypescript.Manifest, typed_channels: [...]` and set `typed_channels_output_file:` in config |
 
 ## Error Quick Reference

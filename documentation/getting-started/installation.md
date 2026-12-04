@@ -26,16 +26,17 @@ mix igniter.install ash_typescript
 You'll be asked to choose:
 
 1. **Frontend framework** — React, Vue, Svelte, SolidJS, or none
-2. **Bundler** — esbuild (Phoenix default) or Vite
+2. **Bundler** — esbuild (Phoenix default) or Vite (asked only for a framework, and only when `phoenix_vite` is already set up, i.e. `assets/vite.config.mjs` exists)
 3. **Package manager** — npm or Bun (asked only for a framework with esbuild)
 4. **Inertia.js** — optional SSR support (asked only for React, Vue or Svelte with esbuild)
 
-To use Vite, pass `--bundler vite` on the command line (see [Skipping Prompts](#skipping-prompts)): the installer adds the `phoenix_vite` dependency only when the flag is given there. Choosing Vite at the prompt in a project without `phoenix_vite` stops the install with a hint to rerun with the flag.
+To use Vite in a project without `phoenix_vite`, pass `--framework` and `--bundler vite` on the command line (see [Skipping Prompts](#skipping-prompts)): the installer adds the `phoenix_vite` dependency only when both are given there. Without them it uses esbuild without asking, and the closing notice says how to rerun with `--bundler vite`. `--bundler` without a framework stops the install with an error.
 
 The installer sets up everything: dependencies, configuration, RPC controller, routes, and, when you pick a framework, framework entry points and a landing page at `/ash-typescript`.
 
 > **API-only backend?** If your frontend lives in a separate project (e.g., a standalone Next.js or SvelteKit app) and you're only using Phoenix as an API, choose **"None"** when prompted for a framework. The installer will set up the RPC controller and routes without any frontend scaffolding. You can then point your external frontend at the generated TypeScript types — see [Frontend Frameworks](frontend-frameworks.md) for details on meta-framework setups.
 > The framework options are for when you want to serve your frontend pages from the same Phoenix project.
+> The installer mounts the RPC routes in `scope "/"`, which in a generated Phoenix app pipes through `:browser` and so checks the CSRF token. If your frontend doesn't send it (for example with token auth), move the routes under an `:api` scope, as in [Configuration Pattern](frontend-frameworks.md#configuration-pattern).
 
 ### Skipping Prompts
 
@@ -63,7 +64,7 @@ mix igniter.install ash_typescript --yes
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `--framework` | `react`, `vue`, `svelte`, `solid` | prompted | Frontend framework |
-| `--bundler` | `esbuild`, `vite` | prompted with a framework (`esbuild` with `--yes`) | Asset bundler |
+| `--bundler` | `esbuild`, `vite` | prompted with a framework when `assets/vite.config.mjs` exists, else `esbuild` (also with `--yes`) | Asset bundler. Needs a framework (an error otherwise); `vite` adds `phoenix_vite` only together with `--framework` |
 | `--bun` | flag | prompted with a framework and esbuild (npm otherwise, and with `--yes`) | Use Bun instead of npm |
 | `--inertia` | flag | prompted where it applies (off with `--yes`) | Add Inertia.js SSR. Needs a framework other than `solid` and the esbuild bundler; with no framework, `--framework solid` or `--bundler vite` the installer reports an error |
 | `--yes` | flag | | Skip prompts, use defaults |
@@ -218,6 +219,7 @@ end
 config :ash_typescript,
   manifest: MyApp.AshTypescriptManifest,
   output_file: "assets/js/ash_rpc.ts",
+  # The URLs the generated client posts to (client-side only: they don't mount routes)
   run_endpoint: "/rpc/run",
   validate_endpoint: "/rpc/validate",
   output_field_formatter: :camel_case,
@@ -245,8 +247,8 @@ Types can also be regenerated automatically in development: add `AshPhoenix.Plug
 source, the request params (as the client sends them) and options, and return
 the client-formatted response map: `%{"success" => true, "data" => ...}` or
 `%{"success" => false, "errors" => [...]}`. They never return tuples, and an
-exception raised while handling the request is logged and returned as an
-`unknown_error` failure response.
+exception raised while handling the request is logged and returned as a
+generic failure response (`unknown_error` for a plain exception).
 
 The source supplies the actor, tenant and Ash context:
 

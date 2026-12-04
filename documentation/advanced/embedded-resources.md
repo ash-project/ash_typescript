@@ -29,7 +29,7 @@ const todo = await getTodo({
     "id", "title",
     { metadata: ["category", "priorityScore", "tags", "customFields"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -79,7 +79,7 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -97,17 +97,23 @@ const todo = await getTodo({
     "id",
     { comments: ["text", "createdAt", { author: ["name"] }] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
-// Result
-type Todo = {
+```
+
+For this selection, with the `comments` attribute and the `Comment` attributes
+nullable (the default), a record is typed like this (an illustration, not a
+generated type):
+
+```typescript
+type SelectedTodo = {
   id: string;
   comments: Array<{
-    text: string;
-    createdAt: string;
-    author: { name: string };
-  }>;
+    text: string | null;
+    createdAt: string | null;
+    author: { name: string | null } | null;
+  }> | null;
 };
 ```
 

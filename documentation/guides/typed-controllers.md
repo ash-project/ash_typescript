@@ -169,7 +169,7 @@ export function loginPath(): string {
 
 export type LoginInput = {
   magicLinkToken: string;
-  rememberMe?: boolean | null;
+  rememberMe?: boolean | null | undefined;
 };
 
 export async function login(
@@ -247,7 +247,7 @@ end
 | Option | Type | Required | Default | Description |
 |--------|------|----------|---------|-------------|
 | name | atom | Yes | — | Controller action name (positional arg) |
-| `method` | atom | No | `:get` | HTTP method: `:get`, `:post`, `:patch`, `:put`, `:delete`. Implicit with verb shortcuts. |
+| `method` | atom | No | `:get` | HTTP method: `:get`, `:post`, `:patch`, `:put`, `:delete`. Implicit with verb shortcuts. For a mounted route the generated code follows the router's verb; codegen warns when it differs from this one (a `route :x` without a method counts as `:get`) |
 | `run` | fn/2 or module | Yes | — | Handler function or module |
 | `description` | string | No | — | JSDoc description in generated TypeScript |
 | `deprecated` | boolean or string | No | — | Mark as deprecated in TypeScript (`true` for default message, string for custom) |
@@ -425,7 +425,7 @@ end
 ```
 
 ```typescript
-export function searchPath(query: { q: string; page?: number | null; tags?: Array<string> | null }): string {
+export function searchPath(query: { q: string; page?: number | null | undefined; tags?: Array<string> | null | undefined }): string {
   const base = "/search";
   const searchParams = new URLSearchParams();
   searchParams.set("q", String(query.q));
@@ -455,7 +455,7 @@ end
 ```typescript
 export type LoginInput = {
   code: string;
-  rememberMe?: boolean | null;
+  rememberMe?: boolean | null | undefined;
 };
 
 export async function login(
@@ -519,7 +519,7 @@ Generated TypeScript:
 ```typescript
 export function membersPath(
   path: { orgSlug: string },
-  query?: { role?: string | null; page?: number | null }
+  query?: { role?: string | null | undefined; page?: number | null | undefined }
 ): string {
   const base = `/organizations/${encodeURIComponent(path.orgSlug)}/members`;
   const searchParams = new URLSearchParams();
@@ -552,7 +552,7 @@ Generated TypeScript:
 ```typescript
 export type UpdateProviderInput = {
   enabled: boolean;
-  displayName?: string | null;
+  displayName?: string | null | undefined;
 };
 
 export async function updateProvider(
@@ -577,6 +577,7 @@ body, using the same type and constraints syntax as an Ash generic action:
 ```elixir
 post :login do
   argument :code, :string, allow_nil?: false
+  argument :remember_me, :boolean
 
   returns :map
 
@@ -603,7 +604,10 @@ export async function login(
 
 Fetch functions of routes declaring `returns` send `Accept: application/json`, since
 the route is declared to respond with JSON. Headers you pass in `config.headers`
-take precedence, so you can still override it per request.
+take precedence, so you can still override it per request. Mount these routes in a
+pipeline that accepts JSON (`plug :accepts, ["html", "json"]`, or an `:api` scope):
+under the stock `:browser` pipeline's `plug :accepts, ["html"]`, as in the
+[Quick Start](#2-add-routes-to-your-phoenix-router), the request is refused with a 406.
 
 `TypedControllerResponse<T>` is a `Response` whose `json()` is typed as `T` once
 you have checked `ok`. Failed responses (validation errors, server errors, or any
@@ -714,7 +718,7 @@ parameters plus `config`, and builds the URL by calling the helper:
 
 ```typescript
 export async function search(
-  query: { q: string; page?: number | null },
+  query: { q: string; page?: number | null | undefined },
   config?: TypedControllerConfig,
 ): Promise<TypedControllerResponse<SearchResult>> {
   return executeTypedControllerRequest(searchPath(query), "GET", "search", undefined, config, { Accept: "application/json" });
@@ -733,8 +737,8 @@ still exported, so you can type the body when fetching a path helper's URL yours
 Generated functions follow this parameter order:
 
 1. **`path`** (if route has path params): `path: { param: Type }`
-2. **`input`** (if route has non-path arguments): `input: InputType`
-3. **`config`** (always optional): `config?: TypedControllerConfig`
+2. **`input`** for a mutation route with non-path arguments (`input: <Route>Input`), or **`query`** for a GET route (an inline object, optional when no argument is required)
+3. **`config`** (always optional, fetch functions only): `config?: TypedControllerConfig`
 
 ## Multi-Mount Routes
 
@@ -764,7 +768,7 @@ export function appAuthPath(): string { return "/app/auth"; }
 export async function appLogin(input: AppLoginInput, config?: TypedControllerConfig): Promise<Response> { ... }
 ```
 
-If routes are mounted at multiple paths without unique `as:` options, codegen will raise an error with instructions to add them.
+If a route is mounted at multiple paths without unique `as:` options (`as:` on all of them, or on all but one), codegen fails with an error that says to add them. A mount without `as:` gets the unprefixed names (`loginPath`, next to `adminLoginPath`).
 
 ## Base Path
 
@@ -827,6 +831,8 @@ config :ash_typescript,
 ```
 
 This generates path helpers for all routes, skipping input types and fetch functions. The result types of routes with `returns`, and the Zod/Valibot schemas of route arguments, are still generated. Useful when you handle mutations via a different client library or directly with `fetch`.
+
+The [lifecycle hook](#lifecycle-hooks) settings apply only in `:full` mode, since only fetch functions call hooks. The [custom imports](#custom-imports) (`typed_controller_import_into_generated` and `import_into_generated`) are added to the routes file in both modes.
 
 ## Namespaces
 
@@ -937,7 +943,7 @@ export async function beforeRequest(
 }
 ```
 
-**afterRequest** — called after the HTTP request completes:
+**afterRequest** — called after the HTTP request completes, with the `Response` (the routes file doesn't parse the body, so there is no parsed result as in the RPC hooks):
 
 ```typescript
 export async function afterRequest(
@@ -949,6 +955,8 @@ export async function afterRequest(
   console.log(`[${actionName}] status: ${response.status}`);
 }
 ```
+
+`actionName` is the route's name under `output_field_formatter` (`"updateProvider"` for `:update_provider`), without a scope prefix, so it is the same at every mount of a multi-mount route (`adminLogin` and `appLogin` both pass `"login"`). GET fetch functions of routes with `returns` call the hooks too.
 
 ### Hook Context
 
@@ -965,7 +973,7 @@ await login(
 
 ## Custom Imports
 
-Use `typed_controller_import_into_generated` to add custom TypeScript imports to the generated routes file. This is typically used alongside lifecycle hooks:
+Use `typed_controller_import_into_generated` to add custom TypeScript imports to the generated routes file. This is typically used alongside lifecycle hooks. The routes file also imports every `import_into_generated` entry (the modules custom types' `ts_type`s refer to), deduplicated by `import_name` (a `typed_controller_import_into_generated` entry wins). Both lists are imported in `:full` and `:paths_only` mode:
 
 ```elixir
 config :ash_typescript,
@@ -989,7 +997,7 @@ When `generate_zod_schemas: true` is configured, every route with non-path argum
 ```typescript
 export type LoginInput = {
   code: string;
-  rememberMe?: boolean | null;
+  rememberMe?: boolean | null | undefined;
 };
 
 export const loginZodSchema = z.object({
@@ -1090,7 +1098,7 @@ When enabled, 500 responses include the real exception message (or the inspected
 | `enable_controller_namespace_files` | boolean | `false` | Generate separate files for namespaced routes |
 | `controller_namespace_output_dir` | string or nil | `nil` | Directory for namespace files (defaults to `routes_output_file` dir) |
 
-Route generation covers the controllers listed in the manifest module's `typed_controllers:` option (not a config key; see [Quick Start](#3-configure-code-generation)). `router` is needed for path introspection: without it (or for a route the router doesn't mount), the route's helpers are still generated, with an empty path (`""`, also when a base path is set), and no error. `routes_output_file` auto-derives as `ash_routes.ts` in the `output_file` directory (`assets/js/ash_routes.ts` when `output_file` is unset too).
+Route generation covers the controllers listed in the manifest module's `typed_controllers:` option (not a config key; see [Quick Start](#3-configure-code-generation)). `router` is needed for path introspection: without it (or for a route the router doesn't mount), the route's helpers are still generated, with an empty path (`""`, also when a base path is set), and no error. Codegen warns about each route the router doesn't mount, and once when no `router` is configured. It also warns about a route the router mounts with another verb than the DSL declares. `routes_output_file` auto-derives as `ash_routes.ts` in the `output_file` directory (`assets/js/ash_routes.ts` when `output_file` is unset too).
 
 Route helpers are part of AshTypescript's multi-file output architecture — shared types and Zod/Valibot schemas are generated into separate files that both RPC and controller code import from. Without RPC output (no `output_file`), the shared types file holds only the aliases the routes use (`UUID`, `Decimal`, the aliases of custom types and NewTypes), and isn't written when they use none; the Zod/Valibot files hold the route schemas and the custom-type schemas that reach no resource or embedded resource, no resource schemas. See [Configuration Reference — Multi-File Output](../reference/configuration.md#multi-file-output) for the full file layout.
 
@@ -1114,6 +1122,7 @@ Controls how path parameters are represented in all generated TypeScript functio
   ```typescript
   export function showItemPath(newParam: string): string {
     return `/items/${encodeURIComponent(newParam)}`;
+  }
   ```
   Positional parameter names aren't part of the API, so callers don't change. Under `:object` the key stays `path: { new: string }`.
 

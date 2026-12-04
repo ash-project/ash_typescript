@@ -6,7 +6,7 @@ defmodule AshTypescript.Manifest.Route do
   @moduledoc """
   A typed controller route as stored under `manifest.custom.ash_typescript.routes`,
   keyed by `{source_module, name}`. `controller_module` is the generated
-  Phoenix controller (`typed_controller_module_name!/1`), which codegen
+  Phoenix controller (`AshTypescript.TypedController.Info.typed_controller_module_name!/1`), which codegen
   uses to join router entries. `client_input_names` resolves query and
   body keys, and `path_input_names` resolves router path segment names.
   """

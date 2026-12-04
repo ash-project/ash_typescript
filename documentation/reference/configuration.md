@@ -134,7 +134,7 @@ AshTypescript generates multiple TypeScript files, each with a specific responsi
 | Shared types | `types_output_file` | Auto-derived as `ash_types.ts` | Type aliases, resource schemas, filter types, utility types |
 | Shared Zod schemas | `zod_output_file` | Auto-derived as `ash_zod.ts` | Zod schemas for all resources, RPC actions, and typed controller routes (when `generate_zod_schemas: true`) |
 | Shared Valibot schemas | `valibot_output_file` | Auto-derived as `ash_valibot.ts` | Valibot schemas for all resources, RPC actions, and typed controller routes (when `generate_valibot_schemas: true`) |
-| Route helpers | `routes_output_file` | Auto-derived as `ash_routes.ts` (`assets/js/ash_routes.ts` without `output_file`) | Path helpers, typed fetch functions, controller input types (generated when the manifest module lists typed controllers) |
+| Route helpers | `routes_output_file` | Auto-derived as `ash_routes.ts` (`assets/js/ash_routes.ts` without `output_file`) | Path helpers, typed fetch functions, controller input types, result types (`<Route>Result`) and, in `:full` mode, `TypedControllerResponse` (generated when the manifest module lists typed controllers) |
 | Typed channel functions | `typed_channels_output_file` | `nil` (disabled) | Channel factory, subscription helpers, cleanup functions |
 | RPC namespace re-exports | `namespace_output_dir` | Same dir as `output_file` | Per-namespace re-export files (when `enable_namespace_files: true`) |
 | Controller namespace re-exports | `controller_namespace_output_dir` | Same dir as `routes_output_file` | Per-namespace re-export files (when `enable_controller_namespace_files: true`) |
@@ -152,8 +152,8 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `types_output_file` | `string \| nil` | `nil` | Path for shared types file (auto-derives from `output_file` dir as `ash_types.ts`) |
 | `zod_output_file` | `string \| nil` | `nil` | Path for shared Zod schemas file (auto-derives from `output_file` dir as `ash_zod.ts`) |
 | `valibot_output_file` | `string \| nil` | `nil` | Path for shared Valibot schemas file (auto-derives from `output_file` dir as `ash_valibot.ts`) |
-| `run_endpoint` | `string \| {:runtime_expr, string}` | `"/rpc/run"` | Endpoint for executing RPC actions |
-| `validate_endpoint` | `string \| {:runtime_expr, string}` | `"/rpc/validate"` | Endpoint for validating RPC requests |
+| `run_endpoint` | `string \| {:runtime_expr, string}` | `"/rpc/run"` | URL the generated client calls to run RPC actions (client-side only; the server route is wherever your router mounts it) |
+| `validate_endpoint` | `string \| {:runtime_expr, string}` | `"/rpc/validate"` | URL the generated client calls to validate RPC requests (client-side only, like `run_endpoint`) |
 | `output_field_formatter` | `:camel_case \| :pascal_case \| :snake_case \| {module, function} \| {module, function, args}` | `:camel_case` | How field names are formatted for the client, in responses and generated types. Request keys must match these names exactly (compile-time, see [Manifest Module](#manifest-module-required)) |
 | `require_tenant_parameters` | `boolean` | `false` | Make `tenant` a required parameter of the generated functions of multitenant resources (TypeScript only; the server doesn't check it) |
 | `generate_zod_schemas` | `boolean` | `false` | Whether to generate Zod validation schemas |
@@ -165,7 +165,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `generate_validation_functions` | `boolean` | `false` | Whether to generate form validation functions |
 | `generate_phx_channel_rpc_actions` | `boolean` | `false` | Whether to generate Phoenix channel-based RPC functions |
 | `phoenix_import_path` | `string` | `"phoenix"` | Import path for Phoenix library |
-| `import_into_generated` | `list(map)` | `[]` | Imports (`%{import_name: "RpcHooks", file: "assets/js/rpcHooks.ts"}`, `file` relative to the project root) added as `import * as` lines to the types and RPC files, for hook modules and custom types |
+| `import_into_generated` | `list(map)` | `[]` | Imports (`%{import_name: "RpcHooks", file: "assets/js/rpcHooks.ts"}`, `file` relative to the project root) added as `import * as` lines to the types, RPC and routes files, for hook modules and custom types |
 | `zod_import_into_generated` | `list` | `[]` | Extra imports for the generated Zod schema file |
 | `valibot_import_into_generated` | `list` | `[]` | Extra imports for the generated Valibot schema file |
 | `untyped_map_type` | `string` | `"Record<string, any>"` | TypeScript type for untyped maps |
@@ -175,7 +175,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `warn_on_unlisted_typed_modules` | `boolean` | `true` | Warn at codegen about typed controllers/channels not listed in the manifest |
 | `enable_namespace_files` | `boolean` | `false` | Write a re-export file per RPC namespace (see [Namespace Files](../features/developer-experience.md#namespace-files)) |
 | `namespace_output_dir` | `string \| nil` | `nil` | Directory for RPC namespace files (defaults to `output_file` dir) |
-| `typed_channels_output_file` | `string \| nil` | `nil` | Output file for typed channel functions (when `nil`, generation is skipped) |
+| `typed_channels_output_file` | `string \| nil` | `nil` | Output file for typed channel functions (when `nil`, no functions file is written; the channel types still go into `ash_types.ts`) |
 | `router` | `module \| nil` | `nil` | Phoenix router module for path introspection |
 | `routes_output_file` | `string` | Auto-derived as `ash_routes.ts` in the `output_file` dir, or `assets/js/ash_routes.ts` when `output_file` is unset | Output file path for generated route helpers |
 | `typed_controller_mode` | `:full \| :paths_only` | `:full` | Generation mode: `:full` generates path helpers + fetch functions, `:paths_only` no fetch functions or input types (result types and schemas stay) |
@@ -237,7 +237,7 @@ config :ash_typescript, manifest: MyApp.AshTypescriptManifest
 
 By default the module walks `Ash.Info.domains(otp_app)` to find every domain with a `typescript_rpc` block, merges them into one spec, and verifies the RPC configuration at compile time. Editing a resource or domain recompiles the manifest automatically, so incremental codegen never goes stale.
 
-`output_field_formatter` and the global `not_found_error?` are baked into the manifest when it compiles. The manifest tracks them with `Application.compile_env/3`, so editing them in `config/*.exs` recompiles it, but changing them at runtime (`Application.put_env/3`, `config/runtime.exs`) has no effect on the RPC runtime or codegen. To run with another formatter in a test, see [Testing with another formatter](../advanced/field-name-mapping.md#testing-with-another-formatter).
+`output_field_formatter` and the global `not_found_error?` are baked into the manifest when it compiles. The manifest tracks them with `Application.compile_env/3`, so editing them in `config/config.exs` or the environment config files recompiles it. Changing them at runtime has no effect (`Application.put_env/3`), and a different value in `config/runtime.exs` is ignored under Mix and stops a release from booting (Elixir's compile-env check). To run with another formatter in a test, see [Testing with another formatter](../advanced/field-name-mapping.md#testing-with-another-formatter).
 
 There is no input formatter: request keys must be the client names `output_field_formatter` produces (see [Automatic Field Formatting](../advanced/field-name-mapping.md#automatic-field-formatting)). `config :ash_typescript, input_field_formatter: ...` isn't read; compiling the manifest warns while it is set.
 
@@ -371,6 +371,8 @@ config :ash_typescript,
 
 `validate_endpoint` takes the same forms; unset, it stays `"/rpc/validate"`.
 
+Both keys are client-side only: they set the URL the generated client calls, not where the server listens. The server routes are wherever your router mounts them (the installer always writes `/rpc/run` and `/rpc/validate`), so moving them means editing the router too.
+
 ## RPC Resource Warnings
 
 AshTypescript provides compile-time warnings for configuration issues:
@@ -433,7 +435,7 @@ When enabled, `--dev --check` (which `AshPhoenix.Plug.CheckCodegenStatus` passes
 
 ## Typed Channel Configuration
 
-Configure typed channels to generate TypeScript event subscription helpers from Ash PubSub publications. Generation runs for the channels listed in the manifest module's `typed_channels:` option (see [Typed controllers and typed channels](#typed-controllers-and-typed-channels)) when `typed_channels_output_file` is set.
+Configure typed channels to generate TypeScript event subscription helpers from Ash PubSub publications. Code is generated for the channels listed in the manifest module's `typed_channels:` option (see [Typed controllers and typed channels](#typed-controllers-and-typed-channels)). The channel functions file is written when `typed_channels_output_file` is set; the channel types are added to the types file either way.
 
 ```elixir
 config :ash_typescript,
@@ -442,7 +444,7 @@ config :ash_typescript,
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `typed_channels_output_file` | `string \| nil` | `nil` | Output file for channel functions (when `nil`, generation is skipped) |
+| `typed_channels_output_file` | `string \| nil` | `nil` | Output file for channel functions (when `nil`, no functions file is written; the channel types still go into `ash_types.ts`) |
 
 Channel types (branded types, payload aliases, event maps) are appended to the shared types file (`ash_types.ts`), which is generated without `output_file` too (see [Multi-File Output](#multi-file-output)). Channel functions (factory, subscription helpers) go into `typed_channels_output_file` and import their types from `ash_types.ts`.
 

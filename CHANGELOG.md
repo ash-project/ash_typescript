@@ -35,9 +35,9 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
   * a `tenant` request param now overrides the transport tenant on channels as well as HTTP
 
-  * a domain's `error_handler` / `show_raised_errors?` now apply to every error raised for a resolved action, including execution errors in `run_action` and Ash errors that previously skipped them. A handler may now receive error types it never saw before
+  * a domain's `error_handler` / `show_raised_errors?` now apply to the errors of building and running the action (Ash's own errors and exceptions) in both `validate_action` and `run_action`, including execution errors in `run_action` that previously skipped them. A handler may now receive error types it never saw before. Request errors the runtime reports while parsing the request (`action_not_found`, `unknown_input`, field-selection errors, …) and exceptions that escape the action still don't pass through them
 
-  * exceptions raised while handling a request no longer propagate to the caller. They are logged with their stacktrace and returned as an `unknown_error` failure response
+  * exceptions raised while handling a request no longer propagate to the caller. They are logged with their stacktrace and returned as a generic failure response (`unknown_error` for a plain exception)
 
   * removed public functions:
 
@@ -117,7 +117,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * rpc: a sort or filter field name that isn't a client name of the resource now returns `unknown_field`, and an unknown filter operator `unknown_filter_operator`, instead of `unknown_error`
 
-* rpc: each filter operator's value is cast to the field's type, as Ash casts filter values (`"2"` to `2` on an integer field, a date string to a date, an enum value to its atom). A value the type can't cast (a value that isn't in the enum, `"abc"` for an integer, a list or object for a string) now returns `invalid_filter_value` at the operator (`details.expected` "A value of the field's type") instead of a filter that matches nothing. A filter statement that is a boolean (the filter, a list entry, an `and`/`or`/`not` operand) is `invalid_filter`, like a string, number or `null`. The generated filter types already exclude these values, so generated clients only meet the errors with filters built from untyped data (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#filter-values-are-cast-to-the-fields-type))
+* rpc: each filter operator's value is cast to the field's type, as Ash casts filter values (`"2"` to `2` on an integer field, a date string to a date, an enum value to its atom). A value the type can't cast (a value that isn't in the enum, `"abc"` for an integer, a list or object for a string) now returns `invalid_filter_value` at the operator (`details.expected` "A value of the field's type") instead of a filter that matches nothing. A filter statement that is a boolean (the filter, a list entry, an `and`/`or`/`not` operand) is `invalid_filter`, like a string, number or `null`. The generated filter types already exclude these values, so generated clients only meet the errors with filters built from untyped data (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#filter-values-are-cast-to-the-field-s-type))
 
 * rpc: a calculation selected in an aggregate's value, or under a field of a typed map or struct (in a calculation's, attribute's or generic action's value), is now `invalid_field_selection` ("Cannot load calculations of the value of %{fieldType} %{field}") instead of being silently missing from the result (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#calculations-inside-aggregate-and-typed-values-are-errors))
 
@@ -167,11 +167,9 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * typed-controller, typed-channel: route arguments, route `returns` and publication `returns` must be plain data: a resource, embedded resource, union or recursive type is rejected at any depth, through NewTypes and declared custom types, when the manifest compiles. Route results and channel payloads send each typed map's declared fields only, under their client names (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#arguments-and-results-are-plain-data))
 
-* codegen, rpc: `AshMoney.Types.Money`, `AshDoubleEntry.ULID` and the Ltree types are built-in declarations: Money is a map of `currency` and `amount`, selected by sub-field, and its alias is `{currency: string, amount: Decimal}`; the `ULID` and Ltree aliases are exported only when used. `AshUUID.UUID` is not built in: replace a `type_mapping_overrides` entry for it with `scalar AshUUID.UUID, :string` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#money-ulid-ltree-and-ashuuid))
+* codegen, rpc: `AshMoney.Types.Money`, `AshDoubleEntry.ULID` and the Ltree types are built-in declarations: Money is a map of `currency` and `amount`, selected by sub-field, and its alias is `{currency: string, amount: Decimal}`; a used Ltree type exports only the alias it uses (`AshPostgresLtreeFlexible` or `AshPostgresLtreeArray`), not both (`ULID` is unchanged). `AshUUID.UUID` is not built in: replace a `type_mapping_overrides` entry for it with `scalar AshUUID.UUID, :string` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#money-ulid-ltree-and-ashuuid))
 
 * codegen: the `AshTypescript.Codegen.SchemaFormatter` behaviour (implemented by the built-in Zod and Valibot generators, the only ones codegen runs) drops `mapping_overrides/0`, `third_party_types/0`, `ltree_array/0`, `ltree_union/0`, `null_schema/0`, `aggregate_types/0` and `atom_primitives/0` and gains `library/0`, `wrap_lazy/1` and `schema_type/1`. `AshTypescript.ErrorFormatter` is now `AshRpc.ErrorFormatter` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#for-library-and-extension-authors))
-
-* codegen: identity and `getBy` values, and action metadata of typed maps, are typed as plain objects and no longer carry `__type` / `__primitiveFields` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#declared-custom-types-are-exported))
 
 * codegen: a project with typed controllers or typed channels and no `output_file` gets the shared types file (`types_output_file`, by default `assets/js/ash_types.ts`) when the routes or channels file uses a shared name, instead of re-exporting a file that was never generated (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#a-types-file-for-routes-only-projects))
 
@@ -187,19 +185,37 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * docs: internal modules are hidden from the API docs (`@moduledoc false`) and are no longer public API: the codegen modules (`AshTypescript.Codegen` with its generators and helpers, `AshTypescript.Rpc.Codegen` and its submodules, the typed controller and typed channel codegen), `AshTypescript.FieldFormatter`, `AshTypescript.Helpers`, `AshTypescript.TypeSystem.Introspection`, `AshTypescript.CustomTypes`, the manifest's decorator and name checks, and the manifest, resource, typed controller and typed channel transformers and verifiers. Among the codegen modules only `AshTypescript.Codegen.Orchestrator` stays public: generate through it or `mix ash_typescript.codegen`. `AshTypescript.Manifest.run_verifiers/1`, `verify_for_domains/2`, `AshTypescript.RpcMappingSource.typed_query_entrypoint/1` and `AshTypescript.TypedController.RequestHandler.handle/4` are `@doc false` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#for-library-and-extension-authors))
 
-* typed-channel: typed maps and structs nested in a channel payload type, in arrays too, are plain objects like the payload itself; before, they were typed with the `__type` / `__primitiveFields` field-selection markers of RPC output types
+* typed-controller: a sent `null` (or a `""` that casts to `nil`) for a nilable route argument with a `default` now reaches the handler as `nil`; before, it got the default. Only an omitted argument gets the default, and a `null` for an `allow_nil?: false` argument answers 422 `required` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#a-sent-null-no-longer-gets-the-default))
+
+* codegen: `AshRpcError.path` is typed `Array<string | number>` (was `string[]`): the runtime sends array indexes as numbers (`["metadataHistory", 1]`). Code that typed a path as `string[]` needs widening (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#ashrpcerror-path-holds-array-indexes-as-numbers))
+
+* codegen: the unsupported-type check ("Unsupported types found") also covers calculation arguments and tuple elements, so an app with an unmapped type there now gets a compile warning (an error under `--warnings-as-errors`) and a failing codegen (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#unsupported-types-in-calculation-arguments-and-tuples))
 
 ### Features:
 
 * rpc: `allowed_loads` / `denied_loads` accept paths through union members (`content: [text: [:display_text]]`), for union attributes, calculations and aggregates and arrays of unions, checked at compile time and typed in the restricted schema. ash_rpc enforces them by the full path, member included. Unions are typed in their own union shape, with only the restricted members replaced; the old `__members` shape is gone
 
-* codegen: `AshTypescript.with_manifest/2`, a test helper, runs a function with another manifest as the calling process's manifest (for tests that vary the formatter or the typed modules): `AshTypescript.manifest/0`, codegen and typed controllers use it while the function runs
+* codegen: `AshTypescript.with_manifest/2`, a test helper, runs a function with another manifest as the calling process's manifest (for tests that vary the formatter or the typed modules): everything in the calling process that reads the configured manifest uses it while the function runs (`AshTypescript.manifest/0`, codegen, typed controllers, typed channel payload formatting, and RPC requests and typed queries run without `manifest:`)
 
 * codegen: `AshTypescript.Manifest.redecorate/2` re-decorates a manifest with another `output_formatter`, typed controller routes and typed channel publications included, for tests that pass the result with `manifest:` or `AshTypescript.with_manifest/2` (see [Testing with another formatter](documentation/advanced/field-name-mapping.md#testing-with-another-formatter))
+
+* typed-channel: `AshTypescript.Manifest.Custom.typed_channels/1` returns the manifest module's `typed_channels:` list, sorted, including a listed channel none of whose publications was stored
 
 * codegen: types can be exported under a TypeScript alias: `ts_alias` on a `custom_types` `scalar` entry (a string, or an MFA called with each use's constraints) or `map` entry, or a `typescript_type_alias/0` callback on the type. A `map` entry without fields opts an `Ash.Type.NewType` with fields (an `Ash.TypedStruct`, a typed map) into an exported alias with named zod/valibot schemas, and a `map` entry's `field` takes a `client_name` (see [Naming the Type](documentation/advanced/custom-types.md#naming-the-type))
 
 ### Improvements:
+
+* codegen: identity and `getBy` values, and action metadata of typed maps, are typed as plain objects and no longer carry `__type` / `__primitiveFields` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#declared-custom-types-are-exported))
+
+* typed-channel: typed maps and structs nested in a channel payload type, in arrays too, are plain objects like the payload itself; before, they were typed with the `__type` / `__primitiveFields` field-selection markers of RPC output types
+
+* codegen: optional properties of generated input types (action inputs, embedded and struct-argument input types, typed-map input fields, route input types and the route `query` object) are typed `?: T | undefined`, so values parsed by the generated Zod or Valibot schemas can be passed under `exactOptionalPropertyTypes`; `undefined` means omitted on the wire
+
+* codegen: a hook context type (`rpc_action_hook_context_type`, …) types `hookCtx` in the config interfaces only when a hook of its kind is configured, as in the function configs; otherwise `hookCtx` is `Record<string, any>`, so a context type set without its hook no longer needs its module imported
+
+* codegen: on an action with both offset and keyset pagination, the keyset branch of the `page` type takes `count` when the action is countable, and each branch marks the other's keys `never` (`after` / `before` on the offset branch, `offset` on the keyset branch), so mixing them is a TypeScript error
+
+* typed-controller: codegen warns when the router mounts a listed route with another verb than its DSL method (a `route :x` without a method counts as GET), when the router doesn't mount a route (its helpers get an empty path), and, once, when no `router` is configured. The generated code follows the router's verb
 
 * rpc: the `AshRpc.Error` impls for `AshAuthentication.Errors.AuthenticationFailed` and `InvalidToken` ship with `ash_rpc`, which declares `ash_authentication` as an optional dependency; ash_typescript no longer declares it
 
@@ -279,7 +295,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * codegen: typed query filters written as a list (of maps or a keyword list) render as `{ and: [...] }`, operators written as a keyword list as the map form, and a tuple field's value given as an Elixir tuple as the object of its element names (`{ latitude: 1.5, longitude: 2.5 }`); before, each raised "cannot render". A keyword field's value given as a keyword list (`options: %{eq: [priority: 1]}`) raises "cannot render"; write it as a map
 
-* typed-controller: an omitted route argument with a `default` gets the default, whatever `allow_nil?`, like a create/update action argument; it was typed optional but answered 422. A sent `null` (or `""` that casts to `nil`) stays `nil`, and answers 422 `required` on an `allow_nil?: false` argument
+* typed-controller: an omitted route argument with a `default` gets the default, whatever `allow_nil?`, like a create/update action argument; it was typed optional but answered 422
 
 * verifiers: the "references action …, which does not exist on resource …" (rpc_action, typed query) and `field_names` "does not exist on resource …" lines name the resource without an `Elixir.` prefix
 
@@ -293,13 +309,37 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * typed-controller: under `typed_controller_path_params_style: :args`, a path parameter whose client name is a JavaScript reserved word is bound as the name plus `Param` (`showItemPath(newParam: string)` for `/items/:new`); before, the generated function didn't compile
 
-* installer: a fresh install writes the RPC routes with the `/rpc/run` and `/rpc/validate` paths; before, the paths were empty because the endpoint config wasn't set yet
+* installer: the RPC routes are always mounted at `/rpc/run` and `/rpc/validate`, whatever `run_endpoint` / `validate_endpoint` say (those keys only set the URL the generated client calls). Before, the paths were read from that config: a fresh install wrote empty paths because it wasn't set yet, and a `{:runtime_expr, …}` value crashed a rerun
 
 * installer: without `--bun` or `--inertia` (and without `--yes`), the installer asks whether to use Bun (for a framework with esbuild) and, where Inertia applies (a framework other than solid, with esbuild), whether to set it up, as documented; before, both were silently off
 
 * installer: `--inertia` with no framework, with `--framework solid` or with `--bundler vite` stops the install with the error that names the conflict instead of being ignored, and an invalid `--framework` or `--bundler` stops it before anything is set up
 
-* installer: choosing Vite at the bundler prompt in a project without `phoenix_vite` stops the install with a hint to rerun with `--bundler vite`, since the installer only adds `phoenix_vite` when the bundler is given on the command line; before, it went on to update an `assets/vite.config.mjs` nothing had created
+* installer: the bundler is asked for only when `phoenix_vite` is already set up (`assets/vite.config.mjs` exists); otherwise esbuild is used without asking, and the closing notice says how to rerun with `--framework <f> --bundler vite`. Before, Vite could be chosen at the prompt in a project without `phoenix_vite`, and the install went on to update an `assets/vite.config.mjs` nothing had created
+
+* installer: `phoenix_vite` is added only when a supported `--framework` and `--bundler vite` are both given, and `--bundler=vite` counts like `--bundler vite`; `--bundler` without a framework stops the install with "--bundler needs a framework: pass --framework too, or leave --bundler out.". Before, `--bundler vite` alone added `phoenix_vite` and then set up esbuild, and `--bundler=vite` didn't add it
+
+* installer: with an invalid `--framework` and `--bundler vite`, only the framework error is reported; before, a Vite rerun hint repeating the invalid framework came with it
+
+* installer: typing `0` at the framework prompt picks "None"; before, it was rejected as an invalid choice
+
+* rpc: the generated `*Channel` functions (actions and validations) return the push promise, so a throwing `beforeChannelPush` rejects it; before, the push wasn't returned and the error went unhandled
+
+* codegen: the JSON manifest's `files` lists exactly the files codegen wrote; before, it listed `types` (and `typedChannels`) for files that weren't generated
+
+* codegen: a typed channel listed in the manifest module none of whose declared events exist fails codegen with the channel's verifier error ("No publication with event … found on …"); before, codegen generated nothing for it and reported it as not listed in the manifest
+
+* codegen: the Markdown manifest (`manifest_file`) has no `Generated:` date line, so `mix ash_typescript.codegen --check` doesn't fail, and the file doesn't change, on a new day
+
+* rpc: `AshTypescript.run_typed_query/4`'s `typed_query_not_found` error suggests declaring a `typed_query` in a `resource` block of the domain's `typescript_rpc` section and has no stale-client hint; before, it named a nonexistent "typed_queries block"
+
+* typed-controller: invalid routes (path parameters without an argument or with the wrong `allow_nil?`, structured arguments in the URL, ambiguous router mounts) fail `mix ash_typescript.codegen` with a Mix error, and `AshTypescript.Codegen.Orchestrator.generate/2` returns `{:error, message}` for them; before, they raised and the task crashed with a stacktrace
+
+* typed-controller: the missing-argument suggestion adds `allow_nil?: false` for a path parameter present at every mount, and the suggestions render tuple and module types with `inspect/1`; before, they suggested an argument the next check rejected, and a tuple type crashed codegen
+
+* typed-controller: of a route mounted under several scopes, the mount whose scope has no `as:` gets the unprefixed names (`loginPath` next to `adminLoginPath`); before, its names were built from an empty prefix (`_login_path` under `:snake_case`)
+
+* typed-controller: the routes file imports the `import_into_generated` modules (deduplicated by `import_name` with `typed_controller_import_into_generated`, whose entry wins) in `:full` and `:paths_only` mode, so a route whose types use an imported custom type compiles; before, it never imported `import_into_generated`, and under `:paths_only` imported nothing. An `import_name` equal to a name the routes file declares now fails codegen ("… imports names that it also imports from … or declares")
 
 ## [v0.19.3](https://github.com/ash-project/ash_typescript/compare/v0.19.2...v0.19.3) (2026-10-24)
 

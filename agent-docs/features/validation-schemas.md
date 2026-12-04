@@ -30,11 +30,11 @@ __MODULE__`, or resources containing each other; `SchemaCore.recursive_resources
 is lazy and cast to the resource's input type
 (`Helpers.resource_input_type_name/1`, through the formatter's `schema_type/1`):
 `export const TaskNoteZodSchema = z.lazy(() => z.object({...})) as z.ZodType<TaskNoteInputSchema>`,
-`v.lazy` and `v.GenericSchema<...>` in Valibot. A cast, not an annotation: the
-schema's optional fields accept `undefined`, which the input type's don't under
-`exactOptionalPropertyTypes` (`npm run compileGeneratedSchemas` compiles the
-schema files with that flag; plain casts suffice, no `as unknown as`). It has no
-dependencies for the
+`v.lazy` and `v.GenericSchema<...>` in Valibot. A plain cast (no `as unknown
+as`); since optional input properties are typed `T | null | undefined`, the
+schema's output matches the input type under `exactOptionalPropertyTypes`
+(`npm run compileGeneratedSchemas` compiles the schema files with that flag). It
+has no dependencies for the
 sort, so it can reference schemas declared after it, and a schema off the cycle
 that holds it follows it. The schema file imports those input types from the
 types file (`SharedSchemaGenerator`'s `:type_imports`). Other schemas are

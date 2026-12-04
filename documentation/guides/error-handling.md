@@ -47,20 +47,23 @@ export type AshRpcError = {
   vars: Record<string, any>;
   /** List of affected field names (for field-level errors) */
   fields: string[];
-  /** Path to the error location in the data structure */
-  path: string[];
-  /** Optional map with extra details */
+  /** Path to the error location in the data structure (array indexes are numbers) */
+  path: Array<string | number>;
+  /** Optional map with extra details (e.g., suggestions, hints) */
   details?: Record<string, any>;
-  /** Correlation ID, present on internal errors */
+  /** Correlation ID for an error whose details were withheld */
   errorId?: string;
 }
 ```
 
+Array indexes in `path` are numbers: an error on the second item of an `items` input arrives as `path: ["items", 1, "name"]`.
+
 ### Correlation IDs
 
 When an Ash error (such as your own `Splode` error module) has no
-`AshRpc.Error` implementation, the client gets an `internal_error` with the
-details withheld — the full error goes to the server log instead, keyed by a
+`AshRpc.Error` implementation, or an error handler raised while handling an
+error (see [Custom Error Handlers](#custom-error-handlers)), the client gets an
+`internal_error` with the details withheld — the full error goes to the server log instead, keyed by a
 generated UUID. That UUID is sent as `errorId` (and also appears in
 `message`), so you can show it to the user and match their report to the log
 entry:
@@ -93,7 +96,7 @@ implement the protocol for your own error types and set one yourself.
 | `invalid_attribute` | Invalid attribute value |
 | `invalid_argument` | Invalid action argument (e.g. a value that fails to cast) |
 | `forbidden` | Authorization failure |
-| `forbidden_field` | Field-level authorization failure |
+| `forbidden_field` | A field the actor may not use in a filter, sort or expression. A selected field hidden by a field policy is not an error: it comes back as `null` |
 | `invalid_changes` | Invalid changeset |
 | `load_not_allowed` | Requested field not in `allowed_loads` |
 | `load_denied` | Requested field in `denied_loads` |
@@ -104,6 +107,14 @@ implement the protocol for your own error types and set one yourself.
 | `invalid_filter_value` | A filter value the field's type can't cast (`details.expected`), at the operator's path |
 | `invalid_filter` | A filter statement that isn't an object of fields (a boolean, string, number or `null`), at its path |
 | `invalid_field_selection` | A selection the value can't take, such as a calculation selected in an aggregate's value or under a field of a typed map or struct (`vars.fieldType` `"aggregate"` / `"typed value"`, `vars.field`) |
+| `action_not_found` | The request names no RPC action the server knows: usually a stale client, so regenerate it (`details.hint`) |
+| `missing_identity` | An update or destroy call without an `identity` (`details.expectedKeys`) |
+| `missing_required_input` | A `getBy` call without all of its fields (`fields` lists the missing ones) |
+| `get_by_not_supported` | A `getBy` sent to an action that has no `get_by` |
+| `tenant_required` | The resource is multitenant and the request has no tenant |
+| `invalid_page` / `invalid_keyset` | A `page` the action can't take, or a keyset cursor (`after` / `before`) that doesn't decode |
+| `filter_not_supported` / `sort_not_supported` / `pagination_not_supported` | A `filter`, `sort` or `page` the action can't take: disabled with `enable_filter?` / `enable_sort?` (`details.reason: "disabled"`), or not a list read or without pagination (`"unsupported"`); see [Querying Data](querying-data.md) |
+| `invalid_sort` / `unsortable_field` | A `sort` that isn't a string or a list of strings, or a field that can't be sorted on (`vars.field`) |
 | `unknown_metadata_fields` | A `metadataFields` entry that isn't a metadata field the action exposes (misses in `fields`, allowed names in `details.allowedFields`) |
 | `unknown_error` | Unexpected error |
 | `internal_error` | Error details withheld; see `errorId` in the server log |
@@ -117,14 +128,20 @@ the error protocol for `AshAuthentication.Errors.AuthenticationFailed` and
 `AshAuthentication.Errors.InvalidToken` when it is present. Without it those
 exceptions never occur in the first place.
 
+The table isn't complete: the union errors (`requires_field_selection`,
+`invalid_union_input`, `unknown_union_field`) are in
+[Union Types](../advanced/union-types.md). Request errors a stale client can
+cause carry `details.hint`.
+
 ## Basic Error Handling
 
 ```typescript
-import { createTodo } from './ash_rpc';
+import { createTodo, buildCSRFHeaders } from './ash_rpc';
 
 const result = await createTodo({
   fields: ["id", "title"],
-  input: { title: "New Todo" }
+  input: { title: "New Todo" },
+  headers: buildCSRFHeaders()
 });
 
 if (result.success) {
@@ -161,10 +178,10 @@ if (!result.success) {
   const dueDateError = getFieldError(result.errors, "dueDate");
 
   if (titleError) {
-    setFieldError("title", titleError.message);
+    setFieldError("title", interpolateMessage(titleError));
   }
   if (dueDateError) {
-    setFieldError("dueDate", dueDateError.message);
+    setFieldError("dueDate", interpolateMessage(dueDateError));
   }
 }
 ```
@@ -300,7 +317,7 @@ const result = await withRetry(() =>
 
 ## Global Error Handling
 
-For global error handling across all RPC calls, use **[Lifecycle Hooks](../features/lifecycle-hooks.md)** instead of wrapper functions. Configure an `afterRequest` hook once, and it automatically runs after every RPC call:
+For global error handling across all RPC calls, use **[Lifecycle Hooks](../features/lifecycle-hooks.md)** instead of wrapper functions. Configure an `afterRequest` hook once, and it automatically runs after every HTTP RPC action call (`validate*` functions use `rpc_validation_after_request_hook`, channel functions the channel hooks):
 
 ```elixir
 # config/config.exs
@@ -396,8 +413,8 @@ defmodule MyApp.CustomErrorHandler do
   @behaviour AshRpc.ErrorHandler
 
   @impl true
-  def handle_error(error, context) do
-    # context is the request's Ash context map (see below)
+  def handle_error(error, _context) do
+    # the second argument is the request's Ash context map (see below)
     Map.put(error, :short_message, translate(error.short_message))
   end
 
@@ -418,8 +435,9 @@ end
 With `show_raised_errors? true`, every error of that domain's actions that is
 an exception, validation errors included, is sent as the raw exception: `type`
 is the underscored exception name, `message` is `Exception.message/1`, and
-`fields` and `vars` are empty, so field-level handling stops working. Use it
-for debugging only.
+`fields` and `vars` are empty, so field-level handling stops working. Filter
+values the field's type can't cast keep their `invalid_filter_value` error.
+Use it for debugging only.
 
 A resource can also define `handle_rpc_error(error, context)`. It runs first,
 for that resource's actions, with the same arguments as the domain handler;
@@ -436,13 +454,20 @@ defmodule MyApp.Todo do
 end
 ```
 
-The handlers and `show_raised_errors?` apply to the Ash errors and exceptions of
-both `validate_action` and `run_action`, including errors raised while
-executing the Ash action (`forbidden`, `not_found`, ...). The default is
-`AshRpc.DefaultErrorHandler`, which returns errors unchanged. Request errors
-the runtime reports itself (`action_not_found`, `unknown_input`, ...) don't
-pass through the handler, and neither do errors raised before the action is
-resolved, since they belong to no domain.
+The handlers and `show_raised_errors?` apply to the errors of building and
+running the action, in both `validate_action` and `run_action`: Ash's own
+errors and exceptions (`forbidden`, `not_found`, ...). The default is
+`AshRpc.DefaultErrorHandler`, which returns errors unchanged. They don't see
+the errors the runtime reports while parsing the request (`action_not_found`,
+`unknown_input`, field-selection errors, ...), nor an exception that escapes
+the action and is caught by the runtime (logged, and returned as a generic
+error).
+
+A handler that raises (or throws) fails closed: the error it was handling is
+logged with a generated error ID and replaced by an `internal_error` carrying
+that `errorId` (see [Correlation IDs](#correlation-ids)), never sent
+unredacted. A bug in a domain's handler therefore turns that domain's errors
+into `internal_error`s.
 
 The `context` argument is the request's Ash context map: the
 `Ash.PlugHelpers` context on a conn, the `ash_context` assign on a socket, or
@@ -488,7 +513,7 @@ createTodoChannel({
 });
 ```
 
-`AshRpc.Channel` replies `{:ok, result}` to `run` and `validate`, so application errors arrive in `resultHandler`. A dropped connection, or a channel whose join hasn't completed, gets no reply, so it reaches `timeoutHandler`, not `errorHandler`. On a channel whose `join()` was never called, Phoenix's `push` throws, which surfaces as an unhandled promise rejection and calls none of the handlers, so join the channel before calling a channel function.
+`AshRpc.Channel` replies `{:ok, result}` to `run` and `validate`, so application errors arrive in `resultHandler`. A dropped connection, or a channel whose join hasn't completed, gets no reply, so it reaches `timeoutHandler`, not `errorHandler`. On a channel whose `join()` was never called, Phoenix's `push` throws: the promise the channel function returns rejects and none of the handlers is called, so join the channel before calling a channel function (and `await` the call or add a `.catch` where that can happen).
 
 ## Best Practices
 

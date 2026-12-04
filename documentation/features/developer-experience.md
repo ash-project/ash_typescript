@@ -273,8 +273,6 @@ config :ash_typescript,
 ```markdown
 # RPC Action Manifest
 
-Generated: 2025-01-15
-
 ## Namespace: todos
 
 ### Todo
@@ -325,10 +323,10 @@ config :ash_typescript,
 |-----|---------|
 | `version` | Manifest format version (`"1.1"`, semver); check it to detect format changes |
 | `generatedAt` | Date of generation (kept as is when nothing else in the manifest changed) |
-| `files` | The output files, each `{ filename, importPath }`: `types` always (even when, without `output_file`, the types file isn't written), `rpc` with `output_file`, `zod` / `valibot` when enabled, `routes` with typed controller routes, `typedChannels` with `typed_channels_output_file`. `filename` follows `json_manifest_filename_format`; `importPath` is always relative to the manifest, without `.ts` |
+| `files` | The files codegen wrote, each `{ filename, importPath }`, under the keys `rpc`, `types`, `zod`, `valibot`, `routes` and `typedChannels`. An output codegen skipped isn't listed, even when its path is configured (no `types` when there are no types to share, no `typedChannels` without listed channels). `filename` follows `json_manifest_filename_format`; `importPath` is always relative to the manifest, without `.ts` |
 | `resources` | Per resource type name, its many-cardinality relationships with `pagination`, `filterable` and `sortable` (for nested relationship query options) |
 | `actions` | One entry per rpc_action, sorted by resource and name |
-| `typedControllerRoutes` | One entry per typed controller route: `functionName`, `method`, `mutation`, `path`, `pathParams`, and `types` when the route has an input or result type or schemas |
+| `typedControllerRoutes` | One entry per typed controller route: `functionName` (the fetch function, or the path helper when the route has none), `method`, `mutation`, `path`, `pathParams` (the router's segment names as written, `org_slug`; the generated `path` object uses their client names, `orgSlug`), and `types` when the route has an input or result type or schemas |
 
 An action entry:
 

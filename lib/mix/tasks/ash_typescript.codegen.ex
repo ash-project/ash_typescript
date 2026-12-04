@@ -8,9 +8,9 @@ defmodule Mix.Tasks.AshTypescript.Codegen do
   helpers, typed channel helpers and the Markdown/JSON manifests, as configured.
 
   Output file locations are controlled by configuration (`output_file` and
-  friends) — see the Configuration Reference. `--output` overrides the
-  `output_file` config for a single run. Only files whose content changed are
-  written.
+  friends) — see the [configuration reference](configuration.md). `--output`
+  overrides the `output_file` config for a single run. Only files whose content
+  changed are written.
 
   Usage:
 
@@ -137,7 +137,7 @@ defmodule Mix.Tasks.AshTypescript.Codegen do
           end)
 
         files
-        |> Map.merge(manifest_files(otp_app))
+        |> Map.merge(manifest_files(otp_app, Map.keys(files)))
         |> handle_files(opts)
 
       {:error, error_message} ->
@@ -218,13 +218,16 @@ defmodule Mix.Tasks.AshTypescript.Codegen do
   # The Markdown and JSON manifests are generated artifacts like any other, so
   # they join the same changed-file map — otherwise `--check` would pass with a
   # stale manifest and `--dry-run` would not preview it.
-  defp manifest_files(otp_app) do
+  defp manifest_files(otp_app, generated_paths) do
     %{}
     |> put_manifest(AshTypescript.Rpc.manifest_file(), fn _path ->
       ManifestGenerator.generate_manifest()
     end)
     |> put_manifest(AshTypescript.Rpc.json_manifest_file(), fn path ->
-      stabilize_generated_at(path, JsonManifestGenerator.generate_json_manifest(otp_app))
+      stabilize_generated_at(
+        path,
+        JsonManifestGenerator.generate_json_manifest(otp_app, generated_paths)
+      )
     end)
   end
 

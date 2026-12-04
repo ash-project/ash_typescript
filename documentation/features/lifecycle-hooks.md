@@ -376,14 +376,8 @@ export interface ActionHookContext {
 }
 
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
-  const ctx = config.hookCtx;
-
-  // Store request start time in context for afterRequest hook
-  if (ctx) {
-    ctx.startTime = Date.now();
-  }
-
-  return config;
+  // Store request start time in a new context for the afterRequest hook
+  return { ...config, hookCtx: { ...config.hookCtx, startTime: Date.now() } };
 }
 ```
 
@@ -565,7 +559,7 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 
 This ensures that per-request customizations always override hook defaults.
 
-Typed controller route functions have their own hooks (see [Typed Controllers](../guides/typed-controllers.md#lifecycle-hooks)) with the opposite rule: a route request uses only the config the hook returns for `headers`, `fetchOptions` and `customFetch`, so a route hook that doesn't spread the caller's config drops the caller's values.
+Typed controller route functions have their own hooks (see [Typed Controllers](../guides/typed-controllers.md#lifecycle-hooks)). Their `actionName` is the route name under `output_field_formatter` (`"updateProvider"`), and their `afterRequest` receives `(actionName, response, config)`, without a parsed result. They also follow the opposite rule: a route request uses only the config the hook returns for `headers`, `fetchOptions` and `customFetch`, so a route hook that doesn't spread the caller's config drops the caller's values.
 
 ### Exception Handling
 
@@ -983,18 +977,16 @@ export async function beforeChannelPush(
 ): Promise<ActionChannelConfig> {
   const ctx = config.hookCtx;
 
-  // Setup timing
-  if (ctx?.trackPerformance && ctx) {
-    ctx.startTime = Date.now();
-  }
-
   console.log(`[Channel] Pushing to channel:`, {
     action: actionName,
     correlationId: ctx?.correlationId,
     timestamp: new Date().toISOString()
   });
 
-  return config;
+  // Setup timing in a new context
+  return ctx?.trackPerformance
+    ? { ...config, hookCtx: { ...ctx, startTime: Date.now() } }
+    : config;
 }
 ```
 
@@ -1173,7 +1165,7 @@ export async function beforeChannelPush(
 
 ### Channel Exception Handling
 
-Channel functions don't return or await the push, so an error thrown in `beforeChannelPush` or `afterChannelResponse` doesn't reach the caller: it becomes an unhandled promise rejection, and after a throw in `afterChannelResponse` the result, error or timeout handler isn't called. Catch errors inside the hook:
+Channel functions return a promise that settles once the message is pushed, so an error thrown in `beforeChannelPush` rejects it: `await` the call (or add a `.catch`) to handle it. `afterChannelResponse` runs later, inside the reply callback, so a throw there doesn't reach the caller: it becomes an unhandled promise rejection, and the result, error or timeout handler isn't called. Catch errors inside that hook:
 
 ```typescript
 export async function afterChannelResponse(

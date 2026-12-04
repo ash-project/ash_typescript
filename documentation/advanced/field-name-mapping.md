@@ -256,7 +256,7 @@ actions, typed queries, routes and typed channels, and type aliases. Under a cus
 name is reported as the formatter's: `- key :has_more → "has-more" (formatted), not
 an identifier: the output_field_formatter turns it into "has-more": change the
 formatter`. See
-[Troubleshooting](../reference/troubleshooting.md#error-invalid-generated-names-found).
+[Troubleshooting](../reference/troubleshooting.md#invalid-generated-names).
 
 On a read action, a metadata client name equal to a public resource field's
 client name fails the manifest with `AshRpc.Manifest.NameCollisionError`.

@@ -298,7 +298,7 @@ Typed controllers are validated at compile time with these constraints:
 
 Path parameters are also validated at codegen time:
 
-- Every `:param` in the router path must have a matching DSL argument (missing arguments produce a clear error with suggested fixes)
+- Every `:param` in the router path must have a matching DSL argument (missing arguments produce a clear error with suggested fixes; the suggested argument has `allow_nil?: false` when the param is in every mount's path, and types are rendered with `inspect/1`)
 - **Always-present path params** must have `allow_nil?: false`
 - **Sometimes-present path params** (multi-mount) must have `allow_nil?: true`
 
@@ -309,6 +309,8 @@ See [Path Param `allow_nil?` Validation](#path-param-allow_nil-validation) for d
 ### How It Works
 
 The `RouterIntrospector` reads `Router.__routes__/0` at codegen time to discover actual URL paths for each controller action. It matches routes by controller module and action name.
+
+The router's verb and path win: a mounted route's info takes the router entry's verb, and every codegen decision (fetch function or not, query string vs body, JSON manifest `method`) reads it. The DSL verb is declared intent. `TypedController.Codegen.route_warnings/2` builds one warning, printed once per codegen run by the Orchestrator to stderr: a line for a route the router mounts with another verb than the DSL (a `route :x` without a method counts as `:get`), a line for a route the router doesn't mount (helpers with an empty path), or a single line when no `router` is configured (or it isn't a Phoenix router). There is no config switch. Route validation errors are thrown as `{:error, msg}` (not raised), so `mix ash_typescript.codegen` reports them as a Mix error without a stacktrace.
 
 ### Single Mount
 
@@ -341,7 +343,7 @@ The introspector generates one function per mount with scope prefix:
 - `adminAuthPath()` → `"/admin/auth"`
 - `appAuthPath()` → `"/app/auth"`
 
-**Disambiguation requirement**: Multi-mount scopes must have unique `as:` options. The introspector raises a clear error if it cannot disambiguate.
+**Disambiguation requirement**: Multi-mount scopes need unique `as:` options, or `as:` on all but one of them (that mount gets the unprefixed names, `loginPath` next to `adminLoginPath`). Only mounts that would get the same names are ambiguous; the introspector throws `{:error, msg}` for them, which codegen reports as a Mix error.
 
 ### Path Parameter Extraction
 
@@ -368,7 +370,7 @@ export function providerPagePath(path: { provider: string }): string {
 When GET routes have arguments (excluding path parameters), arguments become typed query parameters using `URLSearchParams`:
 
 ```typescript
-export function searchPath(query: { q: string; page?: number | null; tags?: Array<string> | null }): string {
+export function searchPath(query: { q: string; page?: number | null | undefined; tags?: Array<string> | null | undefined }): string {
   const base = "/search";
   const searchParams = new URLSearchParams();
   searchParams.set("q", String(query.q));
@@ -391,7 +393,7 @@ POST/PATCH/PUT/DELETE routes generate async functions with typed inputs. In `:fu
 ```typescript
 export type LoginInput = {
   code: string;
-  rememberMe?: boolean | null;
+  rememberMe?: boolean | null | undefined;
 };
 
 export async function login(
@@ -411,7 +413,7 @@ When a mutation route has both path parameters and action arguments:
 ```typescript
 export type UpdateProviderInput = {
   enabled: boolean;
-  displayName?: string | null;
+  displayName?: string | null | undefined;
 };
 
 export async function updateProvider(
@@ -622,9 +624,9 @@ This is useful when mutations are handled via a different client library or dire
 
 ## TypescriptStatic Code Generation
 
-The `TypescriptStatic` module generates boilerplate TypeScript code included once at the top of the routes file (only in `:full` mode):
+The `TypescriptStatic` module generates boilerplate TypeScript code included once at the top of the routes file:
 
-1. **Import statements** — Zod import (only when `generate_zod_schemas: true` **and** `:skip_zod` is not set; in the default split-file mode route schemas live in `ash_zod.ts`, so the routes file gets no Zod import) and custom imports from `typed_controller_import_into_generated`
+1. **Import statements** — no Zod import (route schemas live in `ash_zod.ts`). The custom imports are built by `TypescriptStatic.generate_imports/1` and emitted in both `:full` and `:paths_only` mode: `import_into_generated` and `typed_controller_import_into_generated`, deduplicated by `import_name` (the typed-controller entry wins). The rest of this list is `:full` only
 2. **Hook context type** — `TypedControllerHookContext` type alias (if hooks are enabled)
 3. **`TypedControllerConfig` interface** — Configuration object for requests (headers, fetchOptions, customFetch, hookCtx)
 4. **`executeTypedControllerRequest` helper** — Centralizes request execution with hook integration (before/after hooks, custom fetch, header merging)
@@ -827,6 +829,8 @@ The `Orchestrator` coordinates all file generation (types, Zod, Valibot, RPC, ro
 - **Single-mount router** (`ControllerResourceTestRouter`): Standard route matching
 - **Multi-mount router** (`ControllerResourceMultiMountRouter`): Scope prefix generation with `as:` options
 - **Ambiguous router** (`ControllerResourceAmbiguousRouter`): Error case — multi-mount without `as:` disambiguation
+- **Single-`as:` router** (`ControllerResourceSingleAsRouter`): multi-mount with `as:` on one mount only (the other gets unprefixed names)
+- **Mismatch router** (`ControllerResourceMismatchRouter`): a route mounted with another verb than the DSL declares (route warnings)
 - **Allow nil always-present router** (`AllowNilAlwaysPresentErrorRouter`): Error case — path param always present but `allow_nil?: true`
 - **Allow nil sometimes-present router** (`AllowNilSometimesPresentErrorRouter`): Error case — path param sometimes present but `allow_nil?: false`
 
@@ -842,11 +846,11 @@ cd test/ts && npm run compileGenerated            # Verify TS compilation
 
 | Error | Cause | Solution |
 |-------|-------|----------|
-| Path shows as `nil` | Router not configured or action not in router | Configure `router:` in config and add routes to Phoenix router |
-| Multi-mount ambiguity error | Same controller at multiple scopes without `as:` | Add unique `as:` option to each scope |
+| Path is `""` and codegen warns ("No router is configured" / "is not mounted by") | Router not configured, or action not in the router | Configure `router:` in config and add routes to the Phoenix router |
+| Multi-mount ambiguity error | Same controller at multiple scopes that give the same helper names | Add a unique `as:` to each scope, or leave it off one of them |
 | 500 error from controller | Handler doesn't return `%Plug.Conn{}` | Ensure handler returns `%Plug.Conn{}` directly |
 | 500 "is not in the AshTypescript manifest", routes missing from codegen, or codegen warning "not listed in the manifest" | Controller not in the manifest module's `typed_controllers:` | Add it: `use AshTypescript.Manifest, ..., typed_controllers: [MyApp.Session]` |
-| Path param without matching argument | Router path has `:param` but no DSL argument | Add `argument :param, :string` to the route definition |
+| Path param without matching argument | Router path has `:param` but no DSL argument | Add `argument :param, :string` to the route definition (with `allow_nil?: false` when it is in the path at every mount) |
 | "Invalid generated names found." (manifest compile) naming a route | A route name with `_1` or `?`, a generated name that isn't an identifier, a reserved fetch function name (`:delete`), or an argument or `returns` field name that isn't an identifier once formatted | Do what the line says: rename the route, argument or field, or change `zod_schema_name` / `valibot_schema_name` |
 | `allow_nil?: true` on always-present path param | Path param always provided by router | Set `allow_nil?: false` on the argument |
 | `allow_nil?: false` on sometimes-present path param | Path param only at some mounts | Set `allow_nil?: true` (default) on the argument |

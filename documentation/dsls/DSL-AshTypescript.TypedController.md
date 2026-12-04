@@ -28,7 +28,7 @@ Three syntaxes are supported for defining routes:
 
         # Verb shortcut (preferred)
         post :login do
-          run fn conn, params -> Plug.Conn.send_resp(conn, 200, "OK") end
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
           argument :code, :string, allow_nil?: false
           argument :remember_me, :boolean
         end
@@ -104,8 +104,8 @@ the `AshTypescript.TypedController.Route` behaviour. Handlers receive
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-route-name){: #typed_controller-route-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
-| [`method`](#typed_controller-route-method){: #typed_controller-route-method } | `:get \| :post \| :patch \| :put \| :delete` | `:get` | The HTTP method. Defaults to :get. |
+| [`name`](#typed_controller-route-name){: #typed_controller-route-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`method`](#typed_controller-route-method){: #typed_controller-route-method } | `:get \| :post \| :patch \| :put \| :delete` | `:get` | The HTTP method the route is meant for. Defaults to :get. The router's verb wins: the generated code uses the verb the router mounts the action with, and codegen warns when the two differ. |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -168,7 +168,7 @@ get name
 ```
 
 
-Define a GET route. Shorthand for `route :name, :get`.
+Define a GET route. Shorthand for `route :name, :get`. For a mounted route, the router's verb decides the generated code; codegen warns when it differs.
 
 ### Nested DSLs
  * [argument](#typed_controller-get-argument)
@@ -180,7 +180,7 @@ Define a GET route. Shorthand for `route :name, :get`.
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-get-name){: #typed_controller-get-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-get-name){: #typed_controller-get-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -243,7 +243,7 @@ post name
 ```
 
 
-Define a POST route. Shorthand for `route :name, :post`.
+Define a POST route. Shorthand for `route :name, :post`. For a mounted route, the router's verb decides the generated code; codegen warns when it differs.
 
 ### Nested DSLs
  * [argument](#typed_controller-post-argument)
@@ -255,7 +255,7 @@ Define a POST route. Shorthand for `route :name, :post`.
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-post-name){: #typed_controller-post-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-post-name){: #typed_controller-post-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -318,7 +318,7 @@ patch name
 ```
 
 
-Define a PATCH route. Shorthand for `route :name, :patch`.
+Define a PATCH route. Shorthand for `route :name, :patch`. For a mounted route, the router's verb decides the generated code; codegen warns when it differs.
 
 ### Nested DSLs
  * [argument](#typed_controller-patch-argument)
@@ -330,7 +330,7 @@ Define a PATCH route. Shorthand for `route :name, :patch`.
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-patch-name){: #typed_controller-patch-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-patch-name){: #typed_controller-patch-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -393,7 +393,7 @@ put name
 ```
 
 
-Define a PUT route. Shorthand for `route :name, :put`.
+Define a PUT route. Shorthand for `route :name, :put`. For a mounted route, the router's verb decides the generated code; codegen warns when it differs.
 
 ### Nested DSLs
  * [argument](#typed_controller-put-argument)
@@ -405,7 +405,7 @@ Define a PUT route. Shorthand for `route :name, :put`.
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-put-name){: #typed_controller-put-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-put-name){: #typed_controller-put-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -468,7 +468,7 @@ delete name
 ```
 
 
-Define a DELETE route. Shorthand for `route :name, :delete`.
+Define a DELETE route. Shorthand for `route :name, :delete`. For a mounted route, the router's verb decides the generated code; codegen warns when it differs.
 
 ### Nested DSLs
  * [argument](#typed_controller-delete-argument)
@@ -480,7 +480,7 @@ Define a DELETE route. Shorthand for `route :name, :delete`.
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-delete-name){: #typed_controller-delete-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-delete-name){: #typed_controller-delete-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |

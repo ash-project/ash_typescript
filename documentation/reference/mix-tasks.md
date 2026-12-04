@@ -39,7 +39,7 @@ The installer performs the following tasks:
 
 2. **Configuration**
    - Configures AshTypescript settings in `config/config.exs`
-   - Sets default output paths and RPC endpoints
+   - Sets default output paths and the RPC endpoint URLs the generated client calls (`run_endpoint`, `validate_endpoint`)
 
 3. **Manifest Module** (required since 0.18)
    - Creates the app-wide manifest module (`lib/my_app/ash_typescript_manifest.ex` with `use AshTypescript.Manifest, otp_app: :my_app`)
@@ -51,7 +51,7 @@ The installer performs the following tasks:
 
 5. **Phoenix Router**
    - Adds RPC routes to your Phoenix router
-   - Configures `/rpc/run` and `/rpc/validate` endpoints
+   - Mounts them at `/rpc/run` and `/rpc/validate`, whatever `run_endpoint` / `validate_endpoint` say (those keys are client-side only)
 
 6. **Frontend Setup** (with `--framework`)
    - Sets up a complete TypeScript environment for the chosen framework
@@ -64,7 +64,7 @@ The installer performs the following tasks:
 | Option | Description |
 |--------|-------------|
 | `--framework` | Frontend framework to set up: `react`, `vue`, `svelte`, or `solid` (prompts interactively when omitted) |
-| `--bundler` | Bundler to use: `esbuild` (default) or `vite`. For Vite, pass `--bundler vite` on the command line: that is what adds the `phoenix_vite` dependency |
+| `--bundler` | Bundler to use: `esbuild` (default) or `vite`. Needs a framework (without one the installer reports an error). Asked for only when `phoenix_vite` is already set up (`assets/vite.config.mjs`); otherwise esbuild is used and the closing notice says how to rerun with `--bundler vite`. `--framework` with `--bundler vite` on the command line adds the `phoenix_vite` dependency |
 | `--bun` | Use Bun instead of npm for package management (when omitted, asked only for a framework with esbuild) |
 | `--inertia` | Install with Inertia.js support for SSR. Needs a framework other than `solid` and the `esbuild` bundler; with no framework, with `solid` or with `--bundler vite`, the installer reports an error and stops. When omitted, the installer asks only where Inertia applies |
 | `--yes` | Skip the prompts and use the defaults: no framework, esbuild, npm, no Inertia |
@@ -198,6 +198,7 @@ When run, this task generates:
    - Path helpers for all routes
    - Typed async fetch functions for mutation routes and for GET routes that declare `returns`
    - Input types from route arguments
+   - Result types (`<Route>Result`) for routes that declare `returns`, and the `TypedControllerResponse` type in `:full` mode
    - See [Typed Controllers](../guides/typed-controllers.md) for details
 
 9. **Typed Channel Helpers** (when `typed_channels_output_file` is set and the manifest module lists typed channels)
@@ -264,7 +265,7 @@ mix test.codegen
 Add to your `mix.exs`:
 
 ```elixir
-# In your project/0 function, add preferred_envs to cli/0:
+# In mix.exs, add a cli/0 function with preferred_envs:
 def cli do
   [
     preferred_envs: [

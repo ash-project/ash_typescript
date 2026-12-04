@@ -467,8 +467,6 @@ The manifest includes:
 ```markdown
 # RPC Action Manifest
 
-Generated: 2025-01-15
-
 ## Namespace: todos
 
 ### Todo

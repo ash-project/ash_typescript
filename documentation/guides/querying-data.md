@@ -191,7 +191,7 @@ When disabled:
 // With enable_sort?: false
 const rankedTodos = await listRankedTodos({
   fields: ["id", "title", "rank"],
-  filter: { status: { eq: "active" } },  // Still available
+  filter: { status: { eq: "pending" } }, // Still available
   page: { limit: 20 }                    // Still available
   // sort: "-rank"                       // Not available in types
 });

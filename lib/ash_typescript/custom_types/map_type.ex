@@ -17,7 +17,8 @@ defmodule AshTypescript.CustomTypes.MapType do
   as `apply(m, f, [constraints | a])` that returns one.
 
   `ts_alias` is the exported TypeScript alias (default: the type's
-  `typescript_type_alias/0`, else the joined module name,
+  `typescript_type_alias/0`, else a built-in name (`Money` for
+  `AshMoney.Types.Money`), else the joined module name,
   `SomeLib.Coordinates` → `SomeLibCoordinates`). The named zod / valibot schemas
   are the alias followed by the configured schema suffix; a replacement gets
   none.

@@ -211,7 +211,7 @@ defmodule AshTypescript.Rpc do
       identities: [
         type: {:list, :atom},
         doc:
-          "List of identities that can be used to look up records for update/destroy actions. Use `:_primary_key` for the primary key, or identity names like `:email`. Defaults to `[:_primary_key]`. Use `[]` for actor-scoped actions that don't need a lookup key.",
+          "List of identities that can be used to look up records for update/destroy actions. Use `:_primary_key` for the primary key, or identity names (the names in the resource's `identities` block, e.g. `:unique_email`). Defaults to `[:_primary_key]`. Use `[]` for actor-scoped actions that don't need a lookup key.",
         default: [:_primary_key]
       ],
       enable_filter?: [
@@ -293,7 +293,8 @@ defmodule AshTypescript.Rpc do
       show_raised_errors?: [
         type: :boolean,
         default: false,
-        doc: "Whether to show detailed information for raised exceptions."
+        doc:
+          "Send every error of this domain's actions as the raw exception (underscored exception name as `type`, `Exception.message/1`, empty `fields` and `vars`), validation errors included. Filter values the field's type can't cast keep their `invalid_filter_value` error. For debugging only."
       ],
       namespace: [
         type: :string,

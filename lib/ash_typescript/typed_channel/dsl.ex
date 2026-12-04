@@ -9,7 +9,8 @@ defmodule AshTypescript.TypedChannel.Dsl do
   Declares which Ash PubSub publications a channel intercepts. For each declared
   event, AshTypescript reads the publication's `returns` type and generates a
   typed TypeScript payload type. An event map and typed subscription helper are
-  also generated for the channel.
+  also generated for the channel. List the module in the manifest module's
+  `typed_channels:` option (see `AshTypescript.TypedChannel`).
 
   The module must also be a Phoenix channel (`use Phoenix.Channel`) — the
   declared events are automatically intercepted so their payloads can be
@@ -30,7 +31,7 @@ defmodule AshTypescript.TypedChannel.Dsl do
         use AshTypescript.TypedChannel
 
         @impl true
-        def join("org_admin:" <> org_id, _payload, socket) do
+        def join("org_admin:" <> _org_id, _payload, socket) do
           {:ok, socket}
         end
 
