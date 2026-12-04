@@ -14,6 +14,7 @@ defmodule AshTypescript.Test.ControllerResourceTestRouter do
     get("/auth/providers/:provider", AshTypescript.Test.SessionController, :provider_page)
     get("/items/:new", AshTypescript.Test.SessionController, :item_page)
     get("/search", AshTypescript.Test.SessionController, :search)
+    get("/score", AshTypescript.Test.SessionController, :score_lookup)
     post("/auth/login", AshTypescript.Test.SessionController, :login)
     post("/auth/logout", AshTypescript.Test.SessionController, :logout)
     patch("/auth/providers/:provider", AshTypescript.Test.SessionController, :update_provider)

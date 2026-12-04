@@ -11,7 +11,9 @@ defmodule AshTypescript.Test.ControllerResourceMultiMountRouter do
   scope "/admin", as: :admin do
     get("/auth", AshTypescript.Test.SessionController, :auth)
     get("/auth/providers/:provider", AshTypescript.Test.SessionController, :provider_page)
+    get("/items/:new", AshTypescript.Test.SessionController, :item_page)
     get("/search", AshTypescript.Test.SessionController, :search)
+    get("/score", AshTypescript.Test.SessionController, :score_lookup)
     get("/profile/:user_id", AshTypescript.Test.SessionController, :profile)
     post("/auth/login", AshTypescript.Test.SessionController, :login)
     post("/auth/logout", AshTypescript.Test.SessionController, :logout)
@@ -28,7 +30,9 @@ defmodule AshTypescript.Test.ControllerResourceMultiMountRouter do
   scope "/app", as: :app do
     get("/auth", AshTypescript.Test.SessionController, :auth)
     get("/auth/providers/:provider", AshTypescript.Test.SessionController, :provider_page)
+    get("/items/:new", AshTypescript.Test.SessionController, :item_page)
     get("/search", AshTypescript.Test.SessionController, :search)
+    get("/score", AshTypescript.Test.SessionController, :score_lookup)
     get("/profile", AshTypescript.Test.SessionController, :profile)
     post("/auth/login", AshTypescript.Test.SessionController, :login)
     post("/auth/logout", AshTypescript.Test.SessionController, :logout)

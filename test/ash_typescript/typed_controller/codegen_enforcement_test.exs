@@ -190,14 +190,14 @@ defmodule AshTypescript.TypedController.CodegenEnforcementTest do
         typed_channels: []
       )
 
-    error =
-      assert_raise RuntimeError, fn ->
-        AshTypescript.with_manifest(manifest, fn ->
-          CodegenTestHelper.generate_controller_content(router: router)
-        end)
-      end
+    assert {:error, message} =
+             catch_throw(
+               AshTypescript.with_manifest(manifest, fn ->
+                 CodegenTestHelper.generate_controller_content(router: router)
+               end)
+             )
 
-    Exception.message(error)
+    message
   end
 
   defp url_sentence(route, args),
@@ -238,7 +238,8 @@ defmodule AshTypescript.TypedController.CodegenEnforcementTest do
           CodegenTestHelper.generate_controller_content(router: nil)
         end)
 
-      assert typescript =~ "export function taggedPath(query?: { tags?: Array<string> | null })"
+      assert typescript =~
+               "export function taggedPath(query?: { tags?: Array<string> | null | undefined })"
     end
 
     test "codegen fails for a GET route with a map query argument" do
@@ -248,12 +249,9 @@ defmodule AshTypescript.TypedController.CodegenEnforcementTest do
           typed_channels: []
         )
 
-      error =
-        assert_raise RuntimeError, fn ->
-          CodegenTestHelper.generate_files(:ash_typescript, manifest: manifest)
-        end
+      assert {:error, message} =
+               CodegenTestHelper.generate_files(:ash_typescript, manifest: manifest)
 
-      message = Exception.message(error)
       assert message =~ "Route :search sends the arguments :range in its URL"
       refute message =~ ":tags"
       refute message =~ ":save_range"
@@ -315,7 +313,7 @@ defmodule AshTypescript.TypedController.CodegenEnforcementTest do
     } do
       assert routes =~
                "export type SaveSettingsInput = {\n" <>
-                 "  settings: {enabled: boolean, level1?: number | null};\n"
+                 "  settings: {enabled: boolean, level1?: number | null | undefined};\n"
 
       assert routes =~
                "export type SaveSettingsResult = {enabled: boolean, level1: number | null};"

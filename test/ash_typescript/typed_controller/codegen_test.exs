@@ -15,6 +15,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
     AshTypescript.Test.TestHelpers.restore_application_env_on_exit([
       :generate_valibot_schemas,
       :generate_zod_schemas,
+      :router,
       :typed_controller_after_request_hook,
       :typed_controller_before_request_hook,
       :typed_controller_hook_context_type,
@@ -22,6 +23,11 @@ defmodule AshTypescript.TypedController.CodegenTest do
       :typed_controller_mode,
       :typed_controller_path_params_style
     ])
+  end
+
+  defp route_error(fun) do
+    assert {:error, message} = catch_throw(fun.())
+    message
   end
 
   setup_all do
@@ -62,7 +68,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
       assert String.contains?(
                typescript,
                "export async function adminProfile(path: { userId: string }, " <>
-                 "query?: { bio?: string | null }, config?: TypedControllerConfig): " <>
+                 "query?: { bio?: string | null | undefined }, config?: TypedControllerConfig): " <>
                  "Promise<TypedControllerResponse<AdminProfileResult>> {\n" <>
                  "  return executeTypedControllerRequest(adminProfilePath(path, query), "
              )
@@ -96,13 +102,204 @@ defmodule AshTypescript.TypedController.CodegenTest do
     end
   end
 
+  describe "multi-mount with as: on one mount" do
+    test "names the other mount's helpers without a prefix" do
+      typescript =
+        CodegenTestHelper.generate_controller_content(
+          router: AshTypescript.Test.ControllerResourceSingleAsRouter
+        )
+
+      assert typescript =~ "export function loginPath("
+      assert typescript =~ "export async function login("
+      assert typescript =~ "export type LoginInput = {"
+      assert typescript =~ "export function adminLoginPath("
+      assert typescript =~ "export async function adminLogin("
+      assert typescript =~ "export type AdminLoginInput = {"
+      refute typescript =~ ~r/(function|type) _/
+    end
+
+    test "names the other mount's helpers without a prefix under the snake_case formatter" do
+      manifest =
+        AshTypescript.Manifest.redecorate(AshTypescript.manifest(), output_formatter: :snake_case)
+
+      typescript =
+        AshTypescript.with_manifest(manifest, fn ->
+          CodegenTestHelper.generate_controller_content(
+            router: AshTypescript.Test.ControllerResourceSingleAsRouter
+          )
+        end)
+
+      assert typescript =~ "export function login_path("
+      assert typescript =~ "export async function login("
+      assert typescript =~ "export function admin_login_path("
+      refute typescript =~ ~r/function _/
+    end
+  end
+
+  describe "route warnings" do
+    alias AshTypescript.TypedController.Codegen
+    alias AshTypescript.TypedController.Codegen.RouteConfigCollector
+
+    @mismatch_router AshTypescript.Test.ControllerResourceMismatchRouter
+
+    defp route_warnings(router) do
+      router
+      |> Codegen.resolve_route_infos(RouteConfigCollector.manifest_routes_config())
+      |> Codegen.route_warnings(router)
+    end
+
+    test "warns when the router mounts a route with another verb" do
+      warnings = route_warnings(@mismatch_router)
+
+      assert warnings =~ "⚠️  Typed controller routes that don't match the router:\n\n"
+
+      assert warnings =~
+               "   • Route :login of AshTypescript.Test.Session is declared POST but " <>
+                 "AshTypescript.Test.ControllerResourceMismatchRouter mounts it as GET at " <>
+                 "/auth/login: the generated code follows the router. Make them agree.\n"
+    end
+
+    test "a defaulted route :x mounted with post warns" do
+      assert route_warnings(@mismatch_router) =~
+               "   • Route :profile of AshTypescript.Test.Session is declared GET but " <>
+                 "AshTypescript.Test.ControllerResourceMismatchRouter mounts it as POST at " <>
+                 "/profile: the generated code follows the router. Make them agree.\n"
+    end
+
+    test "warns for a route the router doesn't mount" do
+      assert route_warnings(@mismatch_router) =~
+               "   • Route :auth of AshTypescript.Test.Session is not mounted by " <>
+                 "AshTypescript.Test.ControllerResourceMismatchRouter: its helpers are " <>
+                 ~s{generated with an empty path ("").\n}
+    end
+
+    test "a multi-mounted route that agrees with the DSL doesn't warn" do
+      warnings = route_warnings(AshTypescript.Test.ControllerResourceSingleAsRouter)
+
+      refute warnings =~ "Route :login"
+      assert warnings =~ "Route :auth of AshTypescript.Test.Session is not mounted"
+    end
+
+    test "one warning when no router is configured" do
+      expected =
+        "⚠️  No router is configured (config :ash_typescript, router: MyAppWeb.Router), " <>
+          ~s{so every typed controller route helper is generated with an empty path ("").}
+
+      assert route_warnings(nil) == expected
+      # A module that isn't a Phoenix router counts as no router
+      assert route_warnings(AshTypescript.Test.Session) == expected
+    end
+
+    test "no warning when router and DSL agree" do
+      assert route_warnings(AshTypescript.Test.ControllerResourceTestRouter) == nil
+      assert route_warnings(AshTypescript.Test.ControllerResourceMultiMountRouter) == nil
+    end
+
+    test "no warning without typed controller routes" do
+      assert Codegen.route_warnings([], nil) == nil
+    end
+
+    test "codegen prints the route warnings to stderr" do
+      Application.put_env(:ash_typescript, :router, @mismatch_router)
+
+      stderr =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert {:ok, _files} = AshTypescript.Codegen.Orchestrator.generate(:ash_typescript)
+        end)
+
+      assert stderr =~ "⚠️  Typed controller routes that don't match the router:\n"
+      assert stderr =~ "Route :login of AshTypescript.Test.Session is declared POST"
+    after
+      Application.put_env(
+        :ash_typescript,
+        :router,
+        AshTypescript.Test.ControllerResourceTestRouter
+      )
+    end
+  end
+
+  describe "custom imports" do
+    @custom_types_import ~s{import * as CustomTypes from "./customTypes";}
+    @route_hooks_import ~s{import * as RouteHooks from "./routeHooks";}
+
+    defp routes_file(env) do
+      originals =
+        Map.new(env, fn {key, _} -> {key, Application.fetch_env(:ash_typescript, key)} end)
+
+      Enum.each(env, fn {key, value} -> Application.put_env(:ash_typescript, key, value) end)
+
+      try do
+        CodegenTestHelper.generate_controller_content(
+          router: AshTypescript.Test.ControllerResourceTestRouter,
+          output_file: "test/ts/generated_routes.ts"
+        )
+      after
+        Enum.each(originals, fn
+          {key, {:ok, value}} -> Application.put_env(:ash_typescript, key, value)
+          {key, :error} -> Application.delete_env(:ash_typescript, key)
+        end)
+      end
+    end
+
+    test "the routes file imports import_into_generated modules" do
+      typescript = routes_file([])
+
+      assert typescript =~ @custom_types_import
+      assert typescript =~ @route_hooks_import
+
+      assert typescript =~
+               "export function scoreLookupPath(query?: { score?: CustomTypes.PriorityScore | null | undefined })"
+    end
+
+    test "a paths_only routes file imports them too" do
+      typescript = routes_file(typed_controller_mode: :paths_only)
+
+      assert typescript =~ @custom_types_import
+      assert typescript =~ @route_hooks_import
+      assert typescript =~ "export type ScoreLookupResult = {score: CustomTypes.PriorityScore};"
+    end
+
+    test "an import_into_generated name the routes file declares fails codegen" do
+      original = Application.get_env(:ash_typescript, :import_into_generated)
+
+      Application.put_env(
+        :ash_typescript,
+        :import_into_generated,
+        original ++ [%{import_name: "LoginResult", file: "./test/ts/customTypes.ts"}]
+      )
+
+      try do
+        assert {:error, message} = CodegenTestHelper.generate_files()
+
+        assert message =~
+                 "#{AshTypescript.routes_output_file()} imports names that it also imports " <>
+                   "from #{AshTypescript.types_output_file()} or declares:\n" <>
+                   ~s{  - LoginResult (imported from "./customTypes")}
+      after
+        Application.put_env(:ash_typescript, :import_into_generated, original)
+      end
+    end
+
+    test "an import named in both lists is imported once, from the typed controller entry" do
+      typescript =
+        routes_file(
+          typed_controller_import_into_generated: [
+            %{import_name: "CustomTypes", file: "./test/ts/routeTypes.ts"}
+          ]
+        )
+
+      assert typescript =~ ~s{import * as CustomTypes from "./routeTypes";}
+      refute typescript =~ @custom_types_import
+    end
+  end
+
   describe "ambiguous mount error" do
     test "raises when router has duplicate mounts without as: options" do
-      assert_raise RuntimeError, ~r/don't have unique `as:` options/, fn ->
-        CodegenTestHelper.generate_controller_content(
-          router: AshTypescript.Test.ControllerResourceAmbiguousRouter
-        )
-      end
+      assert route_error(fn ->
+               CodegenTestHelper.generate_controller_content(
+                 router: AshTypescript.Test.ControllerResourceAmbiguousRouter
+               )
+             end) =~ ~r/don't have unique `as:` options/
     end
   end
 
@@ -122,7 +319,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
     } do
       assert String.contains?(typescript, "export function providerPagePath(")
       assert String.contains?(typescript, "path: { provider: string }")
-      assert String.contains?(typescript, "query?: { tab?: string | null }")
+      assert String.contains?(typescript, "query?: { tab?: string | null | undefined }")
     end
 
     test "GET path helper with path params uses path object in URL template", %{
@@ -162,7 +359,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
 
       assert String.contains?(
                typescript,
-               "query: { q: string; page?: number | null; tags?: Array<string> | null }"
+               "query: { q: string; page?: number | null | undefined; tags?: Array<string> | null | undefined }"
              )
     end
 
@@ -211,7 +408,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
     test "generates typed input type for login action", %{typescript: typescript} do
       assert String.contains?(typescript, "export type LoginInput = {")
       assert String.contains?(typescript, "code: string;")
-      assert String.contains?(typescript, "rememberMe?: boolean | null;")
+      assert String.contains?(typescript, "rememberMe?: boolean | null | undefined;")
     end
 
     test "generates async function for login with input param", %{typescript: typescript} do
@@ -330,8 +527,8 @@ defmodule AshTypescript.TypedController.CodegenTest do
     } do
       assert String.contains?(
                typescript,
-               "export async function search(query: { q: string; page?: number | null; " <>
-                 "tags?: Array<string> | null }, config?: TypedControllerConfig): " <>
+               "export async function search(query: { q: string; page?: number | null | undefined; " <>
+                 "tags?: Array<string> | null | undefined }, config?: TypedControllerConfig): " <>
                  "Promise<TypedControllerResponse<SearchResult>> {\n" <>
                  ~s[  return executeTypedControllerRequest(searchPath(query), "GET", "search", ] <>
                  ~s[undefined, config, { Accept: "application/json" });]
@@ -340,8 +537,8 @@ defmodule AshTypescript.TypedController.CodegenTest do
       # All-optional query args keep the query parameter optional
       assert String.contains?(
                typescript,
-               "export async function profile(query?: { userId?: string | null; " <>
-                 "bio?: string | null }, config?: TypedControllerConfig): " <>
+               "export async function profile(query?: { userId?: string | null | undefined; " <>
+                 "bio?: string | null | undefined }, config?: TypedControllerConfig): " <>
                  "Promise<TypedControllerResponse<ProfileResult>> {"
              )
 
@@ -412,9 +609,9 @@ defmodule AshTypescript.TypedController.CodegenTest do
         scope_prefix: nil
       }
 
-      assert_raise RuntimeError, ~r/don't have matching DSL arguments/, fn ->
-        AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
-      end
+      assert route_error(fn ->
+               AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
+             end) =~ ~r/don't have matching DSL arguments/
     end
   end
 
@@ -462,9 +659,9 @@ defmodule AshTypescript.TypedController.CodegenTest do
           path_params: [:id]
         )
 
-      assert_raise RuntimeError, ~r/allow_nil\?: true.*can never be nil/s, fn ->
-        AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
-      end
+      assert route_error(fn ->
+               AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
+             end) =~ ~r/allow_nil\?: true.*can never be nil/s
     end
 
     test "raises when multi-mount path param is present at ALL mounts with allow_nil?: true" do
@@ -477,9 +674,12 @@ defmodule AshTypescript.TypedController.CodegenTest do
       mount1 = make_route_info([path: "/admin/items/:id", source_module: MyApp.Item] ++ base_opts)
       mount2 = make_route_info([path: "/app/items/:id", source_module: MyApp.Item] ++ base_opts)
 
-      assert_raise RuntimeError, ~r/allow_nil\?: true.*can never be nil/s, fn ->
-        AshTypescript.TypedController.Codegen.validate_path_param_arguments!([mount1, mount2])
-      end
+      assert route_error(fn ->
+               AshTypescript.TypedController.Codegen.validate_path_param_arguments!([
+                 mount1,
+                 mount2
+               ])
+             end) =~ ~r/allow_nil\?: true.*can never be nil/s
     end
 
     test "does not raise when multi-mount path param is only at SOME mounts with allow_nil?: true" do
@@ -530,9 +730,9 @@ defmodule AshTypescript.TypedController.CodegenTest do
           path_params: [:id]
         )
 
-      assert_raise RuntimeError, ~r/allow_nil\?: false/, fn ->
-        AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
-      end
+      assert route_error(fn ->
+               AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
+             end) =~ ~r/allow_nil\?: false/
     end
 
     test "raises when multi-mount path param at SOME mounts has allow_nil?: false" do
@@ -556,32 +756,128 @@ defmodule AshTypescript.TypedController.CodegenTest do
           source_module: MyApp.Item
         )
 
-      assert_raise RuntimeError, ~r/allow_nil\?: false.*will be nil at others/s, fn ->
-        AshTypescript.TypedController.Codegen.validate_path_param_arguments!([
-          mount_with_param,
-          mount_without_param
-        ])
-      end
+      assert route_error(fn ->
+               AshTypescript.TypedController.Codegen.validate_path_param_arguments!([
+                 mount_with_param,
+                 mount_without_param
+               ])
+             end) =~ ~r/allow_nil\?: false.*will be nil at others/s
+    end
+  end
+
+  describe "path param error suggestions" do
+    test "a missing path argument present at every mount suggests allow_nil?: false" do
+      admin = make_route_info(name: :show, path: "/admin/items/:id", path_params: [:id])
+      app = make_route_info(name: :show, path: "/app/items/:id", path_params: [:id])
+
+      message =
+        route_error(fn ->
+          AshTypescript.TypedController.Codegen.validate_path_param_arguments!([admin, app])
+        end)
+
+      assert message =~
+               ~s{Route :show has path "/admin/items/:id" with path parameters :id that } <>
+                 "don't have matching DSL arguments."
+
+      assert message =~ "route :show do\n    argument :id, :string, allow_nil?: false\nend\n"
+      refute message =~ "It is also mounted at"
+    end
+
+    test "a missing path argument present at some mounts suggests a nilable argument" do
+      with_param = make_route_info(name: :show, path: "/items/:id", path_params: [:id])
+      without_param = make_route_info(name: :show, path: "/items", path_params: [])
+
+      message =
+        route_error(fn ->
+          AshTypescript.TypedController.Codegen.validate_path_param_arguments!([
+            with_param,
+            without_param
+          ])
+        end)
+
+      assert message =~ ~s{Route :show has path "/items/:id" with path parameters :id }
+      assert message =~ "route :show do\n    argument :id, :string\nend\n"
+    end
+
+    test "mounts missing different path arguments are each named with their own" do
+      a = make_route_info(name: :show, path: "/a/:x", path_params: [:x])
+      b = make_route_info(name: :show, path: "/b/:y", path_params: [:y])
+
+      message =
+        route_error(fn ->
+          AshTypescript.TypedController.Codegen.validate_path_param_arguments!([a, b])
+        end)
+
+      assert message ==
+               """
+               Route :show has path "/a/:x" with path parameters :x that don't have \
+               matching DSL arguments.
+               It is also mounted at "/b/:y" with path parameters :y that don't have \
+               matching DSL arguments.
+
+               Add the missing arguments to the route definition:
+
+               route :show do
+                   argument :x, :string
+                   argument :y, :string
+               end
+               """
+    end
+
+    test "allow_nil? suggestions render tuple types" do
+      route_info =
+        make_route_info(
+          name: :show,
+          arguments: [{:ids, {:array, :string}, []}],
+          path: "/items/:ids",
+          path_params: [:ids]
+        )
+
+      message =
+        route_error(fn ->
+          AshTypescript.TypedController.Codegen.validate_path_param_arguments!([route_info])
+        end)
+
+      assert message =~ "    argument :ids, {:array, :string}, allow_nil?: false\n"
+    end
+
+    test "allow_nil? suggestions render module types" do
+      args = [{:id, AshTypescript.Test.Todo.PriorityScore, [allow_nil?: false]}]
+
+      with_param =
+        make_route_info(name: :show, arguments: args, path: "/items/:id", path_params: [:id])
+
+      without_param = make_route_info(name: :show, arguments: args, path: "/items")
+
+      message =
+        route_error(fn ->
+          AshTypescript.TypedController.Codegen.validate_path_param_arguments!([
+            with_param,
+            without_param
+          ])
+        end)
+
+      assert message =~ "    argument :id, AshTypescript.Test.Todo.PriorityScore\n"
     end
   end
 
   describe "path param allow_nil? integration — always present error" do
     test "raises when :tab is always a path param but has allow_nil?: true" do
-      assert_raise RuntimeError, ~r/allow_nil\?: true.*can never be nil/s, fn ->
-        CodegenTestHelper.generate_controller_content(
-          router: AshTypescript.Test.AllowNilAlwaysPresentErrorRouter
-        )
-      end
+      assert route_error(fn ->
+               CodegenTestHelper.generate_controller_content(
+                 router: AshTypescript.Test.AllowNilAlwaysPresentErrorRouter
+               )
+             end) =~ ~r/allow_nil\?: true.*can never be nil/s
     end
   end
 
   describe "path param allow_nil? integration — sometimes present error" do
     test "raises when :provider is a path param at some mounts but has allow_nil?: false" do
-      assert_raise RuntimeError, ~r/allow_nil\?: false.*will be nil at others/s, fn ->
-        CodegenTestHelper.generate_controller_content(
-          router: AshTypescript.Test.AllowNilSometimesPresentErrorRouter
-        )
-      end
+      assert route_error(fn ->
+               CodegenTestHelper.generate_controller_content(
+                 router: AshTypescript.Test.AllowNilSometimesPresentErrorRouter
+               )
+             end) =~ ~r/allow_nil\?: false.*will be nil at others/s
     end
   end
 
@@ -631,7 +927,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
     } do
       assert String.contains?(typescript, "export type UpdateProviderInput = {")
       assert String.contains?(typescript, "enabled: boolean;")
-      assert String.contains?(typescript, "displayName?: string | null;")
+      assert String.contains?(typescript, "displayName?: string | null | undefined;")
       refute String.contains?(typescript, "UpdateProviderInput = {\n  provider")
     end
 
@@ -733,7 +1029,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
       assert String.contains?(
                typescript,
                "export async function adminProfile(userId: string, " <>
-                 "query?: { bio?: string | null }, config?: TypedControllerConfig): " <>
+                 "query?: { bio?: string | null | undefined }, config?: TypedControllerConfig): " <>
                  "Promise<TypedControllerResponse<AdminProfileResult>> {\n" <>
                  "  return executeTypedControllerRequest(adminProfilePath(userId, query), "
              )
@@ -845,11 +1141,11 @@ defmodule AshTypescript.TypedController.CodegenTest do
     end
 
     test "still generates query params for GET routes", %{typescript: typescript} do
-      assert String.contains?(typescript, "query?: { tab?: string | null }")
+      assert String.contains?(typescript, "query?: { tab?: string | null | undefined }")
 
       assert String.contains?(
                typescript,
-               "query: { q: string; page?: number | null; tags?: Array<string> | null }"
+               "query: { q: string; page?: number | null | undefined; tags?: Array<string> | null | undefined }"
              )
     end
 
@@ -1128,9 +1424,9 @@ defmodule AshTypescript.TypedController.CodegenTest do
       assert String.contains?(typescript, "username: string;")
       assert String.contains?(typescript, "email: string;")
       assert String.contains?(typescript, "age: number;")
-      assert String.contains?(typescript, "score?: number | null;")
-      assert String.contains?(typescript, "bio?: string | null;")
-      assert String.contains?(typescript, "inviteCode?: string | null;")
+      assert String.contains?(typescript, "score?: number | null | undefined;")
+      assert String.contains?(typescript, "bio?: string | null | undefined;")
+      assert String.contains?(typescript, "inviteCode?: string | null | undefined;")
     end
   end
 
@@ -1147,10 +1443,10 @@ defmodule AshTypescript.TypedController.CodegenTest do
 
       assert String.contains?(
                typescript,
-               "metadata: {notes?: string | null, priorityLevel?: number | null};"
+               "metadata: {notes?: string | null | undefined, priorityLevel?: number | null | undefined};"
              )
 
-      assert String.contains?(typescript, "priority?: number | null;")
+      assert String.contains?(typescript, "priority?: number | null | undefined;")
     end
 
     test "generates Zod schema with the typed map inline", %{zod: zod} do
@@ -1436,7 +1732,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
   describe "argument defaults" do
     test "an argument with a default is optional in TS", %{typescript: typescript} do
       assert typescript =~
-               "export type DefaultsInput = {\n  pageSize?: number;\n  label?: string | null;\n};"
+               "export type DefaultsInput = {\n  pageSize?: number | undefined;\n  label?: string | null | undefined;\n};"
 
       assert typescript =~
                "export type DefaultsResult = {pageSize: number, label: string | null};"

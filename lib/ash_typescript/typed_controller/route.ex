@@ -16,7 +16,7 @@ defmodule AshTypescript.TypedController.Route do
         @behaviour AshTypescript.TypedController.Route
 
         @impl true
-        def run(conn, params) do
+        def run(conn, _params) do
           # Handle login...
           Plug.Conn.send_resp(conn, 200, "OK")
         end

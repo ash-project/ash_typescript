@@ -182,6 +182,20 @@ defmodule AshTypescript.Test.Session do
       end
     end
 
+    # A custom scalar whose TypeScript names an `import_into_generated` module
+    # (`CustomTypes.PriorityScore`): the routes file must import it, in both
+    # `typed_controller_mode`s
+    get :score_lookup do
+      argument :score, AshTypescript.Test.Todo.PriorityScore
+      returns :map
+
+      constraints fields: [
+                    score: [type: AshTypescript.Test.Todo.PriorityScore, allow_nil?: false]
+                  ]
+
+      run fn conn, _params -> AshTypescript.TypedController.json(conn, %{score: 1}) end
+    end
+
     route :create_task, :post do
       run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "TaskCreated") end
       zod_schema_name "createTaskRouteZodSchema"

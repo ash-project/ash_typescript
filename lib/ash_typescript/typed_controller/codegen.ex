@@ -39,14 +39,8 @@ defmodule AshTypescript.TypedController.Codegen do
   @doc false
   def resolve_route_infos(router, routes_config) do
     infos =
-      if router do
-        Code.ensure_loaded(router)
-
-        if function_exported?(router, :__routes__, 0) do
-          RouterIntrospector.introspect(router, routes_config)
-        else
-          build_route_infos_without_router(routes_config)
-        end
+      if phoenix_router?(router) do
+        RouterIntrospector.introspect(router, routes_config)
       else
         build_route_infos_without_router(routes_config)
       end
@@ -94,15 +88,18 @@ defmodule AshTypescript.TypedController.Codegen do
       if invalid != [] do
         args = Enum.map_join(invalid, ", ", &":#{&1.name}")
 
-        raise """
-        Route :#{info.route.name} sends the arguments #{args} in its URL, but their \
-        types are not scalars, so they can't be written to a path segment or query \
-        string.
+        throw(
+          {:error,
+           """
+           Route :#{info.route.name} sends the arguments #{args} in its URL, but their \
+           types are not scalars, so they can't be written to a path segment or query \
+           string.
 
-        Use a scalar type (or, in the query string of a GET route, an array of \
-        scalars), or make the route a POST, PATCH, PUT or DELETE so the arguments \
-        go in the JSON body.
-        """
+           Use a scalar type (or, in the query string of a GET route, an array of \
+           scalars), or make the route a POST, PATCH, PUT or DELETE so the arguments \
+           go in the JSON body.
+           """}
+        )
       end
     end)
   end
@@ -118,41 +115,79 @@ defmodule AshTypescript.TypedController.Codegen do
     end
   end
 
+  # One error per route: the first mount with a missing argument, then each
+  # other mount that misses one not named yet, each with its own missing
+  # params. A param in every mount's path is always provided, so its suggested
+  # argument is `allow_nil?: false` (what `validate_path_param_allow_nil!/1`
+  # requires).
   defp validate_missing_arguments!(route_infos) do
-    Enum.each(route_infos, fn route_info ->
-      %{route: route, path: path, path_params: path_params} = route_info
-
+    route_infos
+    |> Enum.group_by(fn info -> {info.source_module, info.route.name} end)
+    |> Enum.each(fn {_key, infos} ->
+      route = hd(infos).route
       arg_names = MapSet.new(route.arguments, & &1.name)
 
-      missing =
-        Enum.reject(path_params, fn param ->
-          MapSet.member?(arg_names, param)
+      mounts =
+        infos
+        |> Enum.map(fn info ->
+          {info.path, Enum.reject(info.path_params, &MapSet.member?(arg_names, &1))}
         end)
+        |> Enum.reject(fn {_path, missing} -> missing == [] end)
 
-      if missing != [] do
-        missing_str =
-          Enum.map_join(missing, ", ", fn param ->
-            ":#{param}"
-          end)
+      if mounts != [] do
+        always_present =
+          infos |> Enum.map(&MapSet.new(&1.path_params)) |> Enum.reduce(&MapSet.intersection/2)
 
-        suggestions =
-          Enum.map_join(missing, "\n", fn param ->
-            "    argument :#{param}, :string"
-          end)
-
-        raise """
-        Route :#{route.name} has path "#{path}" with path parameters #{missing_str} \
-        that don't have matching DSL arguments.
-
-        Add the missing arguments to the route definition:
-
-        route :#{route.name} do
-        #{suggestions}
-        end
-        """
+        throw_missing_arguments(route, named_mounts(mounts), always_present)
       end
     end)
   end
+
+  # The first mount, then the mounts that add a missing param not named yet.
+  defp named_mounts([first | rest]) do
+    {named, _seen} =
+      Enum.reduce(rest, {[first], MapSet.new(elem(first, 1))}, fn {_path, missing} = mount,
+                                                                  {named, seen} ->
+        if Enum.all?(missing, &MapSet.member?(seen, &1)),
+          do: {named, seen},
+          else: {[mount | named], MapSet.union(seen, MapSet.new(missing))}
+      end)
+
+    Enum.reverse(named)
+  end
+
+  defp throw_missing_arguments(route, [{path, first_missing} | others] = mounts, always_present) do
+    missing = mounts |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
+
+    also =
+      Enum.map_join(others, fn {other_path, other_missing} ->
+        "It is also mounted at \"#{other_path}\" with path parameters " <>
+          "#{params_list(other_missing)} that don't have matching DSL arguments.\n"
+      end)
+
+    suggestions =
+      Enum.map_join(missing, "\n", fn param ->
+        if MapSet.member?(always_present, param),
+          do: "    argument :#{param}, :string, allow_nil?: false",
+          else: "    argument :#{param}, :string"
+      end)
+
+    throw(
+      {:error,
+       """
+       Route :#{route.name} has path "#{path}" with path parameters #{params_list(first_missing)} \
+       that don't have matching DSL arguments.
+       #{also}
+       Add the missing arguments to the route definition:
+
+       route :#{route.name} do
+       #{suggestions}
+       end
+       """}
+    )
+  end
+
+  defp params_list(params), do: Enum.map_join(params, ", ", &":#{&1}")
 
   defp validate_path_param_allow_nil!(route_infos) do
     route_infos
@@ -183,17 +218,20 @@ defmodule AshTypescript.TypedController.Codegen do
     if invalid_args != [] do
       suggestions =
         Enum.map_join(invalid_args, "\n", fn arg ->
-          "    argument :#{arg.name}, :#{arg.type}, allow_nil?: false"
+          "    argument :#{arg.name}, #{inspect(arg.type)}, allow_nil?: false"
         end)
 
-      raise """
-      Route :#{route.name} has path parameter arguments with `allow_nil?: true`, but path \
-      parameters are always provided by the router and can never be nil.
+      throw(
+        {:error,
+         """
+         Route :#{route.name} has path parameter arguments with `allow_nil?: true`, but path \
+         parameters are always provided by the router and can never be nil.
 
-      Set `allow_nil?: false` on these arguments:
+         Set `allow_nil?: false` on these arguments:
 
-      #{suggestions}
-      """
+         #{suggestions}
+         """}
+      )
     end
   end
 
@@ -206,19 +244,75 @@ defmodule AshTypescript.TypedController.Codegen do
     if invalid_args != [] do
       suggestions =
         Enum.map_join(invalid_args, "\n", fn arg ->
-          "    argument :#{arg.name}, :#{arg.type}"
+          "    argument :#{arg.name}, #{inspect(arg.type)}"
         end)
 
-      raise """
-      Route :#{route.name} has path parameter arguments with `allow_nil?: false`, but these \
-      parameters are only path parameters at some mounts and will be nil at others.
+      throw(
+        {:error,
+         """
+         Route :#{route.name} has path parameter arguments with `allow_nil?: false`, but these \
+         parameters are only path parameters at some mounts and will be nil at others.
 
-      Set `allow_nil?: true` (the default) on these arguments:
+         Set `allow_nil?: true` (the default) on these arguments:
 
-      #{suggestions}
-      """
+         #{suggestions}
+         """}
+      )
     end
   end
+
+  @doc """
+  The warning codegen prints for typed controller routes the router disagrees
+  with, or `nil`. The router's verb and path win; the DSL verb is declared
+  intent, so a route the router mounts with another verb (a `route :x` without
+  a method is `:get`), or doesn't mount at all, gets a line. Without a router
+  (`nil`, or a module that isn't a Phoenix router) every helper has an empty
+  path, and the warning says so once.
+  """
+  def route_warnings([], _router), do: nil
+
+  def route_warnings(route_infos, router) do
+    if phoenix_router?(router) do
+      case Enum.flat_map(route_infos, &route_warning_lines(&1, router)) do
+        [] ->
+          nil
+
+        lines ->
+          Enum.join(
+            ["⚠️  Typed controller routes that don't match the router:", "" | lines],
+            "\n"
+          ) <> "\n"
+      end
+    else
+      "⚠️  No router is configured (config :ash_typescript, router: MyAppWeb.Router), " <>
+        ~s{so every typed controller route helper is generated with an empty path ("").}
+    end
+  end
+
+  defp phoenix_router?(nil), do: false
+
+  defp phoenix_router?(router) do
+    Code.ensure_loaded?(router) and function_exported?(router, :__routes__, 0)
+  end
+
+  defp route_warning_lines(%{path: nil} = info, router) do
+    [
+      "   • Route :#{info.route.name} of #{inspect(info.source_module)} is not mounted by " <>
+        ~s{#{inspect(router)}: its helpers are generated with an empty path ("").}
+    ]
+  end
+
+  defp route_warning_lines(%{method: method, route: %{method: method}}, _router), do: []
+
+  defp route_warning_lines(info, router) do
+    [
+      "   • Route :#{info.route.name} of #{inspect(info.source_module)} is declared " <>
+        "#{verb(info.route.method)} but #{inspect(router)} mounts it as #{verb(info.method)} " <>
+        "at #{info.path}: the generated code follows the router. Make them agree."
+    ]
+  end
+
+  defp verb(method), do: method |> to_string() |> String.upcase()
 
   defp build_route_infos_without_router(routes_config) do
     Enum.flat_map(routes_config, fn {source_module, controller_module, routes} ->
@@ -336,11 +430,7 @@ defmodule AshTypescript.TypedController.Codegen do
 
     static_code =
       if AshTypescript.typed_controller_mode() == :full do
-        TypescriptStatic.generate_static_code(
-          skip_zod: true,
-          base_path: base_path,
-          output_file: output_file
-        )
+        TypescriptStatic.generate_static_code(base_path: base_path)
       else
         if has_base_path do
           TypescriptStatic.generate_base_path_variable(base_path)
@@ -359,7 +449,7 @@ defmodule AshTypescript.TypedController.Codegen do
 
     # Generate body first so we can scan it for which shared types to import
     body =
-      [static_code, functions]
+      [TypescriptStatic.generate_imports(output_file), static_code, functions]
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n")
 

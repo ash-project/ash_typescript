@@ -21,7 +21,7 @@ defmodule AshTypescript.TypedController.RouterIntrospectionTest do
           routes_config()
         )
 
-      assert length(route_infos) == 15
+      assert length(route_infos) == 16
 
       auth = Enum.find(route_infos, &(&1.route.name == :auth))
       assert auth.path == "/auth"
@@ -62,7 +62,7 @@ defmodule AshTypescript.TypedController.RouterIntrospectionTest do
           routes_config()
         )
 
-      assert length(route_infos) == 29
+      assert length(route_infos) == 32
 
       auth_routes = Enum.filter(route_infos, &(&1.route.name == :auth))
       assert length(auth_routes) == 2
@@ -111,40 +111,46 @@ defmodule AshTypescript.TypedController.RouterIntrospectionTest do
     end
   end
 
+  describe "multi-mount with as: on one mount" do
+    test "the mount without as: has no scope prefix" do
+      prefixes =
+        AshTypescript.Test.ControllerResourceSingleAsRouter
+        |> RouterIntrospector.introspect(routes_config())
+        |> Enum.filter(&(&1.route.name == :login))
+        |> Enum.map(&{&1.path, &1.scope_prefix})
+        |> Enum.sort()
+
+      assert prefixes == [{"/admin/auth/login", "admin"}, {"/auth/login", nil}]
+    end
+  end
+
   describe "ambiguous mount detection" do
-    test "raises when controller is mounted at multiple paths without as: options" do
-      assert_raise RuntimeError, ~r/don't have unique `as:` options/, fn ->
-        RouterIntrospector.introspect(
-          AshTypescript.Test.ControllerResourceAmbiguousRouter,
-          routes_config()
-        )
-      end
+    defp ambiguous_mount_error do
+      assert {:error, message} =
+               catch_throw(
+                 RouterIntrospector.introspect(
+                   AshTypescript.Test.ControllerResourceAmbiguousRouter,
+                   routes_config()
+                 )
+               )
+
+      message
+    end
+
+    test "throws when controller is mounted at multiple paths without as: options" do
+      assert ambiguous_mount_error() =~ ~r/don't have unique `as:` options/
     end
 
     test "error message includes the conflicting paths" do
-      error =
-        assert_raise RuntimeError, fn ->
-          RouterIntrospector.introspect(
-            AshTypescript.Test.ControllerResourceAmbiguousRouter,
-            routes_config()
-          )
-        end
+      message = ambiguous_mount_error()
 
-      assert error.message =~ "/admin"
-      assert error.message =~ "/app"
-      assert error.message =~ ":auth"
+      assert message =~ "/admin"
+      assert message =~ "/app"
+      assert message =~ ":auth"
     end
 
     test "error message contains the unmangled controller module name" do
-      error =
-        assert_raise RuntimeError, fn ->
-          RouterIntrospector.introspect(
-            AshTypescript.Test.ControllerResourceAmbiguousRouter,
-            routes_config()
-          )
-        end
-
-      assert error.message =~ "AshTypescript.Test.SessionController"
+      assert ambiguous_mount_error() =~ "AshTypescript.Test.SessionController"
     end
   end
 end

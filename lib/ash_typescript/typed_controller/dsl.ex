@@ -29,7 +29,7 @@ defmodule AshTypescript.TypedController.Dsl do
 
           # Verb shortcut (preferred)
           post :login do
-            run fn conn, params -> Plug.Conn.send_resp(conn, 200, "OK") end
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
             argument :code, :string, allow_nil?: false
             argument :remember_me, :boolean
           end
@@ -137,7 +137,7 @@ defmodule AshTypescript.TypedController.Dsl do
       type: :atom,
       required: true,
       doc:
-        "The controller action name (e.g. :login, :auth). It names the generated function, so it can't be a JavaScript reserved word (`:delete`, `:new`, `:import`, …)"
+        "The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …)"
     ],
     run: [
       type: {:or, [{:fun, 2}, :atom]},
@@ -223,7 +223,10 @@ defmodule AshTypescript.TypedController.Dsl do
           type: {:in, [:get, :post, :patch, :put, :delete]},
           required: false,
           default: :get,
-          doc: "The HTTP method. Defaults to :get."
+          doc:
+            "The HTTP method the route is meant for. Defaults to :get. The router's verb " <>
+              "wins: the generated code uses the verb the router mounts the action with, and " <>
+              "codegen warns when the two differ."
         ]
       ] ++ @common_route_schema,
     args: [:name, {:optional, :method}]
@@ -235,7 +238,8 @@ defmodule AshTypescript.TypedController.Dsl do
                        name: method,
                        target: Route,
                        describe:
-                         "Define a #{method |> to_string() |> String.upcase()} route. Shorthand for `route :name, :#{method}`.",
+                         "Define a #{method |> to_string() |> String.upcase()} route. Shorthand for `route :name, :#{method}`. " <>
+                           "For a mounted route, the router's verb decides the generated code; codegen warns when it differs.",
                        entities: [arguments: [@route_argument]],
                        auto_set_fields: [method: method],
                        schema: @common_route_schema,

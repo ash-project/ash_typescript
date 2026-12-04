@@ -42,6 +42,10 @@ defmodule AshTypescript.TypedController do
           end
         end
       end
+
+  ## Options of `use`
+
+  `use AshTypescript.TypedController` takes no options of its own.
   """
 
   use Spark.Dsl,

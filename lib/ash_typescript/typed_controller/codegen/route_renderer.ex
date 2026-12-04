@@ -161,8 +161,12 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
       Enum.map_join(query_inputs, "; ", fn input ->
         base_type = input_ts_type(input)
         ts_type = if input.allow_nil?, do: "#{base_type} | null", else: base_type
-        opt = if RouteArgument.required?(input), do: "", else: "?"
-        "#{input.client_name}#{opt}: #{ts_type}"
+
+        if RouteArgument.required?(input) do
+          "#{input.client_name}: #{ts_type}"
+        else
+          "#{input.client_name}?: #{ts_type} | undefined"
+        end
       end)
 
     param = "query#{optional_marker}: { #{fields} }"
@@ -393,8 +397,11 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
   defp build_input_type_definition(type_name, fields) do
     field_defs =
       Enum.map_join(fields, "\n", fn {name, ts_type, optional} ->
-        opt = if optional, do: "?", else: ""
-        "  #{name}#{opt}: #{ts_type};"
+        if optional do
+          "  #{name}?: #{ts_type} | undefined;"
+        else
+          "  #{name}: #{ts_type};"
+        end
       end)
 
     "export type #{type_name} = {\n#{field_defs}\n};"
