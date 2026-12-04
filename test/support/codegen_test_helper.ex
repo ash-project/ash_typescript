@@ -55,6 +55,26 @@ defmodule AshTypescript.Test.CodegenTestHelper do
   end
 
   @doc """
+  Generates all files (as `generate_files/2`, same options), then the JSON
+  manifest over the generated paths, and returns it decoded. Raises when
+  generation fails.
+  """
+  def json_manifest(otp_app \\ :ash_typescript, opts \\ []) do
+    {:ok, files} = generate_files(otp_app, opts)
+
+    build = fn ->
+      otp_app
+      |> AshTypescript.Rpc.Codegen.JsonManifestGenerator.generate_json_manifest(Map.keys(files))
+      |> Jason.decode!()
+    end
+
+    case Keyword.get(opts, :manifest) do
+      nil -> build.()
+      manifest -> AshTypescript.with_manifest(manifest, build)
+    end
+  end
+
+  @doc """
   Extracts the RPC file content from a files map.
   """
   def rpc_content(files) do

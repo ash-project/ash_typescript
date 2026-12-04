@@ -38,9 +38,12 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
   Generates a JSON manifest of all RPC actions and typed controller routes
   for the given OTP application.
 
+  `generated_paths` are the paths of the files codegen generated (the keys
+  of `Orchestrator.generate/2`'s map): `files` lists exactly those.
+
   Returns a pretty-printed JSON string.
   """
-  def generate_json_manifest(otp_app) do
+  def generate_json_manifest(otp_app, generated_paths) do
     manifest_path = AshTypescript.Rpc.json_manifest_file()
     actions = build_actions(otp_app)
     typed_controller_routes = build_typed_controller_routes()
@@ -48,7 +51,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
     manifest = %{
       "version" => @manifest_version,
       "generatedAt" => Date.utc_today() |> Date.to_string(),
-      "files" => build_files(manifest_path),
+      "files" => build_files(manifest_path, generated_paths),
       "resources" => build_resources(otp_app),
       "actions" => actions,
       "typedControllerRoutes" => typed_controller_routes
@@ -103,45 +106,22 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
     |> Enum.map(&build_action_entry/1)
   end
 
-  defp build_files(manifest_path) do
-    files = %{}
+  # One entry per configured output that codegen generated: an output it
+  # skipped (no RPC output, no types to share, no listed channels, …) isn't
+  # listed even when its path is configured.
+  defp build_files(manifest_path, generated_paths) do
+    generated = MapSet.new(generated_paths)
 
-    files =
-      case Application.get_env(:ash_typescript, :output_file) do
-        nil -> files
-        path -> Map.put(files, "rpc", file_entry(manifest_path, path))
-      end
-
-    files = Map.put(files, "types", file_entry(manifest_path, AshTypescript.types_output_file()))
-
-    files =
-      if AshTypescript.Rpc.generate_zod_schemas?() do
-        Map.put(files, "zod", file_entry(manifest_path, AshTypescript.zod_output_file()))
-      else
-        files
-      end
-
-    files =
-      if AshTypescript.Rpc.generate_valibot_schemas?() do
-        Map.put(files, "valibot", file_entry(manifest_path, AshTypescript.valibot_output_file()))
-      else
-        files
-      end
-
-    files =
-      if AshTypescript.TypedController.Codegen.RouteConfigCollector.manifest_routes_config() != [] do
-        Map.put(files, "routes", file_entry(manifest_path, AshTypescript.routes_output_file()))
-      else
-        files
-      end
-
-    files =
-      case AshTypescript.typed_channels_output_file() do
-        nil -> files
-        path -> Map.put(files, "typedChannels", file_entry(manifest_path, path))
-      end
-
-    files
+    [
+      {"rpc", Application.get_env(:ash_typescript, :output_file)},
+      {"types", AshTypescript.types_output_file()},
+      {"zod", AshTypescript.zod_output_file()},
+      {"valibot", AshTypescript.valibot_output_file()},
+      {"routes", AshTypescript.routes_output_file()},
+      {"typedChannels", AshTypescript.typed_channels_output_file()}
+    ]
+    |> Enum.filter(fn {_key, path} -> path && MapSet.member?(generated, path) end)
+    |> Map.new(fn {key, path} -> {key, file_entry(manifest_path, path)} end)
   end
 
   defp file_entry(manifest_path, file_path) do

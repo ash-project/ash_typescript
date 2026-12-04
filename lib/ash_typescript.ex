@@ -9,7 +9,7 @@ defmodule AshTypescript do
   Most of AshTypescript is configured, not called: the `typescript_rpc` DSL on
   domains, the `AshTypescript.Resource` extension, the manifest module
   (`AshTypescript.Manifest`), `config :ash_typescript, ...` (see the
-  configuration reference) and `mix ash_typescript.codegen`. RPC requests run
+  [configuration reference](configuration.md)) and `mix ash_typescript.codegen`. RPC requests run
   through `AshRpc`, with `AshTypescript.RpcProfile`.
 
   This module holds the functions an application calls itself:
@@ -932,8 +932,8 @@ defmodule AshTypescript do
       fields: [],
       details: %{
         suggestion:
-          "Check that the typed query is defined in a typed_queries block in your domain's typescript_rpc configuration",
-        hint: AshTypescript.RpcProfile.stale_client_hint()
+          "Check that a `typed_query` with this name is declared in a `resource` block " <>
+            "of your domain's `typescript_rpc` section"
       }
     }
   end

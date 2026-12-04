@@ -21,7 +21,8 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   # controller routes and typed channel publications `BuildManifest` persisted,
   # and stores them under `custom.ash_typescript.routes` / `.publications`.
   # The `custom_types` declarations and built-ins `NormalizeCustomTypes`
-  # persisted are stored beside them, under `custom.ash_typescript.custom_types`.
+  # persisted are stored beside them, under `custom.ash_typescript.custom_types`,
+  # and the `typed_channels:` list under `custom.ash_typescript.typed_channels`.
   #
   # ash_rpc's decorator and `TypedRoutes` get the same `custom_type_fields:` closure over those
   # declarations and built-ins (`AshTypescript.CustomTypes.fields_for/3`), and
@@ -87,7 +88,11 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
       decorated =
         rpc_decorated
         |> Decorator.decorate(hint: hint_fun, custom_types: custom_types)
-        |> put_custom_types(custom_types)
+        |> put_typed_data(%{
+          custom_types: custom_types,
+          typed_channels:
+            dsl_state |> Transformer.get_persisted(:typed_channels, []) |> Enum.sort()
+        })
         |> AshRpc.Manifest.put_lookups()
 
       with :ok <- name_check(dsl_state, decorated, custom_types) do
@@ -147,9 +152,10 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
 
   # The `custom_types` declarations and built-ins `NormalizeCustomTypes`
   # persisted, read through `Custom.declared_custom_type/2` and
-  # `Custom.builtin_custom_type/2`.
-  defp put_custom_types(%Ash.Info.Manifest{} = manifest, custom_types) do
-    data = %{custom_types: custom_types}
+  # `Custom.builtin_custom_type/2`, and the manifest module's `typed_channels:`
+  # list, read through `Custom.typed_channels/1` (codegen re-runs the verifiers
+  # of every listed channel, also one with no stored publication).
+  defp put_typed_data(%Ash.Info.Manifest{} = manifest, data) do
     custom = Map.update(manifest.custom, :ash_typescript, data, &Map.merge(&1, data))
     %Ash.Info.Manifest{manifest | custom: custom}
   end

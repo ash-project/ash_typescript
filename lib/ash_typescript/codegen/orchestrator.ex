@@ -8,19 +8,22 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
   Each piece of generated code lives in exactly one file:
   - `ash_types.ts` — type aliases, resource schemas, filter types, utility types, custom imports,
-                      channel payload type aliases and events maps. Without RPC output
-                      (no `output_file`), only what the routes and channels files reference
-                      (`SharedTypesGenerator.generate_standalone/1`), and no file when
-                      that is nothing: those files then neither import nor re-export it
+    channel payload type aliases and events maps. Without RPC output
+    (no `output_file`), only what the routes and channels files reference
+    (`SharedTypesGenerator.generate_standalone/1`), and no file when
+    that is nothing: those files then neither import nor re-export it
   - `ash_zod.ts` — ALL Zod schemas: resource-level + per-action RPC + per-route controller
   - `ash_valibot.ts` — ALL Valibot schemas: resource-level + per-action RPC + per-route controller
   - `ash_rpc.ts` — imports types from ash_types.ts (no Zod), hook types, helper functions,
-                    per-action input types, per-action result types, per-action RPC functions
-  - `ash_routes.ts` — imports types from ash_types.ts (no Zod), static code, per-route path
-                       helpers, per-route input types, per-route action functions
+    per-action input types, per-action result types, per-action RPC functions
+  - `ash_routes.ts` — imports types from ash_types.ts (no Zod) and the custom imports, static
+    code, per-route path helpers, per-route input and result types, per-route action functions
   - `ash_typed_channels.ts` — imports types from ash_types.ts, channel subscription helper functions
-  - `namespace/*.ts` — re-exports: functions + types from ash_rpc.ts, Zod schemas from
-                        ash_zod.ts, Valibot schemas from ash_valibot.ts
+  - `<namespace>.ts` (in `namespace_output_dir`, default the RPC file's directory) — re-exports:
+    functions + types from ash_rpc.ts, Zod schemas from ash_zod.ts, Valibot schemas from
+    ash_valibot.ts. With `enable_controller_namespace_files`, `<namespace>.ts` route
+    re-exports from the routes file (in `controller_namespace_output_dir`, default the
+    routes file's directory)
 
   `generate/2` returns these files as a map of `%{file_path => content}`.
   `mix ash_typescript.codegen` adds the Markdown and JSON manifests, keeps the
@@ -101,7 +104,9 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
     # Spark only reports per-module verifier failures as compile warnings, so
     # re-run them here to fail codegen. Typed controllers and channels are
-    # checked whether or not RPC output is configured.
+    # checked whether or not RPC output is configured. Every listed channel
+    # is checked, also one none of whose events exist (it stores no
+    # publication, so it isn't among `channel_entries`).
     rpc_modules = if rpc_output_file, do: rpc_resources ++ Ash.Info.domains(otp_app), else: []
 
     # The typed controller route set comes from the manifest
@@ -109,7 +114,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
     typed_controller_modules = Enum.map(routes_config, &elem(&1, 0))
 
     verifier_modules =
-      rpc_modules ++ typed_controller_modules ++ Enum.map(channel_entries, &elem(&1, 0))
+      rpc_modules ++ typed_controller_modules ++ AshTypescript.Manifest.Custom.typed_channels()
 
     with :ok <- AshTypescript.VerifierChecker.check_all_verifiers(verifier_modules),
          :ok <- run_manifest_verifiers() do
@@ -290,6 +295,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
     files =
       if routes_content != "" do
+        emit_route_warnings(routes_config)
         Map.put(files, routes_output_file, routes_content)
       else
         files
@@ -742,6 +748,20 @@ defmodule AshTypescript.Codegen.Orchestrator do
   # diagnostic or carry a stacktrace.
   defp emit_unlisted_typed_modules_warning(otp_app) do
     case TypeDiscovery.build_unlisted_typed_modules_warning(otp_app) do
+      nil -> :ok
+      message -> IO.puts(:stderr, message)
+    end
+  end
+
+  # Where the router and the typed controller DSL disagree, the generated code
+  # follows the router; say so (stderr, as above).
+  defp emit_route_warnings(routes_config) do
+    router = AshTypescript.router()
+
+    router
+    |> ControllerCodegen.resolve_route_infos(routes_config)
+    |> ControllerCodegen.route_warnings(router)
+    |> case do
       nil -> :ok
       message -> IO.puts(:stderr, message)
     end

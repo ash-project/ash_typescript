@@ -57,10 +57,10 @@ defmodule AshTypescript.TypedChannel.Interception do
             def __intercepts__, do: Enum.uniq(unquote(events) ++ super())
           end
 
-          # Clauses injected from `before_compile` shadow an identical clause
-          # head already present in the module body, so a developer-written
-          # `handle_out/3` would silently become dead code. Skip those events
-          # and let their clause handle the push.
+          # A developer-written `handle_out/3` clause for an event comes before
+          # the clauses injected here, so it matches first and wins; an injected
+          # clause for the same event would never be reached. Skip those events
+          # and let the developer's clause handle the push.
           user_handled =
             AshTypescript.TypedChannel.Interception.user_handled_events(__MODULE__)
 

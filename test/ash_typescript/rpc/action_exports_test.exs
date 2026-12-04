@@ -25,7 +25,7 @@ defmodule AshTypescript.Rpc.ActionExportsTest do
 
     json =
       :ash_typescript
-      |> JsonManifestGenerator.generate_json_manifest()
+      |> JsonManifestGenerator.generate_json_manifest(Map.keys(files))
       |> Jason.decode!()
       |> Map.fetch!("actions")
       |> Map.new(&{&1["functionName"], &1})

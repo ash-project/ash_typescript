@@ -10,9 +10,9 @@ defmodule AshTypescript.Manifest.Custom do
   ash_typescript-owned (codegen) data lives under `custom.ash_typescript`,
   written when the manifest module compiles: on resources, types and
   entrypoints, and at manifest level for typed controller routes, typed
-  channel publications and `custom_types`. Client names, argument
-  overrides, relationship query capabilities and action precomputation live
-  under `custom.ash_rpc` (written by `AshRpc.Manifest.Decorator`): codegen
+  channel publications, the listed typed channels and `custom_types`.
+  Client names, argument overrides, relationship query capabilities and
+  action precomputation live under `custom.ash_rpc` (written by `AshRpc.Manifest.Decorator`): codegen
   reads client names through `Codegen.ClientNames`, and the rest
   through `AshRpc.Manifest.Custom` (`relationship_pagination/1` and
   `action_return_classification/1` here delegate to it). Callers should
@@ -102,9 +102,11 @@ defmodule AshTypescript.Manifest.Custom do
   @doc """
   Returns the names codegen gives an aliased map-like type's definition (a
   declared custom type, `AshRpc.Manifest.Custom.custom_type?/1`, or a
-  field-bearing NewType that opts into an alias):
-  `t:AshTypescript.CustomTypes.names/0`, from
-  `custom.ash_typescript.type_alias_names`. `nil` for any other type.
+  field-bearing NewType that opts into an alias), from
+  `custom.ash_typescript.type_alias_names`: a map
+  `%{typescript: alias, zod: :derive | nil, valibot: :derive | nil}`, where
+  `:derive` means a named schema (the alias followed by the configured suffix)
+  and `nil` the entry's own schema, used at every use. `nil` for any other type.
   """
   @spec type_alias_names(Manifest.Type.t() | nil) :: AshTypescript.CustomTypes.names() | nil
   def type_alias_names(%Manifest.Type{custom: %{ash_typescript: %{type_alias_names: names}}}),
@@ -215,6 +217,19 @@ defmodule AshTypescript.Manifest.Custom do
       |> Map.values()
       |> Enum.sort_by(&{&1.channel_module, &1.resource, &1.event})
 
+  @doc """
+  The manifest module's `typed_channels:` list, sorted: every listed channel,
+  including one none of whose publications was stored. `nil` source reads the
+  configured manifest.
+  """
+  @spec typed_channels(module() | Manifest.t() | nil) :: [module()]
+  def typed_channels(source \\ nil) do
+    case typed_data(source, :typed_channels) do
+      channels when is_list(channels) -> channels
+      _ -> []
+    end
+  end
+
   # ─────────────────────────────────────────────────────────────────
   # Custom type declarations (manifest-level custom.ash_typescript)
   # ─────────────────────────────────────────────────────────────────
@@ -246,8 +261,9 @@ defmodule AshTypescript.Manifest.Custom do
     do: declared_custom_type(source, module) || builtin_custom_type(source, module)
 
   @doc """
-  The persisted `custom_types` (`t:AshTypescript.CustomTypes.custom_types/0`):
-  the manifest's entries and the built-ins. Without decoration, no
+  The persisted `custom_types`, `%{declared: %{module => entry}, builtin:
+  %{module => entry}}`: the manifest's entries and the built-ins (each entry an
+  `AshTypescript.CustomTypes.Scalar` or `AshTypescript.CustomTypes.MapType`). Without decoration, no
   declarations and the built-ins. `nil` source reads the configured manifest
   (`with_manifest/2` override included).
   """

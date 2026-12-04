@@ -13,7 +13,6 @@ defmodule AshTypescript.Codegen.DisabledOutputsTest do
   # Changes the app env, so must not run async.
   use ExUnit.Case, async: false
 
-  alias AshTypescript.Rpc.Codegen.JsonManifestGenerator
   alias AshTypescript.Test.{CodegenTestHelper, InlineManifest, TestHelpers}
 
   setup do
@@ -71,7 +70,7 @@ defmodule AshTypescript.Codegen.DisabledOutputsTest do
 
     test "the JSON manifest names only the execution function" do
       %{"actions" => actions} =
-        :ash_typescript |> JsonManifestGenerator.generate_json_manifest() |> Jason.decode!()
+        CodegenTestHelper.json_manifest()
 
       entry = Enum.find(actions, &(&1["functionName"] == "listTodos"))
 
@@ -150,7 +149,7 @@ defmodule AshTypescript.Codegen.DisabledOutputsTest do
       Application.delete_env(:ash_typescript, :typed_channels_output_file)
 
       %{"files" => files} =
-        :ash_typescript |> JsonManifestGenerator.generate_json_manifest() |> Jason.decode!()
+        CodegenTestHelper.json_manifest()
 
       assert Map.keys(files) |> Enum.sort() == ["routes", "types"]
     end
@@ -158,19 +157,38 @@ defmodule AshTypescript.Codegen.DisabledOutputsTest do
     test "leave out the routes file when no typed controller has routes" do
       manifest = InlineManifest.build!(domains: [AshTypescript.Test.Domain])
 
-      %{"files" => files} =
-        AshTypescript.with_manifest(manifest, fn ->
-          :ash_typescript |> JsonManifestGenerator.generate_json_manifest() |> Jason.decode!()
-        end)
+      %{"files" => files} = CodegenTestHelper.json_manifest(:ash_typescript, manifest: manifest)
 
       refute Map.has_key?(files, "routes")
+    end
+
+    test "leave out the types file when it isn't written" do
+      Application.delete_env(:ash_typescript, :output_file)
+      manifest = InlineManifest.build!(domains: [], typed_controllers: [], typed_channels: [])
+
+      {:ok, generated} = CodegenTestHelper.generate_files(:ash_typescript, manifest: manifest)
+      refute Map.has_key?(generated, AshTypescript.types_output_file())
+
+      %{"files" => files} = CodegenTestHelper.json_manifest(:ash_typescript, manifest: manifest)
+
+      refute Map.has_key?(files, "types")
+    end
+
+    test "leave out typedChannels without listed channels" do
+      assert Application.fetch_env!(:ash_typescript, :typed_channels_output_file)
+      manifest = InlineManifest.build!(typed_channels: [])
+
+      %{"files" => files} = CodegenTestHelper.json_manifest(:ash_typescript, manifest: manifest)
+
+      refute Map.has_key?(files, "typedChannels")
+      assert Map.has_key?(files, "types")
     end
 
     test "name a file outside the manifest's directory by its relative path" do
       Application.put_env(:ash_typescript, :json_manifest_file, "./test/ts/manifest/rpc.json")
 
       %{"files" => %{"rpc" => rpc}} =
-        :ash_typescript |> JsonManifestGenerator.generate_json_manifest() |> Jason.decode!()
+        CodegenTestHelper.json_manifest()
 
       assert rpc["filename"] == "../generated.ts"
     end

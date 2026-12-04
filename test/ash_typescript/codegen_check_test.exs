@@ -161,6 +161,17 @@ defmodule AshTypescript.CodegenCheckTest do
       assert Jason.decode!(File.read!(json_path))["generatedAt"] == "2020-01-01"
     end
 
+    test "the Markdown manifest carries no date, so --check is stable", %{tmp_dir: tmp_dir} do
+      Mix.Tasks.AshTypescript.Codegen.run([])
+
+      # Nothing in the Markdown manifest depends on the day it was written, so
+      # a later run compares equal byte for byte
+      md = tmp_dir |> Path.join("MANIFEST.md") |> File.read!()
+      refute md =~ ~r/\d{4}-\d{2}-\d{2}/
+
+      Mix.Tasks.AshTypescript.Codegen.run(["--check"])
+    end
+
     test "--dry-run previews a stale manifest without writing it", %{tmp_dir: tmp_dir} do
       Mix.Tasks.AshTypescript.Codegen.run([])
 
@@ -174,6 +185,37 @@ defmodule AshTypescript.CodegenCheckTest do
 
       assert output =~ md_path
       assert File.read!(md_path) == "# stale\n"
+    end
+  end
+
+  defmodule MapQueryArgument do
+    use AshTypescript.TypedController
+
+    typed_controller do
+      module_name AshTypescript.CodegenCheckTest.MapQueryArgumentController
+
+      get :search do
+        run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+
+        argument :range, :map,
+          constraints: [fields: [from: [type: :integer], to: [type: :integer]]]
+      end
+    end
+  end
+
+  describe "route errors" do
+    test "mix ash_typescript.codegen reports a route error as a Mix error" do
+      manifest =
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [MapQueryArgument],
+          typed_channels: []
+        )
+
+      AshTypescript.with_manifest(manifest, fn ->
+        assert_raise Mix.Error, ~r/Route :search sends the arguments :range in its URL/, fn ->
+          Mix.Tasks.AshTypescript.Codegen.run(["--dry-run"])
+        end
+      end)
     end
   end
 

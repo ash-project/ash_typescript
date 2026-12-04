@@ -108,11 +108,9 @@ defmodule AshTypescript.Rpc.ManifestGeneratorTest do
       {:ok, manifest: manifest}
     end
 
-    test "includes header with date", %{manifest: manifest} do
-      assert manifest =~ "# RPC Action Manifest"
-      assert manifest =~ "Generated:"
-      # Should have a date in ISO format
-      assert manifest =~ ~r/Generated: \d{4}-\d{2}-\d{2}/
+    test "includes the header without a date", %{manifest: manifest} do
+      assert manifest =~ ~r/\A# RPC Action Manifest\n\n## /
+      refute manifest =~ "Generated:"
     end
 
     test "includes namespace sections when namespaces are configured", %{manifest: manifest} do

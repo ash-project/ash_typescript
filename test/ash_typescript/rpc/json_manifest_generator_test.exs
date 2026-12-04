@@ -12,6 +12,7 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
   use ExUnit.Case, async: false
 
   alias AshTypescript.Rpc.Codegen.JsonManifestGenerator
+  alias AshTypescript.Test.CodegenTestHelper
 
   @moduletag :ash_typescript
 
@@ -25,7 +26,8 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
   end
 
   setup_all do
-    json = JsonManifestGenerator.generate_json_manifest(:ash_typescript)
+    {:ok, files} = CodegenTestHelper.generate_files()
+    json = JsonManifestGenerator.generate_json_manifest(:ash_typescript, Map.keys(files))
     manifest = Jason.decode!(json)
     {:ok, manifest: manifest, json: json}
   end
@@ -639,9 +641,5 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
     end
   end
 
-  defp generate_manifest do
-    :ash_typescript
-    |> JsonManifestGenerator.generate_json_manifest()
-    |> Jason.decode!()
-  end
+  defp generate_manifest, do: CodegenTestHelper.json_manifest()
 end

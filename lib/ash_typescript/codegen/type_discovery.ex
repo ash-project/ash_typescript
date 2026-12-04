@@ -235,10 +235,12 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
 
   Reports every module in `modules` (defaults to `Application.spec(otp_app,
   :modules)`) that uses `AshTypescript.TypedController` and declares routes,
-  or uses `AshTypescript.TypedChannel` and declares publications, but has no
-  routes or publications in the manifest. `source` is a manifest module or
-  `%Ash.Info.Manifest{}`; `nil` reads the configured manifest and honours
-  `AshTypescript.with_manifest/2`.
+  but has no routes in the manifest, or uses `AshTypescript.TypedChannel`
+  and declares publications but isn't in the manifest's `typed_channels:`
+  list (`AshTypescript.Manifest.Custom.typed_channels/1`; a listed channel
+  none of whose events exists fails codegen instead). `source` is a
+  manifest module or `%Ash.Info.Manifest{}`; `nil` reads the configured
+  manifest and honours `AshTypescript.with_manifest/2`.
 
   Returns a formatted warning string, or nil when every typed module is listed
   or `warn_on_unlisted_typed_modules` is `false`.
@@ -262,7 +264,7 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
   # Returns `{unlisted_controllers, unlisted_channels}`, both sorted.
   defp find_unlisted_typed_modules(modules, source) do
     listed_controllers = source |> Custom.routes() |> MapSet.new(& &1.source_module)
-    listed_channels = source |> Custom.publications() |> MapSet.new(& &1.channel_module)
+    listed_channels = source |> Custom.typed_channels() |> MapSet.new()
 
     {unlisted(modules, &declares_routes?/1, listed_controllers),
      unlisted(modules, &declares_publications?/1, listed_channels)}

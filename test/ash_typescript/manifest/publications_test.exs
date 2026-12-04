@@ -77,4 +77,27 @@ defmodule AshTypescript.Manifest.PublicationsTest do
                Custom.publication(m, channel, AshTypescript.Test.ChannelItem, "item_created")
     end
   end
+
+  test "the manifest stores the listed typed channels" do
+    listed =
+      Enum.sort([
+        AshTypescript.Test.OrgChannel,
+        AshTypescript.Test.ContentFeedChannel,
+        AshTypescript.Test.ModerationChannel,
+        AshTypescript.Test.FullActivityChannel,
+        AshTypescript.Test.TrackerChannel
+      ])
+
+    assert Custom.typed_channels(AshTypescript.Test.Manifest) == listed
+
+    pascal =
+      AshTypescript.Manifest.redecorate(AshTypescript.manifest(), output_formatter: :pascal_case)
+
+    assert Custom.typed_channels(pascal) == listed
+  end
+
+  test "a manifest without listed channels stores none", %{manifest: m} do
+    assert Custom.typed_channels(m) == [FeedChannel]
+    assert Custom.typed_channels(InlineManifest.build!(typed_channels: [])) == []
+  end
 end

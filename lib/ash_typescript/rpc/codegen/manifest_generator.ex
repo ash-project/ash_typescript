@@ -39,8 +39,6 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
     has_namespaces? = has_meaningful_namespaces?(namespaced_actions)
 
-    date = Date.utc_today() |> Date.to_string()
-
     content =
       if has_namespaces? do
         generate_namespace_grouped_content(namespaced_actions, include_internals?)
@@ -52,8 +50,6 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
     """
     # RPC Action Manifest
-
-    Generated: #{date}
 
     #{content}
     #{tc_section}

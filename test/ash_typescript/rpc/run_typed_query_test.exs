@@ -50,7 +50,12 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
 
       assert error["type"] == "typed_query_not_found"
       assert error["vars"]["typedQueryName"] == "non_existent"
-      assert error["details"]["hint"] == AshTypescript.RpcProfile.stale_client_hint()
+
+      assert error["details"]["suggestion"] ==
+               "Check that a `typed_query` with this name is declared in a `resource` block " <>
+                 "of your domain's `typescript_rpc` section"
+
+      refute Map.has_key?(error["details"], "hint")
     end
 
     test "correctly passes input parameter to RPC action", %{todos: _todos} do

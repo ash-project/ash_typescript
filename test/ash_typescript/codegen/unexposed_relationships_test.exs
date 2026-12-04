@@ -21,7 +21,10 @@ defmodule AshTypescript.Codegen.UnexposedRelationshipsTest do
       types: CodegenTestHelper.types_content(files),
       rpc: CodegenTestHelper.rpc_content(files),
       manifest:
-        AshTypescript.Rpc.Codegen.JsonManifestGenerator.generate_json_manifest(:ash_typescript)
+        AshTypescript.Rpc.Codegen.JsonManifestGenerator.generate_json_manifest(
+          :ash_typescript,
+          Map.keys(files)
+        )
     }
   end
 
