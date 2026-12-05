@@ -397,6 +397,7 @@ npm run compileGeneratedRoutes       # Test generated route helpers compile
 npm run compileGeneratedTypedChannels # Test generated typed channels compile
 npm run compileGeneratedSchemas      # Test generated zod/valibot files compile (exactOptionalPropertyTypes)
 npm run compileShouldPass            # Test valid patterns (type-level)
+npm run compileShouldPassExactOptional # Compile shouldPass/zodParsedInput.ts under --exactOptionalPropertyTypes
 npm run compileShouldFail            # Test invalid patterns fail (type-level)
 npm run testZod                      # Run generated Zod schemas against real data
 npm run testValibot                  # Run generated Valibot schemas against real data
@@ -525,7 +526,9 @@ The manifest is decorated twice: `AshTypescript.RpcMappingSource` supplies the r
 | Typed channel payload pushed unformatted, warning "is not in the manifest" | Channel not in the manifest module's `typed_channels:` | List it on the manifest module and recompile |
 | Codegen warning "Found typed controllers or typed channels not listed in the manifest" | A typed controller/channel of the app isn't in the manifest module's `typed_controllers:` / `typed_channels:`, so codegen skips it | List it on the manifest module and recompile, or `warn_on_unlisted_typed_modules: false` |
 | Routes not generated | Controller not on the manifest module, or no router | List it in `use AshTypescript.Manifest, typed_controllers: [...]`, set `router:` in config; `routes_output_file:` auto-derives as `ash_routes.ts` |
-| Multi-mount ambiguity | Duplicate mounts without `as:` | Add unique `as:` to each scope |
+| Multi-mount ambiguity | Duplicate mounts without `as:` | Give each scope a unique `as:`, or leave `as:` off exactly one of them (that mount gets the unprefixed names) |
+| Codegen warning "Typed controller routes that don't match the router" | A route's DSL verb differs from the router's (a `route :x` without a method counts as GET), or the router doesn't mount the route. Codegen uses the router's verb | Align the DSL verb with the router, or mount the route |
+| Codegen warning "No router is configured" | Typed controller routes exist but `config :ash_typescript, router:` is unset, so every route helper is generated with an empty path (`""`) | Set `config :ash_typescript, router: MyAppWeb.Router` |
 | "load_not_allowed" error | Requested field not in `allowed_loads` | Add field to `allowed_loads` or remove the option |
 | "load_denied" error | Requested field in `denied_loads` | Remove field from `denied_loads` list |
 | "allowed_loads contains invalid load paths" | `allowed_loads`/`denied_loads` entry isn't a loadable public field, or has entries under an aggregate or calculation holding no resource or union, or under a union names no member / has entries under a scalar member (`AshTypescript.Manifest.LoadPaths`) | Fix the path; nested keys validated against the relationship destination, embedded resource or returned resource; unions take member names at the next level (`content: [text: [:display_text]]`) |
@@ -655,6 +658,7 @@ npm run compileGeneratedRoutes       # Validate generated route helpers
 npm run compileGeneratedTypedChannels # Validate generated typed channels
 npm run compileGeneratedSchemas      # Validate generated zod/valibot files
 npm run compileShouldPass            # Test valid patterns (type-level)
+npm run compileShouldPassExactOptional # Compile shouldPass/zodParsedInput.ts under --exactOptionalPropertyTypes
 npm run compileShouldFail            # Test invalid patterns fail (type-level)
 npm run testZod                      # Run generated Zod schemas at runtime
 npm run testValibot                  # Run generated Valibot schemas at runtime
