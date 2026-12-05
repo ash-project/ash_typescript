@@ -136,6 +136,22 @@ defmodule AshTypescript.TypedController.CodegenTest do
     end
   end
 
+  describe "multi-mount with as: names that end alike" do
+    test "prefixes each mount's helpers with its whole scope name" do
+      typescript =
+        CodegenTestHelper.generate_controller_content(
+          router: AshTypescript.Test.ControllerResourceSuffixScopeRouter
+        )
+
+      assert typescript =~ "export function adminLoginPath("
+      assert typescript =~ "export async function adminLogin("
+      assert typescript =~ "export function superadminLoginPath("
+      assert typescript =~ "export async function superadminLogin("
+      refute typescript =~ "export function loginPath("
+      refute typescript =~ "superLogin"
+    end
+  end
+
   describe "route warnings" do
     alias AshTypescript.TypedController.Codegen
     alias AshTypescript.TypedController.Codegen.RouteConfigCollector

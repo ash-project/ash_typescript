@@ -124,6 +124,22 @@ defmodule AshTypescript.TypedController.RouterIntrospectionTest do
     end
   end
 
+  describe "multi-mount with as: names that end alike" do
+    test "each mount keeps its whole scope prefix" do
+      prefixes =
+        AshTypescript.Test.ControllerResourceSuffixScopeRouter
+        |> RouterIntrospector.introspect(routes_config())
+        |> Enum.filter(&(&1.route.name == :login))
+        |> Enum.map(&{&1.path, &1.scope_prefix})
+        |> Enum.sort()
+
+      assert prefixes == [
+               {"/admin/auth/login", "admin"},
+               {"/superadmin/auth/login", "superadmin"}
+             ]
+    end
+  end
+
   describe "ambiguous mount detection" do
     defp ambiguous_mount_error do
       assert {:error, message} =

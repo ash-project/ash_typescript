@@ -146,24 +146,19 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
     |> String.trim_trailing("_")
   end
 
-  defp longest_common_suffix(strings) do
-    strings
-    |> Enum.map(&String.reverse/1)
-    |> longest_common_prefix()
-    |> String.reverse()
-  end
-
-  defp longest_common_prefix([]), do: ""
-  defp longest_common_prefix([single]), do: single
-
-  defp longest_common_prefix([first | rest]) do
-    Enum.reduce(rest, first, fn string, acc ->
+  # Helpers are compared by `_`-separated segment, not by character: `admin_session`
+  # and `superadmin_session` share the suffix `session`, not `admin_session`.
+  defp longest_common_suffix(helpers) do
+    helpers
+    |> Enum.map(&(&1 |> String.split("_") |> Enum.reverse()))
+    |> Enum.reduce(fn segments, acc ->
       acc
-      |> String.graphemes()
-      |> Enum.zip(String.graphemes(string))
+      |> Enum.zip(segments)
       |> Enum.take_while(fn {a, b} -> a == b end)
-      |> Enum.map_join(fn {a, _} -> a end)
+      |> Enum.map(fn {a, _} -> a end)
     end)
+    |> Enum.reverse()
+    |> Enum.join("_")
   end
 
   # Path params and verbs come from the app's own Phoenix router during codegen.
