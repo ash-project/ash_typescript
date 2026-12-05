@@ -227,6 +227,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ### Bug Fixes:
 
+* codegen: a list read with `enable_sort?: false` or `enable_filter?: false` rejects a top-level `sort` or `filter` in its types (`sort?: never` / `filter?: never` in its `<Action>Config`), as documented; before, the generic `Config` parameter skipped TypeScript's excess-property check, so `listTodosNoSort({ sort: "-title" })` compiled and only failed at runtime with `sort_not_supported`
+
 * codegen: a paginated read action with `required?: true` and no `default_limit` requires `page.limit` in its generated config; before, `limit` was optional, though the action has no limit to fall back on
 
 * rpc: resources with `domain: nil` listed in a domain's `resources` block work in every action type: read, create and generic actions, and `validate_action`, run in the entrypoint's domain
@@ -313,7 +315,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * installer: without `--bun` or `--inertia` (and without `--yes`), the installer asks whether to use Bun (for a framework with esbuild) and, where Inertia applies (a framework other than solid, with esbuild), whether to set it up, as documented; before, both were silently off
 
-* installer: `--inertia` with no framework, with `--framework solid` or with `--bundler vite` stops the install with the error that names the conflict instead of being ignored, and an invalid `--framework` or `--bundler` stops it before anything is set up
+* installer: `--inertia` with no framework, with `--framework solid` or with `--bundler vite` stops the install with the error that names the conflict instead of being ignored, and an invalid `--framework` or `--bundler` stops it before anything is set up and before any later prompt (before, `--framework angular` first asked about the bundler, Bun and Inertia)
 
 * installer: the bundler is asked for only when `phoenix_vite` is already set up (`assets/vite.config.mjs` exists); otherwise esbuild is used without asking, and the closing notice says how to rerun with `--framework <f> --bundler vite`. Before, Vite could be chosen at the prompt in a project without `phoenix_vite`, and the install went on to update an `assets/vite.config.mjs` nothing had created
 
@@ -335,9 +337,13 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * typed-controller: invalid routes (path parameters without an argument or with the wrong `allow_nil?`, structured arguments in the URL, ambiguous router mounts) fail `mix ash_typescript.codegen` with a Mix error, and `AshTypescript.Codegen.Orchestrator.generate/2` returns `{:error, message}` for them; before, they raised and the task crashed with a stacktrace
 
+* typed-channel: a payload type name conflict across typed channels fails `mix ash_typescript.codegen` with a Mix error, and `AshTypescript.Codegen.Orchestrator.generate/2` returns `{:error, message}` for it; the message names, for each conflicting type, only the channels that declare it. Before, it raised and the task crashed with a stacktrace, and each type listed every channel with the event
+
 * typed-controller: the missing-argument suggestion adds `allow_nil?: false` for a path parameter present at every mount, and the suggestions render tuple and module types with `inspect/1`; before, they suggested an argument the next check rejected, and a tuple type crashed codegen
 
 * typed-controller: of a route mounted under several scopes, the mount whose scope has no `as:` gets the unprefixed names (`loginPath` next to `adminLoginPath`); before, its names were built from an empty prefix (`_login_path` under `:snake_case`)
+
+* typed-controller: of a route mounted under several scopes, each scope's `as:` name is its prefix even when the names end alike (`adminLoginPath` and `superadminLoginPath` for `as: :admin` and `as: :superadmin`); before, the prefixes were found by comparing helper names character by character, which gave `loginPath` and `superLoginPath`
 
 * typed-controller: the routes file imports the `import_into_generated` modules (deduplicated by `import_name` with `typed_controller_import_into_generated`, whose entry wins) in `:full` and `:paths_only` mode, so a route whose types use an imported custom type compiles; before, it never imported `import_into_generated`, and under `:paths_only` imported nothing. An `import_name` equal to a name the routes file declares now fails codegen ("… imports names that it also imports from … or declares")
 
