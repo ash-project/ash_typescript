@@ -78,37 +78,43 @@ if Code.ensure_loaded?(Igniter) do
       web_module = Igniter.Libs.Phoenix.web_module(igniter)
       yes? = igniter.args.options[:yes] || false
 
-      # Resolve options: CLI flags take precedence, otherwise prompt interactively
+      # Resolve options: CLI flags take precedence, otherwise prompt interactively.
+      # Each flag is checked as soon as it is resolved, so an unsupported one stops
+      # the install before any later prompt.
       framework = resolve_framework(igniter, yes?)
-      {bundler, vite_hint?} = resolve_bundler(igniter, framework, yes?)
-      use_bun = resolve_package_manager(igniter, framework, bundler, yes?)
-      use_inertia = resolve_inertia(igniter, framework, bundler, yes?)
 
-      validated =
-        igniter
-        |> Framework.validate_framework(framework)
-        |> Framework.validate_bundler(bundler)
-        |> validate_bundler_needs_framework(framework)
-        |> validate_inertia_constraints(framework, bundler, use_inertia)
-
-      # The Vite check's rerun hint only makes sense for otherwise valid options.
-      validated =
-        if issues_added?(validated, igniter),
-          do: validated,
-          else: validate_vite_setup(validated, framework, bundler)
-
-      # An unsupported option stops the install before anything is set up.
-      if issues_added?(validated, igniter) do
-        validated
-      else
+      with :ok <- check(igniter, Framework.validate_framework(igniter, framework)),
+           {bundler, vite_hint?} = resolve_bundler(igniter, framework, yes?),
+           :ok <-
+             check(
+               igniter,
+               igniter
+               |> Framework.validate_bundler(bundler)
+               |> validate_bundler_needs_framework(framework)
+             ),
+           use_bun = resolve_package_manager(igniter, framework, bundler, yes?),
+           use_inertia = resolve_inertia(igniter, framework, bundler, yes?),
+           :ok <-
+             check(
+               igniter,
+               validate_inertia_constraints(igniter, framework, bundler, use_inertia)
+             ),
+           # The Vite check's rerun hint only makes sense for otherwise valid options.
+           :ok <- check(igniter, validate_vite_setup(igniter, framework, bundler)) do
         igniter
         |> install(app_name, web_module, framework, bundler, use_bun, use_inertia)
         |> add_next_steps_notice(framework, bundler, use_inertia, vite_hint?)
+      else
+        # An unsupported option stops the install before anything is set up.
+        {:issues, validated} -> validated
       end
     end
 
-    defp issues_added?(validated, igniter),
-      do: length(validated.issues) > length(igniter.issues)
+    defp check(igniter, validated) do
+      if length(validated.issues) > length(igniter.issues),
+        do: {:issues, validated},
+        else: :ok
+    end
 
     defp install(igniter, app_name, web_module, framework, bundler, use_bun, use_inertia) do
       # Core setup (always runs)

@@ -380,6 +380,23 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
       refute_creates(igniter, "assets/js/index.tsx")
     end
 
+    test "an invalid --framework is reported before any prompt" do
+      igniter = install(["--framework", "angular"], %{"assets/vite.config.mjs" => @vite_config})
+
+      assert igniter.issues == [
+               "Invalid framework 'angular'. Supported: react, vue, svelte, solid"
+             ]
+
+      refute_received {:mix_shell, :prompt, _}
+    end
+
+    test "an invalid --bundler is reported before any prompt" do
+      igniter = install(["--framework", "react", "--bundler", "webpack"])
+
+      assert igniter.issues == ["Invalid bundler 'webpack'. Supported: esbuild, vite"]
+      refute_received {:mix_shell, :prompt, _}
+    end
+
     test "--bundler with None picked at the prompt reports that it needs a framework" do
       send(self(), {:mix_shell_input, :prompt, "0"})
 
