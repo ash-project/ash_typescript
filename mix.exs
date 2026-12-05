@@ -256,7 +256,7 @@ defmodule AshTypescript.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:ash, ash_version("~> 3.27")},
+      {:ash, ash_version("~> 3.38 and >= 3.38.1")},
       {:ash_rpc, ash_rpc_version()},
       {:phoenix, "~> 1.7"},
       {:ash_postgres, "~> 2.0", only: [:dev, :test]},
