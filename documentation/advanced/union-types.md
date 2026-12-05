@@ -116,7 +116,7 @@ await createTodo({
 });
 ```
 
-An input that isn't an object, names no member, or names more than one member fails with `invalid_union_input`. For an input that names no member or several, `details.suggestion` is a template whose `%{expectedMembers}` placeholder `vars.expectedMembers` fills with the member names; for one that isn't an object, it shows the `{"member_name": value}` shape.
+An input that isn't an object, names no member, or names more than one member fails with `invalid_union_input`. Its `path` holds the input keys and array indexes down to the union value (`["content"]` for a top-level `content` input, `["items", 2, "content"]` inside the third item of a list), and each bad union input in a request gets its own error, next to any `unknown_input` errors. For an input that names no member or several, `details.suggestion` is a template whose `%{expectedMembers}` placeholder `vars.expectedMembers` fills with the member names; for one that isn't an object, it shows the `{"member_name": value}` shape.
 
 ## Next Steps
 

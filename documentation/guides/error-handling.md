@@ -459,9 +459,12 @@ running the action, in both `validate_action` and `run_action`: Ash's own
 errors and exceptions (`forbidden`, `not_found`, ...). The default is
 `AshRpc.DefaultErrorHandler`, which returns errors unchanged. They don't see
 the errors the runtime reports while parsing the request (`action_not_found`,
-`unknown_input`, field-selection errors, ...), nor an exception that escapes
-the action and is caught by the runtime (logged, and returned as a generic
-error).
+`unknown_input`, field-selection errors, `load_denied`, ...), nor an exception
+that escapes the action and is caught by the runtime (logged, and returned as a
+generic error). Errors found inside a `filter` or `sort` value do reach them,
+because they become Ash errors on the query. Redacting in a handler therefore
+covers the action's own errors and those of `filter` and `sort`, not the
+request-parsing errors.
 
 A handler that raises (or throws) fails closed: the error it was handling is
 logged with a generated error ID and replaced by an `internal_error` carrying

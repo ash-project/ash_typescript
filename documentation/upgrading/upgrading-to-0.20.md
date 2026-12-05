@@ -1035,8 +1035,9 @@ These are built-in declarations now. See
 
 - Internal runtime modules (pipeline, field processing, formatters, error
   builder) moved from `AshTypescript.Rpc.*` to `AshRpc.*` (for example
-  `AshRpc.Pipeline`, `AshRpc.RequestedFieldsProcessor`, `AshRpc.ErrorBuilder`),
-  and `AshTypescript.ErrorFormatter` is now `AshRpc.ErrorFormatter`. They take
+  `AshRpc.RequestedFieldsProcessor` and `AshRpc.ErrorBuilder`; the request
+  pipeline itself is internal to ash_rpc), and `AshTypescript.ErrorFormatter`
+  is now `AshRpc.ErrorFormatter`. They take
   an explicit `AshRpc.Runtime` (`AshRpc.Runtime.new(AshTypescript.RpcProfile)`)
   instead of an OTP app name or global config.
 - `AshTypescript.Rpc.ValidationErrorSchemas` is removed.

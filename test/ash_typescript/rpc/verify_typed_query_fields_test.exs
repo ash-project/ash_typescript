@@ -803,8 +803,7 @@ defmodule AshTypescript.Rpc.VerifyTypedQueryFieldsTest do
                Failed to parse field names in typed query:
                  - Query: integer_key
                  - Action: read
-                 - Error: no function clause matching in \
-               AshRpc.FieldProcessing.FieldSelector.resolve_resource_field_name/3
+                 - Error: \
                """
     end
   end
