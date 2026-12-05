@@ -219,6 +219,8 @@ rpc_action :list_tasks, :read_with_meta, show_metadata: [:has_more]     # ❌ re
 
 Nested keywords under an aggregate or a calculation that doesn't return a resource or a union are rejected too (`has no fields to load under it`). Under a union, the next level names its members: an unknown member, or a member's field written directly under the union, is `no member :x in the union :content`, and nested keywords under a scalar member are rejected (`the member :note of the union :content … has no fields to load under it`).
 
+An entry that is neither a field name atom nor a `{field, [entries]}` pair (`[comments: :author]`, `["author"]`) fails earlier, when the domain compiles: `invalid list in :allowed_loads option: invalid value for list element at position 0: {:comments, :author} at the top level is not a load path entry`.
+
 The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Fix the path; nested keywords are validated against the relationship's destination, the embedded resource, the resource a calculation returns, or the union's members:

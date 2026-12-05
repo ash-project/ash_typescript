@@ -223,6 +223,55 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest do
       assert message =~ "name"
     end
 
+    test "rejects entries that are not a field name or a {field, entries} pair" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule MalformedLoadsDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :list_malformed, :read, allowed_loads: [items: :name]
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end
+
+      assert Exception.message(error) =~ "list_malformed"
+      assert Exception.message(error) =~ "allowed_loads"
+
+      assert Exception.message(error) =~
+               "{:items, :name} at the top level is not a load path entry"
+    end
+
+    test "rejects a malformed nested entry, naming where it is" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule MalformedNestedLoadsDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :list_malformed_nested, :read, denied_loads: [items: ["name"]]
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end
+
+      assert Exception.message(error) =~ "denied_loads"
+      assert Exception.message(error) =~ ~s("name" under items is not a load path entry)
+    end
+
     test "rejects unknown fields nested under an embedded attribute" do
       {domain, stderr} =
         define_quietly(fn ->

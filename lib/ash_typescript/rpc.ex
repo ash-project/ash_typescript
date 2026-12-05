@@ -227,12 +227,12 @@ defmodule AshTypescript.Rpc do
         default: true
       ],
       allowed_loads: [
-        type: {:list, :any},
+        type: {:list, {:custom, __MODULE__, :validate_load_entry, []}},
         doc:
           "Restricts loadable fields to only those specified. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `denied_loads`."
       ],
       denied_loads: [
-        type: {:list, :any},
+        type: {:list, {:custom, __MODULE__, :validate_load_entry, []}},
         doc:
           "Denies loading of the specified fields. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `allowed_loads`."
       ]
@@ -309,6 +309,39 @@ defmodule AshTypescript.Rpc do
   }
 
   use Spark.Dsl.Extension, sections: [@rpc]
+
+  @doc false
+  # The entry type of `allowed_loads` / `denied_loads`: a field name (atom) or
+  # a `{field, list}` pair, at every level. Whether each name is a loadable
+  # field is checked later, against the manifest (`AshTypescript.Manifest.LoadPaths`).
+  @spec validate_load_entry(term()) :: {:ok, term()} | {:error, String.t()}
+  def validate_load_entry(entry) do
+    case malformed_load_entry([entry], []) do
+      nil ->
+        {:ok, entry}
+
+      {malformed, path} ->
+        {:error,
+         "#{inspect(malformed)} #{load_entry_place(path)} is not a load path entry " <>
+           "(an entry is a field name atom or a {field, [entries]} pair)"}
+    end
+  end
+
+  defp malformed_load_entry(loads, path) do
+    Enum.find_value(loads, fn
+      field when is_atom(field) ->
+        nil
+
+      {field, nested} when is_atom(field) and is_list(nested) ->
+        malformed_load_entry(nested, path ++ [field])
+
+      other ->
+        {other, path}
+    end)
+  end
+
+  defp load_entry_place([]), do: "at the top level"
+  defp load_entry_place(path), do: "under #{Enum.join(path, ".")}"
 
   def codegen(args) do
     Mix.Task.reenable("ash_typescript.codegen")
