@@ -219,6 +219,27 @@ defmodule AshTypescript.CodegenCheckTest do
     end
   end
 
+  describe "typed channel errors" do
+    test "mix ash_typescript.codegen reports a payload type conflict as a Mix error" do
+      manifest =
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [],
+          typed_channels: [
+            AshTypescript.Test.TypedChannel.ConflictChannelA,
+            AshTypescript.Test.TypedChannel.ConflictChannelB
+          ]
+        )
+
+      AshTypescript.with_manifest(manifest, fn ->
+        assert_raise Mix.Error,
+                     ~r/Payload type name conflict detected across typed channels/,
+                     fn ->
+                       Mix.Tasks.AshTypescript.Codegen.run(["--dry-run"])
+                     end
+      end)
+    end
+  end
+
   describe "multi-file output" do
     setup %{tmp_dir: tmp_dir} do
       Application.put_env(:ash_typescript, :enable_namespace_files, true)

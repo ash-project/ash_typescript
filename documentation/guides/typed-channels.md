@@ -364,7 +364,7 @@ Map types with `:fields` constraints, nested ones included, generate plain objec
 
 When multiple channels are configured, payload type aliases are deduplicated by name. If two channels both subscribe to `article_published` from the same resource, only one `ArticlePublishedPayload` type is emitted in `ash_types.ts`.
 
-If two different resources declare publications with the same event name but different `returns` types (whether auto-derived or explicit) and those resources appear in separate channels, codegen will raise an error:
+If two different resources declare publications with the same event name but different `returns` types (whether auto-derived or explicit) and those resources appear in separate channels, `mix ash_typescript.codegen` fails with an error that lists each event, its channel and its type:
 
 ```
 Payload type name conflict detected across typed channels.

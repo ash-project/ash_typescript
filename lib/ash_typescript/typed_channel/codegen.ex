@@ -64,6 +64,9 @@ defmodule AshTypescript.TypedChannel.Codegen do
   - Per-channel branded type, events map, handlers type, and refs type
 
   Subscription helper functions are NOT included — use `generate_all_channel_functions/1`.
+
+  Throws `{:error, message}` when one payload type name maps to different types
+  across channels (`AshTypescript.Codegen.Orchestrator.generate/2` returns it).
   """
   @spec generate_all_channel_types([{module(), String.t()}]) :: String.t()
   def generate_all_channel_types(channel_entries) do
@@ -328,7 +331,9 @@ defmodule AshTypescript.TypedChannel.Codegen do
             |> Enum.map_join("\n", fn %{event: event, ts_type: ts_type} ->
               channels =
                 channel_data
-                |> Enum.filter(fn {_, _, evts} -> Enum.any?(evts, &(&1.event == event)) end)
+                |> Enum.filter(fn {_, _, evts} ->
+                  Enum.any?(evts, &(&1.event == event and &1.ts_type == ts_type))
+                end)
                 |> Enum.map_join(", ", fn {mod, _, _} -> inspect(mod) end)
 
               "    event #{inspect(event)} (in #{channels}) → #{ts_type}"
@@ -337,16 +342,21 @@ defmodule AshTypescript.TypedChannel.Codegen do
           "  #{type_name}:\n#{variants}"
         end)
 
-      raise """
-      Payload type name conflict detected across typed channels.
+      # Thrown, not raised: `Orchestrator.generate/2` catches `{:error, message}`
+      # and the mix task reports it as a Mix error.
+      throw(
+        {:error,
+         """
+         Payload type name conflict detected across typed channels.
 
-      The following events produce the same TypeScript type name but map to different types:
+         The following events produce the same TypeScript type name but map to different types:
 
-      #{details}
+         #{details}
 
-      Rename the conflicting events so each event name maps to a unique payload type, \
-      or ensure they return the same type.
-      """
+         Rename the conflicting events so each event name maps to a unique payload type, \
+         or ensure they return the same type.
+         """}
+      )
     end
   end
 

@@ -552,30 +552,25 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
       )
     end
 
-    test "raises when same event name maps to different TypeScript types across channels" do
-      assert_raise RuntimeError, ~r/Payload type name conflict/, fn ->
-        with_conflict_manifest(fn ->
-          Codegen.generate_all_channel_types([
-            {AshTypescript.Test.TypedChannel.ConflictChannelA, "conflict_a:*"},
-            {AshTypescript.Test.TypedChannel.ConflictChannelB, "conflict_b:*"}
-          ])
-        end)
-      end
-    end
+    test "throws the conflict when same event name maps to different TypeScript types across channels" do
+      assert {:error, message} =
+               catch_throw(
+                 with_conflict_manifest(fn ->
+                   Codegen.generate_all_channel_types([
+                     {AshTypescript.Test.TypedChannel.ConflictChannelA, "conflict_a:*"},
+                     {AshTypescript.Test.TypedChannel.ConflictChannelB, "conflict_b:*"}
+                   ])
+                 end)
+               )
 
-    test "error message includes conflicting type name and details" do
-      error =
-        assert_raise RuntimeError, fn ->
-          with_conflict_manifest(fn ->
-            Codegen.generate_all_channel_types([
-              {AshTypescript.Test.TypedChannel.ConflictChannelA, "conflict_a:*"},
-              {AshTypescript.Test.TypedChannel.ConflictChannelB, "conflict_b:*"}
-            ])
-          end)
-        end
+      assert message =~ "Payload type name conflict detected across typed channels."
+      assert message =~ "  ItemCreatedPayload:\n"
 
-      assert error.message =~ "ItemCreatedPayload"
-      assert error.message =~ "item_created"
+      assert message =~
+               ~s[    event "item_created" (in AshTypescript.Test.TypedChannel.ConflictChannelA) → {id: UUID}\n]
+
+      assert message =~
+               ~s[    event "item_created" (in AshTypescript.Test.TypedChannel.ConflictChannelB) → {key: string | null}\n]
     end
 
     test "no conflict when same event name maps to identical TypeScript type" do
