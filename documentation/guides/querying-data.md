@@ -183,7 +183,7 @@ end
 ```
 
 When disabled:
-- The `sort` parameter is **not included** in TypeScript types
+- Passing `sort` is a TypeScript error (the config types it as `never`)
 - A `sort` sent anyway is rejected with a `sort_not_supported` error (`details.reason: "disabled"`)
 - Filtering and pagination remain available
 
@@ -193,7 +193,7 @@ const rankedTodos = await listRankedTodos({
   fields: ["id", "title", "rank"],
   filter: { status: { eq: "pending" } }, // Still available
   page: { limit: 20 }                    // Still available
-  // sort: "-rank"                       // Not available in types
+  // sort: "-rank"                       // Type error
 });
 ```
 
@@ -390,8 +390,7 @@ end
 ```
 
 When disabled:
-- The `filter` parameter is **not included** in TypeScript types
-- The action's config type has no `filter` key (the resource's `FilterInput` type is still generated for other actions)
+- Passing `filter` is a TypeScript error (the config types it as `never`); the resource's `FilterInput` type is still generated for other actions
 - A `filter` sent anyway is rejected with a `filter_not_supported` error (`details.reason: "disabled"`)
 
 ```typescript

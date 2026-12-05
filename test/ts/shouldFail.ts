@@ -28,6 +28,7 @@ import "./shouldFail/invalidTypedChannelUsage";
 import "./shouldFail/nonFieldCalculations";
 import "./shouldFail/invalidSort";
 import "./shouldFail/nestedQueryOpts";
+import "./shouldFail/disabledQueryOptions";
 import "./shouldFail/typedControllerResults";
 import "./shouldFail/getByMappedField";
 import "./shouldFail/validationGetBy";

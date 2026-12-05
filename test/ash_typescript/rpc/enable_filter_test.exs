@@ -58,6 +58,21 @@ defmodule AshTypescript.Rpc.EnableFilterTest do
     end
   end
 
+  describe "enable_filter? - a disabled filter is never in the exported config" do
+    # The function takes `Config extends <Name>Config`, which skips TypeScript's
+    # excess-property check, so a missing key alone doesn't reject it.
+    test "enable_filter?: false types filter as never" do
+      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      [config] =
+        Regex.run(~r/^export type ListTodosNoFilterConfig = \{\n.*?^\};$/ms, ts_output)
+
+      assert config =~ "\n  filter?: never;\n"
+      refute config =~ "TodoFilterInput"
+      refute config =~ "sort?: never"
+    end
+  end
+
   describe "enable_filter? - TypeScript function body generation" do
     setup do
       {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()

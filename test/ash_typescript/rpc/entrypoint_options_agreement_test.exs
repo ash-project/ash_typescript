@@ -74,8 +74,9 @@ defmodule AshTypescript.Rpc.EntrypointOptionsAgreementTest do
       expect_filter = list_read? and EntrypointOptions.filter_enabled?(e)
       expect_sort = list_read? and EntrypointOptions.sort_enabled?(e)
 
-      assert config =~ "\n  filter?:" == expect_filter, "#{label}: #{config}"
-      assert config =~ "\n  sort?:" == expect_sort, "#{label}: #{config}"
+      # A disabled key is absent, or `never` in an exported `<Action>Config`.
+      assert config =~ ~r/\n  filter\?: (?!never;)/ == expect_filter, "#{label}: #{config}"
+      assert config =~ ~r/\n  sort\?: (?!never;)/ == expect_sort, "#{label}: #{config}"
       assert context.supports_filtering == expect_filter, label
       assert context.supports_sorting == expect_sort, label
     end

@@ -245,7 +245,7 @@ end
 ```
 
 When `enable_filter?: false`:
-- The `filter` parameter is **not included** in TypeScript types
+- Passing `filter` is a TypeScript error (the config types it as `never`)
 - The resource's `FilterInput` type is still generated for other actions
 - A `filter` sent by the client is rejected with a `filter_not_supported` error (`details.reason: "disabled"`)
 - The same applies to nested relationship load options of the action (`{ comments: { filter, fields } }`): their `filter` is omitted from the types too, and rejected with the same error
@@ -255,7 +255,7 @@ When `enable_filter?: false`:
 const result = await listRecentTodos({
   fields: ["id", "title"],
   input: { daysBack: 7 }  // Use action arguments for filtering
-  // filter: { ... }      // Not available in types
+  // filter: { ... }      // Type error
 });
 ```
 
@@ -276,7 +276,7 @@ end
 ```
 
 When `enable_sort?: false`:
-- The `sort` parameter is **not included** in TypeScript types
+- Passing `sort` is a TypeScript error (the config types it as `never`)
 - A `sort` sent by the client is rejected with a `sort_not_supported` error (`details.reason: "disabled"`)
 - The same applies to nested relationship load options of the action (`{ comments: { sort, fields } }`): their `sort` is omitted from the types too, and rejected with the same error
 
@@ -284,7 +284,7 @@ When `enable_sort?: false`:
 // With enable_sort?: false
 const result = await listRankedTodos({
   fields: ["id", "title", "rank"]
-  // sort: "-rank"  // Not available in types
+  // sort: "-rank"  // Type error
 });
 ```
 

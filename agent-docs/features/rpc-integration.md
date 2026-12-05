@@ -111,8 +111,8 @@ manifest's `config` type).
 | `get_by` | `get_by` | `[]` | `getBy: { … }` config field; single-result type | One record looked up by those fields |
 | `identities` | `identities` | `[:_primary_key]` | `identity: …` config field on update/destroy (omitted for `[]`) | Lookup by primary key or the named identity |
 | `not_found_error?` | `not_found_error?` | `nil` → global `AshTypescript.Rpc.not_found_error?/0` | `false` adds `\| null` to get-style result types | `true`: a `not_found` error; `false`: `data: null` |
-| `enable_filter?` | `enable_filter?` | `!= false` | `false` drops the `filter` config field | `filter_not_supported`, `details.reason: "disabled"` |
-| `enable_sort?` | `enable_sort?` | `!= false` | `false` drops the `sort` config field | `sort_not_supported`, `details.reason: "disabled"` |
+| `enable_filter?` | `enable_filter?` | `!= false` | `false` drops the `filter` config field (`filter?: never` in an exported `<Action>Config`) | `filter_not_supported`, `details.reason: "disabled"` |
+| `enable_sort?` | `enable_sort?` | `!= false` | `false` drops the `sort` config field (`sort?: never` in an exported `<Action>Config`) | `sort_not_supported`, `details.reason: "disabled"` |
 | `allowed_loads` / `denied_loads` | `load_restrictions` | `{:allow, _}` / `{:deny, _}` / `:none` | Restricted `<Action>Schema` | `load_not_allowed` / `load_denied` |
 | `show_metadata` | `exposed_metadata_fields` | via `AshRpc.Introspection.get_exposed_metadata_fields/2` (`nil`/`true` = all, `false`/`[]` = none; `RpcMappingSource` passes `true` as `nil`) | `metadataFields` config field and metadata result types | Only exposed metadata is returned |
 | `metadata_field_names` | `metadata_field_names` | `Map.new` | Mapped names in the metadata types | Mapped metadata names on the wire |
@@ -135,7 +135,10 @@ rpc_action :list_todos_minimal, :read, enable_filter?: false, enable_sort?: fals
 
 **When `enable_filter?: false`** (likewise `enable_sort?: false`):
 - **Codegen**: `supports_filtering` (`supports_sorting`) is `false` in the action context
-- **TypeScript**: no `filter` (`sort`) field in the generated config type
+- **TypeScript**: no typed `filter` (`sort`) field in the generated config type. An exported
+  `<Action>Config` (list reads with optional pagination) has `filter?: never` (`sort?: never`)
+  instead, because the function's `Config extends <Action>Config` parameter skips TypeScript's
+  excess-property check (`TypeBuilders.build_optional_pagination_config/2`)
 - **Client sees**: a `filter` (`sort`) param returns `filter_not_supported`
   (`sort_not_supported`) with `details.reason: "disabled"`
 

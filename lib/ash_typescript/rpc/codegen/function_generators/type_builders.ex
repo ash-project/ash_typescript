@@ -61,13 +61,27 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypeBuilders do
           )
         end)
 
-      config_body = "{\n#{Enum.join(config_fields_concrete, "\n")}\n}"
+      config_body =
+        "{\n#{Enum.join(config_fields_concrete ++ disabled_query_fields(shape.context), "\n")}\n}"
+
       config_export = "export type #{config_type_name} = #{config_body};\n\n"
       {config_export, config_type_name}
     else
       config_body = "{\n#{Enum.join(config_fields, "\n")}\n}"
       {"", config_body}
     end
+  end
+
+  # The function takes `Config extends <Name>Config`, which skips TypeScript's
+  # excess-property check, so a disabled `filter` or `sort` is typed `never` to be
+  # rejected (the runtime rejects it too). This config is only for list reads.
+  defp disabled_query_fields(context) do
+    [
+      {context.supports_filtering, formatted_filter_field()},
+      {context.supports_sorting, formatted_sort_field()}
+    ]
+    |> Enum.reject(fn {supported?, _key} -> supported? end)
+    |> Enum.map(fn {_supported?, key} -> "  #{key}?: never;" end)
   end
 
   defp build_destroy_result_type(shape, success_field, error_type_def, config_type_ref) do
