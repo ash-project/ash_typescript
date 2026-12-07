@@ -372,6 +372,7 @@ defmodule AshTypescript.Rpc.Errors do
   defp serialize_error(%NaiveDateTime{} = value), do: NaiveDateTime.to_iso8601(value)
   defp serialize_error(%Decimal{} = value), do: Decimal.to_string(value, :normal)
   defp serialize_error(%Ash.CiString{} = value), do: Ash.CiString.value(value)
+  defp serialize_error(%Regex{} = value), do: inspect(value)
 
   # Structs we have no serialization for are reduced to their module name.
   # Unwrapping them with Map.from_struct/1 would emit every field to the client,
