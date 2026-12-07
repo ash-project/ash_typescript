@@ -163,6 +163,7 @@ defmodule AshTypescript.Test.TodoMetadata do
   validations do
     validate present(:category), message: "Category is required"
     validate compare(:priority_score, greater_than_or_equal_to: 0)
+    validate match(:subcategory, ~r/^[a-z-]+$/)
   end
 
   identities do

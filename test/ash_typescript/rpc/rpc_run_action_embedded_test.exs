@@ -4,6 +4,7 @@
 
 defmodule AshTypescript.Rpc.RpcRunActionEmbeddedTest do
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
   alias AshTypescript.Rpc
   alias AshTypescript.Test.TestHelpers
 
@@ -790,6 +791,33 @@ defmodule AshTypescript.Rpc.RpcRunActionEmbeddedTest do
       assert is_list(result["errors"])
       [error | _] = result["errors"]
       assert error["type"] == "invalid_field_selection"
+    end
+
+    test "returns a failed match validation's pattern as a string", %{conn: conn} do
+      %{"success" => true, "data" => user} =
+        Rpc.run_action(:ash_typescript, conn, %{
+          "action" => "create_user",
+          "input" => %{"name" => "Match User", "email" => "match@example.com"},
+          "fields" => ["id"]
+        })
+
+      {result, log} =
+        with_log(fn ->
+          Rpc.run_action(:ash_typescript, conn, %{
+            "action" => "create_todo",
+            "input" => %{
+              "title" => "Invalid Subcategory",
+              "userId" => user["id"],
+              "metadata" => %{"category" => "work", "subcategory" => "Frontend"}
+            },
+            "fields" => ["id"]
+          })
+        end)
+
+      assert result["success"] == false
+      [error] = result["errors"]
+      assert error["vars"]["match"] == "~r/^[a-z-]+$/"
+      refute log =~ "Dropped a Regex value"
     end
   end
 
