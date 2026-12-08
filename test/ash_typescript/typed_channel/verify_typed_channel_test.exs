@@ -216,6 +216,62 @@ defmodule AshTypescript.TypedChannel.VerifyTypedChannelTest do
       assert warnings =~ "secret_removed"
     end
 
+    test "warns when any publication matching the event is not marked public?" do
+      warnings =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          defmodule PartlyPublicItem do
+            @moduledoc false
+            use Ash.Resource, domain: nil, notifiers: [Ash.Notifier.PubSub]
+
+            pub_sub do
+              module AshTypescript.Test.TestEndpoint
+              prefix "verifier_partly_public"
+
+              publish :create, [:id],
+                event: "partly_changed",
+                public?: true,
+                returns: :string,
+                transform: fn n -> n.data.id end
+
+              # intentionally no `public?: true`
+              publish :update, [:id],
+                event: "partly_changed",
+                returns: :string,
+                transform: fn n -> n.data.id end
+            end
+
+            attributes do
+              uuid_primary_key :id
+            end
+
+            actions do
+              defaults [:read, :create, :update]
+            end
+          end
+
+          defmodule PartlyPublicChannel do
+            @moduledoc false
+            use Phoenix.Channel
+            use AshTypescript.TypedChannel
+
+            def join(_topic, _payload, socket), do: {:ok, socket}
+
+            typed_channel do
+              topic "verifier_partly:*"
+
+              resource PartlyPublicItem do
+                publish :partly_changed
+              end
+            end
+          end
+
+          assert :ok = VerifyTypedChannel.verify(PartlyPublicChannel.spark_dsl_config())
+        end)
+
+      assert warnings =~ "is not marked `public?: true`"
+      assert warnings =~ "partly_changed"
+    end
+
     test "stays silent when warn_on_non_public_publications is false" do
       set_flag_false(:warn_on_non_public_publications)
 

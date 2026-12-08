@@ -13,20 +13,22 @@ defmodule AshTypescript.TypedChannel.Info do
     sections: [:typed_channel]
 
   @doc """
-  Finds the `Ash.Notifier.PubSub` publication matching `event`.
+  The `Ash.Notifier.PubSub` publications matching `event`, in declaration order.
 
   Accepts either the resource module or an already-fetched publication list.
   Matching falls back to the action name for publications with no `event:`.
+  Several publications of a resource may share an event (one per action, for
+  example); the manifest requires them to have the same `returns`.
   """
-  @spec find_publication(module() | [struct()], String.t()) :: struct() | nil
-  def find_publication(resource, event) when is_atom(resource) do
+  @spec find_publications(module() | [struct()], String.t()) :: [struct()]
+  def find_publications(resource, event) when is_atom(resource) do
     resource
     |> Ash.Notifier.PubSub.Info.publications()
-    |> find_publication(event)
+    |> find_publications(event)
   end
 
-  def find_publication(publications, event) when is_list(publications) do
-    Enum.find(publications, fn pub -> to_string(pub.event || pub.action) == event end)
+  def find_publications(publications, event) when is_list(publications) do
+    Enum.filter(publications, fn pub -> to_string(pub.event || pub.action) == event end)
   end
 
   @doc "Whether or not a given module uses the AshTypescript.TypedChannel DSL."

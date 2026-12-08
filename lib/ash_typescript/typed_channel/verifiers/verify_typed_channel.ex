@@ -49,7 +49,7 @@ defmodule AshTypescript.TypedChannel.Verifiers.VerifyTypedChannel do
         Enum.flat_map(channel_resource.publications, fn pub ->
           event_str = to_string(pub.event)
 
-          if Info.find_publication(publications, event_str) do
+          if Info.find_publications(publications, event_str) != [] do
             []
           else
             [
@@ -117,11 +117,11 @@ defmodule AshTypescript.TypedChannel.Verifiers.VerifyTypedChannel do
       publications = Ash.Notifier.PubSub.Info.publications(resource_module)
 
       Enum.reduce(channel_resource.publications, acc, fn pub, non_public ->
-        case Info.find_publication(publications, to_string(pub.event)) do
-          nil -> non_public
-          %{public?: true} -> non_public
-          _not_public -> [{resource_module, pub.event} | non_public]
-        end
+        if publications
+           |> Info.find_publications(to_string(pub.event))
+           |> Enum.all?(& &1.public?),
+           do: non_public,
+           else: [{resource_module, pub.event} | non_public]
       end)
     end)
   end

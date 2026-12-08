@@ -37,6 +37,7 @@ defmodule AshTypescript.Manifest.TypedRouteCollector do
       source_module: module,
       controller_module: controller_module,
       name: dsl_route.name,
+      method: dsl_route.method,
       inputs: Enum.map(dsl_route.arguments, &argument/1),
       returns: dsl_route.returns && resolve(dsl_route.returns, dsl_route.constraints),
       zod_schema_name: dsl_route.zod_schema_name,
@@ -60,20 +61,42 @@ defmodule AshTypescript.Manifest.TypedRouteCollector do
           # Skipped only when the resource has no such publication
           # (VerifyTypedChannel reports that); a publication without
           # `returns` is kept with `returns: nil`.
-          publication <-
-            resource
-            |> ensure_compiled()
-            |> ChannelInfo.find_publication(to_string(event))
-            |> List.wrap() do
+          matches =
+            resource |> ensure_compiled() |> ChannelInfo.find_publications(to_string(event)),
+          matches != [] do
         %Publication{
           channel_module: module,
           resource: resource,
           event: to_string(event),
-          returns: publication.returns && resolve(publication.returns, publication.constraints)
+          returns: shared_returns!(module, resource, to_string(event), matches)
         }
       end
     else
       []
+    end
+  end
+
+  # An event's payload is typed and formatted by one `returns`, and
+  # `handle_out/3` can't tell which publication sent a payload, so every
+  # publication matching the event must have the same one.
+  defp shared_returns!(module, resource, event, matches) do
+    case matches
+         |> Enum.map(&(&1.returns && resolve(&1.returns, &1.constraints)))
+         |> Enum.uniq() do
+      [returns] ->
+        returns
+
+      _different ->
+        actions = Enum.map_join(matches, ", ", &inspect(&1.action))
+
+        raise Spark.Error.DslError,
+          module: module,
+          path: [:typed_channel],
+          message:
+            "#{inspect(module)} publication #{inspect(event)} of #{inspect(resource)} matches " <>
+              "#{length(matches)} publications (actions #{actions}) with different `returns`.\n\n" <>
+              "An event has one payload type: give these publications the same `returns`, " <>
+              "or give them different `event:` names and declare each in the channel."
     end
   end
 

@@ -2,6 +2,88 @@
 #
 # SPDX-License-Identifier: MIT
 
+defmodule AshTypescript.Manifest.PublicationsTest.SharedEvent do
+  @moduledoc false
+  # Publications sharing one event: `post_changed` with different `returns`,
+  # `post_touched` with the same.
+  use Ash.Resource, domain: nil, notifiers: [Ash.Notifier.PubSub]
+
+  pub_sub do
+    module AshTypescript.Test.TestEndpoint
+    prefix "shared_event_posts"
+
+    publish :create, [:id],
+      event: "post_changed",
+      public?: true,
+      returns: :map,
+      constraints: [fields: [id: [type: :uuid, allow_nil?: false]]],
+      transform: fn notification -> %{id: notification.data.id} end
+
+    publish :update, [:id],
+      event: "post_changed",
+      public?: true,
+      returns: :map,
+      constraints: [fields: [touch_count: [type: :integer, allow_nil?: false]]],
+      transform: fn _notification -> %{touch_count: 1} end
+
+    publish :create, [:id],
+      event: "post_touched",
+      public?: true,
+      returns: :map,
+      constraints: [fields: [id: [type: :uuid, allow_nil?: false]]],
+      transform: fn notification -> %{id: notification.data.id} end
+
+    publish :update, [:id],
+      event: "post_touched",
+      public?: true,
+      returns: :map,
+      constraints: [fields: [id: [type: :uuid, allow_nil?: false]]],
+      transform: fn notification -> %{id: notification.data.id} end
+  end
+
+  attributes do
+    uuid_primary_key :id
+  end
+
+  actions do
+    defaults [:read, :create, :update]
+  end
+end
+
+defmodule AshTypescript.Manifest.PublicationsTest.ChangedChannel do
+  @moduledoc false
+  use Phoenix.Channel
+  use AshTypescript.TypedChannel
+
+  typed_channel do
+    topic "shared_event_changed:*"
+
+    resource AshTypescript.Manifest.PublicationsTest.SharedEvent do
+      publish :post_changed
+    end
+  end
+
+  @impl true
+  def join(_topic, _payload, socket), do: {:ok, socket}
+end
+
+defmodule AshTypescript.Manifest.PublicationsTest.TouchedChannel do
+  @moduledoc false
+  use Phoenix.Channel
+  use AshTypescript.TypedChannel
+
+  typed_channel do
+    topic "shared_event_touched:*"
+
+    resource AshTypescript.Manifest.PublicationsTest.SharedEvent do
+      publish :post_touched
+    end
+  end
+
+  @impl true
+  def join(_topic, _payload, socket), do: {:ok, socket}
+end
+
 defmodule AshTypescript.Manifest.PublicationsTest do
   use ExUnit.Case, async: true
 
@@ -99,5 +181,40 @@ defmodule AshTypescript.Manifest.PublicationsTest do
   test "a manifest without listed channels stores none", %{manifest: m} do
     assert Custom.typed_channels(m) == [FeedChannel]
     assert Custom.typed_channels(InlineManifest.build!(typed_channels: [])) == []
+  end
+
+  describe "an event matching several publications of a resource" do
+    alias AshTypescript.Manifest.PublicationsTest.{ChangedChannel, SharedEvent, TouchedChannel}
+
+    test "with different returns is a manifest compile error" do
+      # InlineManifest.build! wraps the error; compile the manifest directly.
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          Module.create(
+            __MODULE__.SharedEventManifest,
+            quote do
+              use AshTypescript.Manifest,
+                otp_app: :ash_typescript,
+                domains: [AshTypescript.Test.SecondDomain],
+                typed_channels: [unquote(ChangedChannel)]
+            end,
+            Macro.Env.location(__ENV__)
+          )
+        end
+
+      assert error.message ==
+               "AshTypescript.Manifest.PublicationsTest.ChangedChannel publication \"post_changed\" " <>
+                 "of AshTypescript.Manifest.PublicationsTest.SharedEvent matches 2 publications " <>
+                 "(actions :create, :update) with different `returns`.\n\n" <>
+                 "An event has one payload type: give these publications the same `returns`, " <>
+                 "or give them different `event:` names and declare each in the channel."
+    end
+
+    test "with the same returns is stored once" do
+      m = InlineManifest.build!(typed_controllers: [], typed_channels: [TouchedChannel])
+
+      assert [%Publication{event: "post_touched", returns: %Ash.Info.Manifest.Type{kind: :map}}] =
+               Enum.filter(Custom.publications(m), &(&1.resource == SharedEvent))
+    end
   end
 end
