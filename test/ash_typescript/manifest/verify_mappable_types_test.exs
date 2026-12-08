@@ -53,6 +53,210 @@ defmodule AshTypescript.Manifest.VerifyMappableTypesTest do
     def dump_to_native(_, _), do: :error
   end
 
+  defmodule WrapperType do
+    @moduledoc false
+    # Declared by `scalar WrapperType, BareCustomType`, whose base is unmappable.
+    use AshTypescript.Test.PassThroughType, storage: :string
+  end
+
+  defmodule BareArgController do
+    @moduledoc false
+    use AshTypescript.TypedController
+
+    typed_controller do
+      module_name AshTypescript.Manifest.VerifyMappableTypesTest.BareArgPhoenixController
+
+      post :save_code do
+        run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        argument :code, AshTypescript.Manifest.VerifyMappableTypesTest.BareCustomType
+      end
+    end
+  end
+
+  defmodule BareReturnController do
+    @moduledoc false
+    use AshTypescript.TypedController
+
+    typed_controller do
+      module_name AshTypescript.Manifest.VerifyMappableTypesTest.BareReturnPhoenixController
+
+      get :current_code do
+        returns :map
+
+        constraints fields: [
+                      code: [type: AshTypescript.Manifest.VerifyMappableTypesTest.BareCustomType]
+                    ]
+
+        run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+      end
+    end
+  end
+
+  defmodule BareEventResource do
+    @moduledoc false
+    use Ash.Resource, domain: nil, notifiers: [Ash.Notifier.PubSub]
+
+    pub_sub do
+      module AshTypescript.Test.TestEndpoint
+      prefix "verify_mappable_bare"
+
+      publish :create, [:id],
+        event: "bare_created",
+        public?: true,
+        returns: :map,
+        constraints: [
+          fields: [code: [type: AshTypescript.Manifest.VerifyMappableTypesTest.BareCustomType]]
+        ],
+        transform: fn _notification -> %{code: "x"} end
+    end
+
+    attributes do
+      uuid_primary_key :id
+    end
+
+    actions do
+      defaults [:read, :create]
+    end
+  end
+
+  defmodule BareEventChannel do
+    @moduledoc false
+    use Phoenix.Channel
+    use AshTypescript.TypedChannel
+
+    typed_channel do
+      topic "verify_mappable_bare:*"
+
+      resource AshTypescript.Manifest.VerifyMappableTypesTest.BareEventResource do
+        publish :bare_created
+      end
+    end
+
+    @impl true
+    def join(_topic, _payload, socket), do: {:ok, socket}
+  end
+
+  defmodule WrapperResource do
+    @moduledoc false
+    use Ash.Resource,
+      domain: AshTypescript.Manifest.VerifyMappableTypesTest.WrapperDomain,
+      data_layer: Ash.DataLayer.Ets,
+      extensions: [AshTypescript.Resource]
+
+    typescript do
+      type_name "VerifyMappableWrapper"
+    end
+
+    attributes do
+      uuid_primary_key :id
+      attribute :code, AshTypescript.Manifest.VerifyMappableTypesTest.WrapperType, public?: true
+    end
+
+    actions do
+      defaults [:read]
+    end
+  end
+
+  defmodule WrapperDomain do
+    @moduledoc false
+    use Ash.Domain,
+      otp_app: :ash_typescript,
+      extensions: [AshTypescript.Rpc],
+      validate_config_inclusion?: false
+
+    typescript_rpc do
+      resource AshTypescript.Manifest.VerifyMappableTypesTest.WrapperResource do
+        rpc_action :list_verify_mappable_wrappers, :read
+      end
+    end
+
+    resources do
+      resource AshTypescript.Manifest.VerifyMappableTypesTest.WrapperResource
+    end
+  end
+
+  describe "routes, publications and scalar bases" do
+    test "an unmappable route argument type fails the manifest verifiers" do
+      message = verifier_error!(typed_controllers: [BareArgController])
+
+      assert message =~
+               "Unsupported types found — AshTypescript cannot map them to TypeScript:\n\n" <>
+                 "  • #{inspect(BareCustomType)}\n" <>
+                 "      - route :save_code (#{inspect(BareArgController)}), argument :code\n"
+    end
+
+    test "an unmappable field of a route's returns fails the manifest verifiers" do
+      message = verifier_error!(typed_controllers: [BareReturnController])
+
+      assert message =~
+               "  • #{inspect(BareCustomType)}\n" <>
+                 "      - route :current_code (#{inspect(BareReturnController)}), " <>
+                 "returns, at code\n"
+    end
+
+    test "an unmappable field of a publication's returns fails the manifest verifiers" do
+      message = verifier_error!(typed_channels: [BareEventChannel])
+
+      assert message =~
+               "  • #{inspect(BareCustomType)}\n" <>
+                 ~s|      - publication "bare_created" of #{inspect(BareEventResource)} | <>
+                 "on #{inspect(BareEventChannel)}, at code\n"
+    end
+
+    test "a scalar entry whose base type is unmappable fails the verifiers, as the entry's problem" do
+      body =
+        quote do
+          custom_types do
+            scalar AshTypescript.Manifest.VerifyMappableTypesTest.WrapperType,
+                   AshTypescript.Manifest.VerifyMappableTypesTest.BareCustomType
+          end
+        end
+
+      message = verifier_error!(domains: [WrapperDomain], body: body)
+
+      assert message =~
+               "  • #{inspect(BareCustomType)}\n" <>
+                 "      - the base type of the `scalar` entry for #{inspect(WrapperType)}\n"
+    end
+
+    test "a scalar entry over a mappable base type passes" do
+      body =
+        quote do
+          custom_types do
+            scalar AshTypescript.Manifest.VerifyMappableTypesTest.WrapperType, :string
+          end
+        end
+
+      opts = [domains: [WrapperDomain], body: body]
+
+      {result, _stderr} =
+        ExUnit.CaptureIO.with_io(:standard_error, fn ->
+          AshTypescript.Test.InlineManifest.build!(opts)
+          AshTypescript.Manifest.run_verifiers(AshTypescript.Test.InlineManifest.module_for(opts))
+        end)
+
+      assert result == :ok
+    end
+  end
+
+  # The manifest verifiers' error for an inline manifest; flunks when they pass.
+  # The verifiers are run explicitly: a module built with `Module.create/3`
+  # doesn't reliably raise their errors in the calling process.
+  defp verifier_error!(opts) do
+    opts = Keyword.merge([domains: [], body: nil], opts)
+
+    {result, _stderr} =
+      ExUnit.CaptureIO.with_io(:standard_error, fn ->
+        AshTypescript.Test.InlineManifest.build!(opts)
+        AshTypescript.Manifest.run_verifiers(AshTypescript.Test.InlineManifest.module_for(opts))
+      end)
+
+    case result do
+      {:error, message} -> message
+      :ok -> flunk("The manifest verifiers passed, but should have failed: #{inspect(opts)}")
+    end
+  end
+
   describe "unmappable custom types" do
     test "bare custom type on an attribute is rejected with remediation guidance" do
       defmodule ResourceWithBareAttribute do

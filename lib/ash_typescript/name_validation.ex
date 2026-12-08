@@ -131,6 +131,22 @@ defmodule AshTypescript.NameValidation do
   end
 
   @doc """
+  Checks a resource's `type_name`, which codegen never emits bare, only with a
+  suffix (`XResourceSchema`) or camel-cased with one (`xFilterFields`): it must
+  be an identifier, and may be a reserved word. `subject` (`The type_name "x"
+  of Mod`) starts the message.
+  """
+  @spec check_resource_type_name(String.t(), String.t()) :: :ok | {:error, {:alias, String.t()}}
+  def check_resource_type_name(name, subject) do
+    if identifier?(name),
+      do: :ok,
+      else:
+        {:error,
+         {:alias,
+          "#{subject} is not a TypeScript identifier: set another type_name in its typescript block."}}
+  end
+
+  @doc """
   Checks a static type alias with `CustomTypes.check_name/2`;
   `subject` (`The ts_alias "x" of Mod`) starts its message.
   """

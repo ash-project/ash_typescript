@@ -31,12 +31,18 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
   #     `typescript_type/0` or is covered by a `scalar` entry (the
   #     manifest's or a built-in), with the migration message.
   #
-  # Walks the top level of each definition site: resource fields (and
-  # calculation arguments), entrypoint action inputs/returns/metadata, and standalone type definitions in
-  # `manifest.types` (including embedded resources). Nested references to named
-  # types (`:type_ref`, `:embedded_resource`, `:resource`) are not descended
-  # into, because their full definitions are walked independently — this also
-  # makes cycles impossible.
+  # A `scalar` entry rendered through its base type (no `ts_type`) is checked
+  # through that base: an unmappable base is listed once, as "the base type
+  # of the `scalar` entry for Mod".
+  #
+  # Checks every type node `AshTypescript.Manifest.TypeUses.positions/1`
+  # returns: resource fields (and calculation arguments), entrypoint action
+  # inputs, metadata and returns, `manifest.types` definitions (embedded
+  # resources included), typed controller route arguments and returns, and
+  # typed channel publication returns, each located by its owner and its path
+  # from there. References to named types (`:type_ref`) are not descended
+  # into, because their definitions are walked as roots — this also makes
+  # cycles impossible.
 
   use Spark.Dsl.Verifier
 
@@ -44,7 +50,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
   alias AshTypescript.Codegen.TypeMapper
   alias AshTypescript.CustomTypes
   alias AshTypescript.CustomTypes.Scalar
-  alias AshTypescript.Manifest.Custom
+  alias AshTypescript.Manifest.{Custom, TypeUses}
   alias Spark.Dsl.Verifier
 
   @impl true
@@ -57,9 +63,14 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
     # manifest being verified, not the configured one.
     offenders =
       AshTypescript.with_manifest(manifest, fn ->
-        collect_from_resources(manifest.resources) ++
-          collect_from_entrypoints(manifest.entrypoints) ++
-          collect_from_types(manifest.types)
+        names = Map.new(manifest.types, &{&1.module, &1.name})
+
+        manifest
+        |> TypeUses.positions()
+        |> Enum.flat_map(fn {owner, path, type} ->
+          context = context(owner, path, names)
+          declared_type_offenders(owner, path, type, context) ++ check(type, context)
+        end)
       end)
 
     case offenders do
@@ -72,77 +83,28 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
   # Collection
   # ─────────────────────────────────────────────────────────────────
 
-  defp collect_from_resources(resources) do
-    Enum.flat_map(resources, &collect_from_resource/1)
-  end
-
-  defp collect_from_resource(%Ash.Info.Manifest.Resource{} = resource) do
-    resource
-    |> Ash.Info.Manifest.Resource.all_fields()
-    |> Enum.flat_map(fn field ->
-      context = "resource #{inspect(resource.module)}, field :#{field.name}"
-      walk(field.type, context) ++ walk_arguments(Map.get(field, :arguments), context)
-    end)
-  end
-
-  # A calculation's arguments.
-  defp walk_arguments(arguments, context) when is_list(arguments) do
-    Enum.flat_map(arguments, fn argument ->
-      walk(argument.type, "#{context}, argument :#{argument.name}")
-    end)
-  end
-
-  defp walk_arguments(_arguments, _context), do: []
-
-  defp collect_from_entrypoints(entrypoints) do
-    Enum.flat_map(entrypoints, fn entrypoint ->
-      action = entrypoint.action
-      label = "action :#{action.name} (#{inspect(entrypoint.resource)})"
-
-      input_offenders =
-        Enum.flat_map(action.inputs || [], fn input ->
-          walk(input.type, "#{label}, input :#{input.name}")
-        end)
-
-      metadata_offenders =
-        Enum.flat_map(action.metadata || [], fn metadata ->
-          walk(metadata.type, "#{label}, metadata :#{metadata.name}")
-        end)
-
-      input_offenders ++
-        metadata_offenders ++
-        walk(action.returns, "#{label}, return type")
-    end)
-  end
-
-  defp collect_from_types(types) do
-    Enum.flat_map(types, fn
-      %Type{kind: :embedded_resource, resource: %Ash.Info.Manifest.Resource{} = resource} ->
-        collect_from_resource(resource)
-
-      %Type{name: name, module: mod} = type ->
-        context = "type #{name} (#{inspect(mod)})"
-        declared_type_offenders(type, context) ++ walk(type, context)
-    end)
-  end
-
-  defp declared_type_offenders(%Type{module: mod} = type, context) do
+  # A declared custom type's definition that names its own TypeScript.
+  defp declared_type_offenders({:type, mod}, [], %Type{} = type, context) do
     if AshRpc.Manifest.Custom.custom_type?(type) and declares_typescript?(mod),
       do: [{:declares_typescript, mod, context}],
       else: []
   end
 
-  # ─────────────────────────────────────────────────────────────────
-  # Type walking
-  # ─────────────────────────────────────────────────────────────────
+  defp declared_type_offenders(_owner, _path, _type, _context), do: []
 
-  defp walk(%Type{kind: :unknown, module: mod} = type, context)
+  # One node; `TypeUses.positions/1` returns the nodes inside it on their own.
+  # A `scalar` entry rendered through its base type is mappable when the base
+  # is: an unmappable base is reported as the entry's problem.
+  defp check(%Type{kind: :unknown, module: mod} = type, context)
        when is_atom(mod) and not is_nil(mod) do
     cond do
       AshRpc.Introspection.map_like_custom_type?(mod, type.constraints) ->
         if declares_typescript?(mod),
           do: [{:declares_typescript, mod, context}],
           else: [{:undeclared, mod, context}]
+
+      base = TypeMapper.scalar_base_type(type) ->
+        check_base(base, "the base type of the `scalar` entry for #{inspect(mod)}")
 
       match?({:ok, _ts}, TypeMapper.unknown_module_mapping(type)) ->
         []
@@ -152,25 +114,47 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
     end
   end
 
-  defp walk(%Type{kind: :array, item_type: item}, context), do: walk(item, context)
+  # Primitives, module-less unknowns (e.g. a generic action without a declared
+  # return type: nothing to map or point at), containers (their nodes come
+  # separately) and references to named definitions (walked once as roots).
+  defp check(_type, _context), do: []
 
-  defp walk(%Type{kind: :union, members: members}, context) when is_list(members) do
-    Enum.flat_map(members, fn %{type: member_type} -> walk(member_type, context) end)
-  end
+  defp check_base(%Type{kind: :array, item_type: item}, context), do: check_base(item, context)
+  defp check_base(%Type{} = base, context), do: check(base, context)
 
-  defp walk(%Type{kind: kind, fields: fields}, context)
-       when kind in [:map, :keyword, :tuple, :struct] and is_list(fields) do
-    Enum.flat_map(fields, fn %{type: field_type} -> walk(field_type, context) end)
-  end
+  # Where a node sits, for the error: its owner, then its path from the
+  # owner's root node when it is nested.
+  defp context(owner, [], names), do: owner_context(owner, names)
 
-  defp walk(%Type{kind: :tuple, element_types: elements}, context) when is_list(elements) do
-    Enum.flat_map(elements, fn %{type: element_type} -> walk(element_type, context) end)
-  end
+  defp context(owner, path, names),
+    do: "#{owner_context(owner, names)}, at #{Enum.join(path, ".")}"
 
-  # Everything else: primitives, module-less unknowns, and references to named
-  # definitions (:type_ref, :resource, :embedded_resource) that are walked
-  # independently via `collect_from_types`/`collect_from_resources`.
-  defp walk(_type, _context), do: []
+  defp owner_context({:field, _kind, name, resource}, _names),
+    do: "resource #{inspect(resource)}, field :#{name}"
+
+  defp owner_context({:calculation_argument, calc, arg, resource}, _names),
+    do: "resource #{inspect(resource)}, field :#{calc}, argument :#{arg}"
+
+  defp owner_context({:action_argument, name, action, resource, _rpc_names}, _names),
+    do: "action :#{action} (#{inspect(resource)}), input :#{name}"
+
+  defp owner_context({:action_metadata, name, action, resource, _rpc_names}, _names),
+    do: "action :#{action} (#{inspect(resource)}), metadata :#{name}"
+
+  defp owner_context({:action_returns, action, resource, _rpc_names}, _names),
+    do: "action :#{action} (#{inspect(resource)}), return type"
+
+  defp owner_context({:type, mod}, names),
+    do: "type #{Map.get(names, mod)} (#{inspect(mod)})"
+
+  defp owner_context({:route_argument, arg, route, source_module}, _names),
+    do: "route :#{route} (#{inspect(source_module)}), argument :#{arg}"
+
+  defp owner_context({:route_returns, route, source_module}, _names),
+    do: "route :#{route} (#{inspect(source_module)}), returns"
+
+  defp owner_context({:publication, event, resource, channel_module}, _names),
+    do: "publication #{inspect(event)} of #{inspect(resource)} on #{inspect(channel_module)}"
 
   # A TypeScript type declared for a type whose TypeScript comes from its
   # fields: `typescript_type/0`, or a `scalar` entry (the manifest's, else

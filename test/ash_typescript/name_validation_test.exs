@@ -698,6 +698,25 @@ defmodule AshTypescript.NameValidationTest do
 
   @configurable "AshTypescript.Manifest.CustomTypeNamesTest.Configurable"
 
+  describe "check_resource_type_name/2" do
+    test "an identifier, reserved words included, is valid" do
+      for name <- ["TodoItem", "$Todo", "_todo", "class", "string"] do
+        assert NameValidation.check_resource_type_name(name, "s") == :ok, name
+      end
+    end
+
+    test "a name that isn't an identifier is reported with the subject" do
+      for name <- ["Todo-Item", "1Todo", "Todo Item", ""] do
+        assert NameValidation.check_resource_type_name(name, "The type_name") ==
+                 {:error,
+                  {:alias,
+                   "The type_name is not a TypeScript identifier: set another type_name in " <>
+                     "its typescript block."}},
+               name
+      end
+    end
+  end
+
   describe "check_alias_name/2, from manifest/custom_type_names_test.exs" do
     test "[custom_type_names_test: a name that isn't a TypeScript identifier is a DslError]" do
       assert_alias_rows(

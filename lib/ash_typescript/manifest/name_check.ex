@@ -22,7 +22,8 @@ defmodule AshTypescript.Manifest.NameCheck do
   #     (`:rpc_function`, `:typed_query_const`, `:route_function`,
   #     `:route_schema`), and the typed channel events and their payload types
   #     (`:channel_event`), built with the builders codegen calls;
-  #   * static type aliases (`:map_alias`, `:scalar_alias`).
+  #   * static type aliases (`:map_alias`, `:scalar_alias`), and the resources'
+  #     `type_name`s the generated names are built from (`:resource_type_name`).
   #
   # It holds no rule of its own: the verdicts are `NameValidation`'s.
   #
@@ -60,6 +61,7 @@ defmodule AshTypescript.Manifest.NameCheck do
           | :channel_event
           | :map_alias
           | :scalar_alias
+          | :resource_type_name
 
   @type source ::
           :formatter
@@ -76,6 +78,7 @@ defmodule AshTypescript.Manifest.NameCheck do
           | {:ts_alias, module()}
           | {:typescript_type_alias, module()}
           | {:builtin, module()}
+          | {:type_name, module()}
           | :module_name
 
   @typedoc """
@@ -178,6 +181,13 @@ defmodule AshTypescript.Manifest.NameCheck do
 
   defp rule(%{family: :binding} = slot),
     do: NameValidation.check_binding_name(slot.name, slot.bound_as)
+
+  defp rule(%{kind: :resource_type_name} = slot),
+    do:
+      NameValidation.check_resource_type_name(
+        slot.name,
+        "The type_name #{inspect(slot.name)} of #{inspect(slot.raw)}"
+      )
 
   defp rule(%{family: :alias} = slot),
     do: NameValidation.check_alias_name(slot.name, alias_subject(slot))
@@ -478,14 +488,24 @@ defmodule AshTypescript.Manifest.NameCheck do
       owner = {:route, route.name, route.source_module}
       slot = &binding_slot(&1, &2, owner, route.name, &3, &4, &5)
 
+      # The fetch function is checked only when codegen generates it, by the
+      # DSL verb: the router's verb, which codegen uses, isn't known here.
+      fetch_function =
+        if Codegen.fetch_function?(route.method, route.returns) do
+          [
+            slot.(
+              :route_function,
+              :function,
+              Codegen.route_function_name(route, nil, :action, formatter),
+              true,
+              :formatter
+            )
+          ]
+        else
+          []
+        end
+
       functions = [
-        slot.(
-          :route_function,
-          :function,
-          Codegen.route_function_name(route, nil, :action, formatter),
-          true,
-          :formatter
-        ),
         slot.(
           :route_function,
           :path,
@@ -531,7 +551,7 @@ defmodule AshTypescript.Manifest.NameCheck do
           ]
         end
 
-      functions ++ schemas
+      fetch_function ++ functions ++ schemas
     end)
   end
 
@@ -574,7 +594,23 @@ defmodule AshTypescript.Manifest.NameCheck do
   # ── alias slots ─────────────────────────────────────────────────
 
   defp alias_slots(%Manifest{} = manifest, custom_types) do
-    map_alias_slots(manifest, custom_types) ++ scalar_alias_slots(manifest, custom_types)
+    map_alias_slots(manifest, custom_types) ++
+      scalar_alias_slots(manifest, custom_types) ++ resource_type_name_slots(manifest)
+  end
+
+  # Every exposed resource, embedded ones (in `manifest.types`) included: the
+  # decorator sets its `type_name`, or the module's segments joined when none
+  # is set. An unexposed resource has none.
+  defp resource_type_name_slots(%Manifest{resources: resources, types: types}) do
+    embedded =
+      for %Type{kind: :embedded_resource, resource: %Manifest.Resource{} = resource} <- types,
+          do: resource
+
+    for %Manifest.Resource{module: module} = resource <-
+          Enum.uniq_by(resources ++ embedded, & &1.module),
+        name when is_binary(name) <- [AshTypescript.Manifest.Custom.type_name(resource)] do
+      alias_slot(:resource_type_name, module, name, {:type_name, module})
+    end
   end
 
   defp map_alias_slots(%Manifest{types: types}, custom_types) do

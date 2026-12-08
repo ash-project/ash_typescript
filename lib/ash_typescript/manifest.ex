@@ -94,6 +94,8 @@ defmodule AshTypescript.Manifest do
       # tracking them recompiles the manifest when the config changes.
       _ = Application.compile_env(:ash_typescript, :output_field_formatter, :camel_case)
       _ = Application.compile_env(:ash_typescript, :not_found_error?, true)
+      # NameCheck checks a route's fetch function name only when it's generated.
+      _ = Application.compile_env(:ash_typescript, :typed_controller_mode, :full)
       unquote_splicing(compile_dependency_asts(opts[:otp_app], opts[:domains]))
       unquote_splicing(typed_module_dependency_asts(typed_controllers ++ typed_channels))
     end

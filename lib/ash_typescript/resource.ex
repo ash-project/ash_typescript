@@ -15,7 +15,8 @@ defmodule AshTypescript.Resource do
     schema: [
       type_name: [
         type: :string,
-        doc: "The name of the TypeScript type for the resource",
+        doc:
+          "The name of the TypeScript type for the resource. Every name generated for the resource is built from it (`TodoResourceSchema`, `todoFilterFields`, …), so it must be a TypeScript identifier, checked when the manifest compiles.",
         required: true
       ],
       field_names: [
@@ -44,7 +45,6 @@ defmodule AshTypescript.Resource do
   use Spark.Dsl.Extension,
     sections: [@typescript],
     verifiers: [
-      AshTypescript.Resource.Verifiers.VerifyUniqueTypeNames,
       AshTypescript.Resource.Verifiers.VerifyMappedFieldNames,
       AshTypescript.Resource.Verifiers.VerifyArgumentNames
     ]

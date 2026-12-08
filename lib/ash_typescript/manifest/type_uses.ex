@@ -7,13 +7,12 @@ defmodule AshTypescript.Manifest.TypeUses do
   # The type nodes a decorated manifest reaches, for compile-time checks over
   # the type modules it uses.
   #
-  # The positions walked are those of
-  # `AshTypescript.Manifest.Verifiers.VerifyMappableTypes`: resource fields
-  # (and calculation arguments), entrypoint action inputs, metadata and
-  # returns, and every `manifest.types` definition (an embedded resource's
-  # fields included), plus the typed controller route inputs and returns and
-  # the typed channel publication returns `AshTypescript.Manifest.TypedRoutes`
-  # stored (`AshTypescript.Manifest.Custom.routes/1`, `publications/1`).
+  # The positions walked: resource fields (and calculation arguments),
+  # entrypoint action inputs, metadata and returns, every `manifest.types`
+  # definition (an embedded resource's fields included), and the typed
+  # controller route inputs and returns and the typed channel publication
+  # returns `AshTypescript.Manifest.TypedRoutes` stored
+  # (`AshTypescript.Manifest.Custom.routes/1`, `publications/1`).
   #
   # Each node is returned with the nodes inside it: array items, union
   # members, the fields of maps, keywords, tuples and structs, tuple
@@ -22,7 +21,8 @@ defmodule AshTypescript.Manifest.TypeUses do
   # each node with its owner (the field, argument, action, route,
   # publication or type definition it sits under) and its path from there.
   #
-  # Used by `AshTypescript.CustomTypes.check_renamed_callbacks/1`,
+  # Used by `AshTypescript.Manifest.Verifiers.VerifyMappableTypes` (every
+  # position), `AshTypescript.CustomTypes.check_renamed_callbacks/1`,
   # `check_alias_names/2` (scalar callbacks) and `compile_dependencies/3`
   # (`:unknown` modules), by
   # `AshTypescript.Manifest.Verifiers.VerifyCustomTypeNames` (scalar names),
@@ -153,8 +153,10 @@ defmodule AshTypescript.Manifest.TypeUses do
     |> Enum.sort()
   end
 
+  @doc false
   # The action inputs that are accepted attributes, not arguments.
-  defp accepted_attributes(resource, action_name) do
+  @spec accepted_attributes(module(), atom()) :: [atom()]
+  def accepted_attributes(resource, action_name) do
     case Ash.Resource.Info.action(resource, action_name) do
       %{accept: accept, arguments: arguments} when is_list(accept) ->
         accept -- Enum.map(arguments, & &1.name)
