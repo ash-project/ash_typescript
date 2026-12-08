@@ -113,7 +113,7 @@ SPDX-License-Identifier: MIT
 
 ### Basic Setup
 
-Requires ash `~> 3.27`. Required pieces: a manifest module, the `manifest:` config, a domain with the RPC extension, the `AshTypescript.Resource` extension on each resource it exposes, and an RPC controller with routes. `mix igniter.install ash_typescript` scaffolds all but the domain and resources.
+Requires Elixir 1.18+. Required pieces: a manifest module, the `manifest:` config, a domain with the RPC extension, the `AshTypescript.Resource` extension on each resource it exposes, and an RPC controller with routes. `mix igniter.install ash_typescript` scaffolds all but the domain and resources.
 
 ```elixir
 # 1. Manifest module (required — codegen and runtime read all shape from it)

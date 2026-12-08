@@ -11,8 +11,8 @@ This guide walks you through installing AshTypescript in your Phoenix applicatio
 
 ## Prerequisites
 
-- Elixir 1.15 or later
-- Phoenix application with Ash 3.27+
+- Elixir 1.18 or later
+- Phoenix application with Ash 3
 - Node.js 18+ (for TypeScript)
 
 ## Interactive Installation (Recommended)

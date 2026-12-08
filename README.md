@@ -29,7 +29,7 @@ Generate type-safe TypeScript clients directly from your Elixir Ash resources, e
 
 #### Required Manifest Module
 
-AshTypescript now builds a single, app-wide `Ash.Info.Manifest` at compile time — the source of truth that both codegen and the runtime RPC pipeline read from. This manifest lives in a small module you declare in your app and register via the `manifest` config key. **Codegen and the pipeline raise if `manifest` is not configured.** This release also requires Ash 3.27+.
+AshTypescript now builds a single, app-wide `Ash.Info.Manifest` at compile time — the source of truth that both codegen and the runtime RPC pipeline read from. This manifest lives in a small module you declare in your app and register via the `manifest` config key. **Codegen and the pipeline raise if `manifest` is not configured.**
 
 **Migration:**
 1. Create the manifest module:
@@ -323,8 +323,8 @@ Check out the **[AshTypescript Demo](https://github.com/ChristianAlexander/ash_t
 
 ## Requirements
 
-- Elixir 1.15 or later
-- Ash 3.27 or later
+- Elixir 1.18 or later
+- Ash 3
 - Phoenix (for RPC controller integration)
 - Node.js 18+ (for TypeScript)
 

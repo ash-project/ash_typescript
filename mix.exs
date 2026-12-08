@@ -15,7 +15,7 @@ defmodule AshTypescript.MixProject do
     [
       app: :ash_typescript,
       version: @version,
-      elixir: "~> 1.15",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       package: package(),
@@ -256,7 +256,7 @@ defmodule AshTypescript.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:ash, ash_version("~> 3.38 and >= 3.38.1")},
+      {:ash, ash_version("~> 3.40")},
       {:ash_rpc, ash_rpc_version()},
       {:phoenix, "~> 1.7"},
       {:ash_postgres, "~> 2.0", only: [:dev, :test]},
