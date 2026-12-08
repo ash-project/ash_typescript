@@ -626,6 +626,7 @@ defmodule AshTypescript.Rpc.VerifyTypedQueryFieldsTest do
             ])
 
         typed_query :integer_key, :read, do: fields([:id, %{1 => [:id]}])
+        typed_query :struct_entry, :read, do: fields([:id, ~D[2020-01-01]])
       end
     end
 
@@ -797,11 +798,23 @@ defmodule AshTypescript.Rpc.VerifyTypedQueryFieldsTest do
       assert length(String.split(message, "No such field bogus")) == 2
     end
 
+    test "reports a key that is no field name as an unknown field", %{message: message} do
+      assert message =~
+               """
+               Invalid field selection in typed query:
+                 - Query: integer_key
+                 - Action: read
+                 - Resource: AshTypescript.Test.Todo
+                 - Error: Unknown field '1' at path []
+               """
+    end
+
+    # ash_rpc's processor raises on a struct entry (it has no `Enumerable`).
     test "reports a selection the processor can't parse", %{message: message} do
       assert message =~
                """
                Failed to parse field names in typed query:
-                 - Query: integer_key
+                 - Query: struct_entry
                  - Action: read
                  - Error: \
                """

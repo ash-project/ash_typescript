@@ -287,8 +287,8 @@ defmodule AshTypescript.Manifest.NameCheck.NewTypeWrappingTest do
 
         def typescript_field_names do
           [
-            setting_1: :setting1,
-            enabled?: :enabled
+            setting_1: "setting1",
+            enabled?: "enabled"
           ]
         end
       end
@@ -352,9 +352,9 @@ defmodule AshTypescript.Manifest.NameCheck.NewTypeWrappingTest do
 
         def typescript_field_names do
           [
-            coord_1: :coord1,
-            coord_2: :coord2,
-            is_valid?: :isValid
+            coord_1: "coord1",
+            coord_2: "coord2",
+            is_valid?: "isValid"
           ]
         end
       end

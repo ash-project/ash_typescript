@@ -260,9 +260,9 @@ defmodule AshTypescript.Manifest.NameCheck.NewTypeReturnTypesTest do
 
         def typescript_field_names do
           [
-            setting_1: :setting1,
-            option_2: :option2,
-            enabled?: :enabled
+            setting_1: "setting1",
+            option_2: "option2",
+            enabled?: "enabled"
           ]
         end
       end

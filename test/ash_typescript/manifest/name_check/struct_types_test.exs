@@ -85,9 +85,9 @@ defmodule AshTypescript.Manifest.NameCheck.StructTypesTest do
 
         def typescript_field_names do
           [
-            x_1: :x1,
-            y_2: :y2,
-            is_valid?: :isValid
+            x_1: "x1",
+            y_2: "y2",
+            is_valid?: "isValid"
           ]
         end
       end
