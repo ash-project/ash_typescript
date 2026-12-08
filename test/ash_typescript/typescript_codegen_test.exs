@@ -256,6 +256,28 @@ defmodule AshTypescript.CodegenTest do
     end
   end
 
+  describe "get_ts_type/2 - action metadata" do
+    test "maps typed map metadata to its value type" do
+      constraints = [
+        fields: [
+          id: [type: :uuid, allow_nil?: false],
+          entries: [
+            type: {:array, :map},
+            allow_nil?: false,
+            constraints: [items: [fields: [id: [type: :uuid, allow_nil?: false]]]]
+          ]
+        ]
+      ]
+
+      metadata = %Ash.Info.Manifest.Metadata{
+        name: :change_summary,
+        type: Ash.Info.Manifest.Generator.TypeResolver.resolve(Ash.Type.Map, constraints)
+      }
+
+      assert Codegen.get_ts_type(metadata) == "{id: UUID, entries: Array<{id: UUID}>}"
+    end
+  end
+
   describe "build_map_type/2" do
     test "builds map type with all fields" do
       fields = [
