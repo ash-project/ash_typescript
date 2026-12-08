@@ -5,7 +5,12 @@
 // Type Mismatches Tests - shouldFail
 // Tests for type assignment errors and invalid field access
 
-import { getTodo, listTodos, createTodo } from "../generated";
+import {
+  getTodo,
+  listTodos,
+  createTodo,
+  readTasksWithTypedMapMetadata,
+} from "../generated";
 
 // Test 1: Wrong type assignment from result
 export const wrongTypeAssignment = await getTodo({
@@ -164,5 +169,20 @@ export const wrongIdentityType = await getTodo({
   identity: 42,
   fields: ["id", "title"],
 });
+
+// Test 11: Typed map metadata is a value, not a field selection schema
+export const typedMapMetadata = await readTasksWithTypedMapMetadata({
+  fields: ["id"],
+  metadataFields: ["changeSummary"],
+});
+
+if (typedMapMetadata.success) {
+  for (const task of typedMapMetadata.data) {
+    // @ts-expect-error - entries is an array, it has no "id"
+    const entryId: string = task.changeSummary.entries.id;
+    // @ts-expect-error - field selection markers are not part of the value
+    const marker: string = task.changeSummary.__type;
+  }
+}
 
 console.log("Type mismatches tests should FAIL compilation!");

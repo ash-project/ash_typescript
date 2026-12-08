@@ -118,6 +118,19 @@ defmodule AshTypescript.Test.Task do
           ]
         ]
 
+      metadata :change_summary, :map,
+        allow_nil?: false,
+        constraints: [
+          fields: [
+            id: [type: :uuid, allow_nil?: false],
+            entries: [
+              type: {:array, :map},
+              allow_nil?: false,
+              constraints: [items: [fields: [id: [type: :uuid, allow_nil?: false]]]]
+            ]
+          ]
+        ]
+
       prepare fn query, _context ->
         Ash.Query.after_action(query, fn _query, results ->
           results_with_metadata =
@@ -130,6 +143,10 @@ defmodule AshTypescript.Test.Task do
               |> Ash.Resource.put_metadata(:completion_info, %{
                 completed_at: "2025-01-15T10:30:00Z",
                 completed_by: "user_123"
+              })
+              |> Ash.Resource.put_metadata(:change_summary, %{
+                id: record.id,
+                entries: [%{id: record.id}, %{id: record.id}]
               })
             end)
 

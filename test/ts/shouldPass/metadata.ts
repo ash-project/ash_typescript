@@ -8,6 +8,7 @@
 import {
   readTasksWithMetadata,
   readTasksWithMappedMetadata,
+  readTasksWithTypedMapMetadata,
   createTask,
   updateTask,
   markCompletedTask,
@@ -320,6 +321,28 @@ if (readMappedMetadataConst.success) {
     const title: string = task.title;
     const meta1: string = task.meta1;
     const isValid: boolean = task.isValid;
+  }
+}
+
+// Test 16: Typed map metadata is typed as the value the response holds
+export const readWithTypedMapMetadata = await readTasksWithTypedMapMetadata({
+  fields: ["id"],
+  metadataFields: ["auditEntries", "completionInfo", "changeSummary"],
+});
+
+if (readWithTypedMapMetadata.success) {
+  for (const task of readWithTypedMapMetadata.data) {
+    const fieldNames: (string | null)[] | undefined = task.auditEntries?.map(
+      (entry) => entry.fieldName,
+    );
+    const completedAt: string | null | undefined =
+      task.completionInfo?.completedAt;
+
+    // An array of typed maps inside a typed map is an array
+    const summaryId: string = task.changeSummary.id;
+    const entryIds: string[] = task.changeSummary.entries.map(
+      (entry) => entry.id,
+    );
   }
 }
 

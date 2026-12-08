@@ -123,8 +123,10 @@ defmodule AshTypescript.Codegen.TypeMapper do
     map_type(type, [], :output)
   end
 
+  # Metadata is returned whole (no field selection), so it maps to its value
+  # type, without the field-selection encoding of typed containers.
   def get_ts_type(%Ash.Info.Manifest.Metadata{type: type}, _select_and_loads) do
-    map_type(type, [], :output)
+    map_plain_output_type(type)
   end
 
   # Handle aggregate kind atoms directly
