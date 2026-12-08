@@ -57,9 +57,15 @@ defmodule AshTypescript.Rpc.StructArgumentTest do
   describe "Reachability discovers struct argument resources" do
     test "find_struct_argument_resources finds resources used as struct arguments" do
       resources =
-        AshTypescript.Codegen.TypeDiscovery.find_struct_argument_resources(:ash_typescript)
+        AshTypescript.Codegen.TypeDiscovery.find_struct_argument_resources(
+          AshTypescript.manifest()
+        )
 
-      assert AshTypescript.Test.TodoMetadata in resources
+      # `assign_to_user`'s `assignee` argument
+      assert AshTypescript.Test.User in resources
+      # Embedded resources get their input schema as embedded resources
+      # (`find_embedded_resources/1`), not as struct arguments.
+      refute AshTypescript.Test.TodoMetadata in resources
     end
   end
 

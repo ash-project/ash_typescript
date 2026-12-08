@@ -32,6 +32,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpcWarnings do
 
   use Spark.Dsl.Verifier
   alias AshTypescript.Codegen.TypeDiscovery
+  alias AshTypescript.Manifest.Custom
   alias Spark.Dsl.Verifier
 
   @impl true
@@ -44,11 +45,14 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpcWarnings do
 
   defp do_verify(nil, _resource_lookup, _rpc_configs), do: :ok
 
-  defp do_verify(%Ash.Info.Manifest{} = _manifest, resource_lookup, rpc_configs) do
-    otp_app = Mix.Project.config()[:app]
+  defp do_verify(%Ash.Info.Manifest{} = manifest, resource_lookup, rpc_configs) do
     rpc_resources = rpc_configs |> Enum.map(fn {_d, rc} -> rc.resource end) |> Enum.uniq()
 
-    case TypeDiscovery.build_rpc_warnings(otp_app, resource_lookup, rpc_resources) do
+    case TypeDiscovery.build_rpc_warnings(
+           Custom.domains(manifest),
+           resource_lookup,
+           rpc_resources
+         ) do
       nil -> :ok
       message -> IO.puts(:stderr, message)
     end

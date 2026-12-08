@@ -230,6 +230,20 @@ defmodule AshTypescript.Manifest.Custom do
     end
   end
 
+  @doc """
+  The domains the manifest was built from: the manifest module's `domains:`,
+  else `Ash.Info.domains(otp_app)` when it compiled. Codegen and the
+  manifest verifiers read domains from here only. `nil` source reads the
+  configured manifest.
+  """
+  @spec domains(module() | Manifest.t() | nil) :: [module()]
+  def domains(source \\ nil) do
+    case typed_data(source, :domains) do
+      domains when is_list(domains) -> domains
+      _ -> []
+    end
+  end
+
   # ─────────────────────────────────────────────────────────────────
   # Custom type declarations (manifest-level custom.ash_typescript)
   # ─────────────────────────────────────────────────────────────────

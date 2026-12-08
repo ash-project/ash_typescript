@@ -11,18 +11,9 @@ defmodule AshTypescript.Rpc.Codegen.RpcConfigCollector do
 
   Returns a list of maps suitable for `Ash.Info.Manifest.Generator.generate/1`'s
   `:action_entrypoints` option, with RPC config under `config.ash_typescript`.
+  `domains` are the ones the manifest is built from.
   """
-  def get_rpc_action_entrypoint_configs(otp_app) when is_atom(otp_app) do
-    otp_app
-    |> Ash.Info.domains()
-    |> get_rpc_action_entrypoint_configs_from_domains()
-  end
-
   def get_rpc_action_entrypoint_configs(domains) when is_list(domains) do
-    get_rpc_action_entrypoint_configs_from_domains(domains)
-  end
-
-  defp get_rpc_action_entrypoint_configs_from_domains(domains) do
     domains
     |> Enum.flat_map(fn domain ->
       rpc_config = AshTypescript.Rpc.Info.typescript_rpc(domain)

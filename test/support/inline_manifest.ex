@@ -7,8 +7,9 @@ defmodule AshTypescript.Test.InlineManifest do
   Builds an `AshTypescript.Manifest` module at runtime, once per distinct
   option set, and returns its decorated manifest. Use it for fixtures
   (typed controllers, channels, domains) that are defined in test files and
-  kept out of the app config. The module name is derived from the options,
-  so repeated calls reuse the compiled module. Compiler and verifier
+  kept out of the app config. The module name is derived from the options
+  and the config the manifest reads when it compiles, so repeated calls reuse
+  the compiled module. Compiler and verifier
   output goes to a stderr capture, and is attached to the error when the
   module fails to compile.
 
@@ -114,9 +115,14 @@ defmodule AshTypescript.Test.InlineManifest do
     end
   end
 
+  # The config the manifest reads when it compiles (`Application.compile_env`
+  # in `AshTypescript.Manifest`): a test that changes it gets its own module.
+  @compile_config [:output_field_formatter, :not_found_error?, :typed_controller_mode]
+
   @spec module_for(keyword()) :: module()
   def module_for(opts) do
     opts = Keyword.put_new(opts, :otp_app, :ash_typescript)
-    Module.concat([__MODULE__, "M#{:erlang.phash2(opts)}"])
+    config = Enum.map(@compile_config, &Application.get_env(:ash_typescript, &1))
+    Module.concat([__MODULE__, "M#{:erlang.phash2({opts, config})}"])
   end
 end

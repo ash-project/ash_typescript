@@ -147,11 +147,11 @@ defmodule AshTypescript.Codegen.EmbeddedEntrypointDiscoveryTest do
 
   describe "find_embedded_resources/1" do
     test "finds embedded resources reachable through exposed rpc_action entrypoints" do
-      assert ExposedEmbedded in TypeDiscovery.find_embedded_resources(@otp_app)
+      assert ExposedEmbedded in TypeDiscovery.find_embedded_resources([Domain])
     end
 
     test "ignores embedded resources reachable only through unexposed public actions" do
-      refute UnexposedEmbedded in TypeDiscovery.find_embedded_resources(@otp_app)
+      refute UnexposedEmbedded in TypeDiscovery.find_embedded_resources([Domain])
     end
   end
 

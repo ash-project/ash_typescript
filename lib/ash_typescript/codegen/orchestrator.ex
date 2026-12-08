@@ -53,7 +53,9 @@ defmodule AshTypescript.Codegen.Orchestrator do
   alias AshTypescript.TypedController.Codegen, as: ControllerCodegen
 
   @doc """
-  Generates the TypeScript files for `otp_app`, without writing them.
+  Generates the TypeScript files for the configured manifest (its domains,
+  resources and actions), without writing them. `otp_app` only names the app
+  whose modules are scanned for unlisted typed controllers and channels.
 
   Which files are generated, and where, comes from the `:ash_typescript`
   config (`output_file`, `types_output_file`, `routes_output_file`, …), as for
@@ -99,7 +101,10 @@ defmodule AshTypescript.Codegen.Orchestrator do
     zod_enabled? = AshTypescript.Rpc.generate_zod_schemas?()
     valibot_enabled? = AshTypescript.Rpc.generate_valibot_schemas?()
 
-    rpc_resources = TypeDiscovery.get_rpc_resources(otp_app)
+    # The manifest is the only source of domains; `otp_app` only names the
+    # app whose modules the unlisted-typed-module warning scans.
+    domains = AshTypescript.Manifest.Custom.domains()
+    rpc_resources = TypeDiscovery.get_rpc_resources(domains)
     channel_entries = channel_entries()
 
     # Spark only reports per-module verifier failures as compile warnings, so
@@ -107,7 +112,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
     # checked whether or not RPC output is configured. Every listed channel
     # is checked, also one none of whose events exist (it stores no
     # publication, so it isn't among `channel_entries`).
-    rpc_modules = if rpc_output_file, do: rpc_resources ++ Ash.Info.domains(otp_app), else: []
+    rpc_modules = if rpc_output_file, do: rpc_resources ++ domains, else: []
 
     # The typed controller route set comes from the manifest
     routes_config = ControllerCodegen.RouteConfigCollector.manifest_routes_config()
@@ -127,7 +132,9 @@ defmodule AshTypescript.Codegen.Orchestrator do
     # type doesn't terminate.
     CustomTypeAliases.check_recursive_types!()
 
-    struct_argument_resources = TypeDiscovery.find_struct_argument_resources(otp_app)
+    struct_argument_resources =
+      TypeDiscovery.find_struct_argument_resources(AshTypescript.manifest())
+
     route_types = TypedRoutes.types(AshTypescript.Manifest.Custom.routes(), [])
     channel_payload_types = ChannelCodegen.payload_return_types(channel_entries)
 
@@ -165,7 +172,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
     emit_unlisted_typed_modules_warning(otp_app)
 
-    embedded_resources = TypeDiscovery.find_embedded_resources(otp_app)
+    embedded_resources = TypeDiscovery.find_embedded_resources(domains)
 
     all_resources =
       (rpc_resources ++ embedded_resources ++ struct_argument_resources)
@@ -547,7 +554,8 @@ defmodule AshTypescript.Codegen.Orchestrator do
     |> Enum.sort()
   end
 
-  # Each generated file binds every name once. A name it imports from the
+  # Each generated file binds every name once. It declares each name once
+  # (a backstop for clashes no specific check names). A name it imports from the
   # shared types file (it imports the shared types it mentions by name) must
   # not be one it declares itself (`ListTodosInput` in the RPC file, TS2440),
   # and neither may be a name it imports from elsewhere (`Channel` from
@@ -572,10 +580,32 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
     imported = MapSet.new(from_types, &elem(&1, 0))
 
-    declared =
+    declarations =
       ~r/^export (?:type|interface|const|function|async function) (\w+)/m
       |> Regex.scan(content)
-      |> MapSet.new(fn [_, name] -> name end)
+      |> Enum.map(fn [_, name] -> name end)
+
+    declared = MapSet.new(declarations)
+
+    declared_twice =
+      declarations
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_name, count} -> count > 1 end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+
+    if declared_twice != [] do
+      throw(
+        {:error,
+         """
+         #{file} declares these names more than once:
+           - #{Enum.join(declared_twice, "\n  - ")}
+
+         #{hints_for(declared_twice, name_hints)}\
+         A file can declare each name once: rename what generates the repeated name.
+         """}
+      )
+    end
 
     redeclared = imported |> MapSet.intersection(declared) |> Enum.sort()
 

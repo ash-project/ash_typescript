@@ -113,6 +113,7 @@ defmodule AshTypescript.Manifest.Transformers.BuildManifest do
       |> Transformer.persist(:rpc_configs, rpc_configs)
       |> Transformer.persist(:typed_routes, typed_routes)
       |> Transformer.persist(:typed_publications, typed_publications)
+      |> Transformer.persist(:manifest_domains, domains)
 
     {:ok, dsl_state}
   end

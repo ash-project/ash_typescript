@@ -269,7 +269,7 @@ defmodule AshTypescript.EmbeddedGenericActionReturnTest do
     # Guards the premise of every other test in this module: if `Related` stops
     # reaching `Holder` before `Holder`'s own root entry, these tests silently
     # stop covering the bug they exist for.
-    rpc_resources = AshTypescript.Codegen.TypeDiscovery.get_rpc_resources(@otp_app)
+    rpc_resources = AshTypescript.Codegen.TypeDiscovery.get_rpc_resources([Domain])
 
     assert rpc_resources == [Related, Holder],
            "expected Related to be folded over before Holder, got #{inspect(rpc_resources)}"

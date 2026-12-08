@@ -23,6 +23,9 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   # The `custom_types` declarations and built-ins `NormalizeCustomTypes`
   # persisted are stored beside them, under `custom.ash_typescript.custom_types`,
   # and the `typed_channels:` list under `custom.ash_typescript.typed_channels`.
+  # The domains the manifest was built from (`domains:`, else the otp_app's)
+  # go under `custom.ash_typescript.domains`: codegen reads them from there,
+  # never from the otp_app.
   #
   # ash_rpc's decorator and `TypedRoutes` get the same `custom_type_fields:` closure over those
   # declarations and built-ins (`AshTypescript.CustomTypes.fields_for/3`), and
@@ -45,6 +48,10 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   # `typescript_type_name/0` from a type whose TypeScript comes from its
   # fields (`AshTypescript.CustomTypes.check_renamed_callbacks/1`).
   #
+  # Before any decoration, each rpc_action's `show_metadata` is checked
+  # against its action's metadata (`VerifyRpc.check_show_metadata/1`), so the
+  # error names the DSL option rather than ash_rpc's `exposed_metadata_fields`.
+  #
   # Last, the fully decorated manifest's client names (the keys of generated
   # objects), binding names (the functions, consts, types and schemas
   # generated for RPC actions, typed queries and routes, and typed channel
@@ -59,6 +66,7 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   alias AshTypescript.Manifest.Decorator
   alias AshTypescript.Manifest.NameCheck
   alias AshTypescript.Manifest.TypedRoutes
+  alias AshTypescript.Manifest.Verifiers.VerifyRpc
   alias Spark.Dsl.Transformer
 
   @impl true
@@ -74,6 +82,12 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
     routes = Transformer.get_persisted(dsl_state, :typed_routes, [])
     publications = Transformer.get_persisted(dsl_state, :typed_publications, [])
 
+    with :ok <- check_show_metadata(dsl_state) do
+      decorate(dsl_state, manifest, custom_types, fields_fun, hint_fun, routes, publications)
+    end
+  end
+
+  defp decorate(dsl_state, manifest, custom_types, fields_fun, hint_fun, routes, publications) do
     rpc_decorated =
       manifest
       |> AshRpc.Manifest.Decorator.decorate(AshTypescript.RpcMappingSource,
@@ -90,6 +104,7 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
         |> Decorator.decorate(hint: hint_fun, custom_types: custom_types)
         |> put_typed_data(%{
           custom_types: custom_types,
+          domains: Transformer.get_persisted(dsl_state, :manifest_domains, []),
           typed_channels:
             dsl_state |> Transformer.get_persisted(:typed_channels, []) |> Enum.sort()
         })
@@ -109,6 +124,12 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
     |> Transformer.persist(:action_lookup, AshRpc.Manifest.action_lookup(decorated))
     |> Transformer.persist(:type_lookup, AshRpc.Manifest.type_lookup(decorated))
     |> Transformer.persist(:typed_query_lookup, build_typed_query_lookup(decorated))
+  end
+
+  defp check_show_metadata(dsl_state) do
+    dsl_state
+    |> Transformer.get_persisted(:rpc_configs, [])
+    |> VerifyRpc.check_show_metadata()
   end
 
   defp check_renamed_callbacks(dsl_state, manifest) do
@@ -154,7 +175,8 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   # persisted, read through `Custom.declared_custom_type/2` and
   # `Custom.builtin_custom_type/2`, and the manifest module's `typed_channels:`
   # list, read through `Custom.typed_channels/1` (codegen re-runs the verifiers
-  # of every listed channel, also one with no stored publication).
+  # of every listed channel, also one with no stored publication), and the
+  # domains, read through `Custom.domains/1`.
   defp put_typed_data(%Ash.Info.Manifest{} = manifest, data) do
     custom = Map.update(manifest.custom, :ash_typescript, data, &Map.merge(&1, data))
     %Ash.Info.Manifest{manifest | custom: custom}
