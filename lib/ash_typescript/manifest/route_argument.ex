@@ -30,4 +30,14 @@ defmodule AshTypescript.Manifest.RouteArgument do
   @spec required?(t()) :: boolean()
   def required?(%__MODULE__{allow_nil?: allow_nil?, has_default?: has_default?}),
     do: not allow_nil? and not has_default?
+
+  @doc """
+  Whether a GET route's query string takes `null` for the argument: it is
+  nilable and has no `default`. `null` is omitted from a query string, and an
+  omitted argument with a default gets the default, so a defaulted one can't
+  be sent as `nil` that way.
+  """
+  @spec query_nullable?(t()) :: boolean()
+  def query_nullable?(%__MODULE__{allow_nil?: allow_nil?, has_default?: has_default?}),
+    do: allow_nil? and not has_default?
 end

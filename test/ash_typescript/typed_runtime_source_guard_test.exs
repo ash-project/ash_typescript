@@ -41,7 +41,8 @@ defmodule AshTypescript.TypedRuntimeSourceGuardTest do
 
   # Requiredness (may the argument be omitted?) has one owner,
   # `RouteArgument.required?/1`; `allow_nil?` is read only for nullability
-  # (the `| null` suffix of the two TS types and the schema's nullable flag).
+  # (the body type's `| null` suffix and the schema's nullable flag). A GET
+  # query argument's `| null` is `RouteArgument.query_nullable?/1`.
   test "the renderer reads requiredness only through RouteArgument.required?/1" do
     {:ok, ast} =
       @renderer
@@ -61,11 +62,12 @@ defmodule AshTypescript.TypedRuntimeSourceGuardTest do
 
     assert reads.(:has_default?) == [],
            "#{@renderer} reads has_default? at lines #{inspect(reads.(:has_default?))}; " <>
-             "use RouteArgument.required?/1"
+             "use RouteArgument.required?/1 or RouteArgument.query_nullable?/1"
 
-    assert length(reads.(:allow_nil?)) == 3,
+    assert length(reads.(:allow_nil?)) == 2,
            "#{@renderer} reads allow_nil? at lines #{inspect(reads.(:allow_nil?))}; only the " <>
-             "two `| null` decisions and the schema's nullable flag may read it"
+             "body `| null` decision and the schema's nullable flag may read it (a GET query " <>
+             "argument's goes through RouteArgument.query_nullable?/1)"
 
     {_, required_calls} =
       Macro.prewalk(ast, 0, fn

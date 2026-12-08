@@ -23,6 +23,7 @@ defmodule AshTypescript.TypedController.Verifiers.VerifyTypedController do
     routes = Spark.Dsl.Verifier.get_entities(dsl, [:typed_controller])
 
     with :ok <- verify_unique_route_names(routes),
+         :ok <- verify_no_phoenix_callback_names(routes),
          :ok <- verify_routes_have_handlers(routes) do
       verify_argument_types(routes)
     end
@@ -44,6 +45,26 @@ defmodule AshTypescript.TypedController.Verifiers.VerifyTypedController do
            "Duplicate route names found: #{Enum.map_join(duplicates, ", ", &inspect/1)}. " <>
              "Each route must have a unique name."
        )}
+    end
+  end
+
+  # The generated controller defines one function per route, so a route named
+  # after `Phoenix.Controller`'s `action/2` or the plug's `call/2` replaces it.
+  @phoenix_callbacks [:action, :call]
+
+  defp verify_no_phoenix_callback_names(routes) do
+    case routes |> Enum.map(& &1.name) |> Enum.filter(&(&1 in @phoenix_callbacks)) do
+      [] ->
+        :ok
+
+      names ->
+        {:error,
+         Spark.Error.DslError.exception(
+           message:
+             "Routes named #{Enum.map_join(names, ", ", &inspect/1)}: the generated controller " <>
+               "would define `action/2` / `call/2`, replacing Phoenix's own, so every request " <>
+               "would run that route. Rename them."
+         )}
     end
   end
 

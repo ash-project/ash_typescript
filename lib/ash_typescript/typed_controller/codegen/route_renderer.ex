@@ -98,7 +98,7 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
         if(query_param, do: [query_param], else: [])
 
     params = Enum.join(all_params, ", ")
-    jsdoc = build_jsdoc(route, path)
+    jsdoc = build_jsdoc(route_info, path)
 
     use_path_prefix = style == :object and path_params != []
 
@@ -160,7 +160,11 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
     fields =
       Enum.map_join(query_inputs, "; ", fn input ->
         base_type = input_ts_type(input)
-        ts_type = if input.allow_nil?, do: "#{base_type} | null", else: base_type
+
+        ts_type =
+          if RouteArgument.query_nullable?(input),
+            do: "#{base_type} | null",
+            else: base_type
 
         if RouteArgument.required?(input) do
           "#{input.client_name}: #{ts_type}"
@@ -179,18 +183,24 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
 
           # Array arguments append one `name[]=` pair per element — Plug's query
           # parser needs that to rebuild a list. `String(array)` would collapse
-          # the whole thing into one comma-joined value.
-          set =
+          # the whole thing into one comma-joined value. An empty array is a
+          # bare `name=`, which the request handler reads as `[]`.
+          {set, guarded} =
             if input.type.kind == :array do
-              "query.#{field}.forEach((v) => searchParams.append(\"#{field}[]\", String(v)));"
+              set =
+                ~s|if (query.#{field}.length === 0) searchParams.set("#{field}", ""); | <>
+                  ~s|else query.#{field}.forEach((v) => searchParams.append("#{field}[]", String(v)));|
+
+              {set, "{ #{set} }"}
             else
-              "searchParams.set(\"#{field}\", String(query.#{field}));"
+              set = "searchParams.set(\"#{field}\", String(query.#{field}));"
+              {set, set}
             end
 
           if required do
             "  #{set}"
           else
-            "  if (query?.#{field} !== undefined && query?.#{field} !== null) #{set}"
+            "  if (query?.#{field} !== undefined && query?.#{field} !== null) #{guarded}"
           end
         end)
 
@@ -241,7 +251,7 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
 
     use_path_prefix = style == :object and path_params != []
     url_expr = build_url_template(route_info, path, path_params, use_path_prefix, has_base_path)
-    jsdoc = build_action_jsdoc(route, method_upper, path)
+    jsdoc = build_action_jsdoc(route_info, method_upper, path)
 
     body_arg =
       if has_input do
@@ -296,7 +306,7 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
     {return_type, default_headers_arg} = response_typing(route, scope_prefix)
 
     """
-    #{build_action_jsdoc(route, "GET", path)}
+    #{build_action_jsdoc(route_info, "GET", path)}
     export async function #{function_name}(#{params}): Promise<#{return_type}> {
       return executeTypedControllerRequest(#{url_expr}, "GET", "#{format_output_field(route.name)}", undefined, #{config_var}#{default_headers_arg});
     }
@@ -445,11 +455,7 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
     do: "`${_basePath}#{path}`"
 
   defp build_url_template(route_info, path, path_params, use_path_prefix, has_base_path) do
-    template =
-      Enum.reduce(path_params, path, fn param, acc ->
-        interpolation = path_param_interpolation(route_info, param, use_path_prefix)
-        String.replace(acc, ":#{param}", interpolation)
-      end)
+    template = interpolate_path(route_info, path, path_params, use_path_prefix)
 
     prefix = if has_base_path, do: "${_basePath}", else: ""
     "`#{prefix}#{template}`"
@@ -477,31 +483,60 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
          use_path_prefix,
          has_base_path
        ) do
-    template =
-      Enum.reduce(path_params, path, fn param, acc ->
-        interpolation = path_param_interpolation(route_info, param, use_path_prefix)
-        String.replace(acc, ":#{param}", interpolation)
-      end)
+    template = interpolate_path(route_info, path, path_params, use_path_prefix)
 
     prefix = if has_base_path, do: "${_basePath}", else: ""
     "const base = `#{prefix}#{template}`;"
   end
 
-  # Path-param values are always encodeURIComponent-wrapped so a value can never
-  # alter URL structure (e.g. a "/"-prefixed value forming a protocol-relative
-  # URL that redirects the request and its credentialed headers to another host).
-  defp path_param_interpolation(route_info, param, use_path_prefix) do
-    var =
-      if use_path_prefix do
-        "#{format_output_field(:path)}.#{path_param_name(route_info, param)}"
-      else
-        path_param_local(route_info, param)
-      end
+  # Each `:param` (and glob `*param`) replaced by its own param, segment by
+  # segment and in one pass per segment, so a param whose name extends
+  # another's (`:team`, `:team_member`) stays whole.
+  defp interpolate_path(route_info, path, path_params, use_path_prefix) do
+    params = Map.new(path_params, &{to_string(&1), &1})
 
-    "${encodeURIComponent(#{var})}"
+    path
+    |> String.split("/")
+    |> Enum.map_join("/", fn segment ->
+      whole? = Regex.match?(~r/\A[:*]\w+\z/, segment)
+
+      Regex.replace(~r/([:*])(\w+)/, segment, fn whole, kind, name ->
+        case Map.fetch(params, name) do
+          {:ok, param} ->
+            path_param_interpolation(route_info, param, use_path_prefix, kind, whole?)
+
+          :error ->
+            whole
+        end
+      end)
+    end)
   end
 
-  defp build_jsdoc(route, path) do
+  # Path-param values are always encoded, so a "/" in a value can't add a
+  # segment (or, leading, make a protocol-relative URL that sends the request
+  # and its credentialed headers to another host). A param that is its whole
+  # segment goes through the routes file's `pathSegment`, which also refuses
+  # "", "." and "..": URL parsing removes dot segments (%2E and %2E%2E too, so
+  # no encoding helps) and Plug drops empty ones, so each would send the
+  # request to another path. A param after a prefix (`v:version`) can't make
+  # such a segment and keeps encodeURIComponent. A glob param (`*path`) is a
+  # list of segments, each through `pathSegment`.
+  defp path_param_interpolation(route_info, param, use_path_prefix, kind, whole?) do
+    name = path_param_name(route_info, param)
+
+    var =
+      if use_path_prefix,
+        do: "#{format_output_field(:path)}.#{name}",
+        else: path_param_local(route_info, param)
+
+    case {kind, whole?} do
+      {":", true} -> ~s[${pathSegment("#{name}", #{var})}]
+      {":", false} -> "${encodeURIComponent(#{var})}"
+      {"*", _} -> ~s[${#{var}.map((segment) => pathSegment("#{name}", segment)).join("/")}]
+    end
+  end
+
+  defp build_jsdoc(%{route: route} = route_info, path) do
     lines = ["/**"]
 
     lines =
@@ -512,12 +547,12 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
       end
 
     lines = maybe_add_deprecated(lines, route)
-    lines = maybe_add_see_tags(lines, route)
+    lines = maybe_add_see_tags(lines, route_info)
     lines = lines ++ [" */"]
     Enum.join(lines, "\n")
   end
 
-  defp build_action_jsdoc(route, method_upper, path) do
+  defp build_action_jsdoc(%{route: route} = route_info, method_upper, path) do
     lines = ["/**"]
 
     lines =
@@ -528,7 +563,7 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
       end
 
     lines = maybe_add_deprecated(lines, route)
-    lines = maybe_add_see_tags(lines, route)
+    lines = maybe_add_see_tags(lines, route_info)
     lines = lines ++ [" */"]
     Enum.join(lines, "\n")
   end
@@ -546,18 +581,9 @@ defmodule AshTypescript.TypedController.Codegen.RouteRenderer do
     end
   end
 
-  defp maybe_add_see_tags(lines, route) do
-    case Map.get(route, :see, []) do
-      [] ->
-        lines
-
-      see_list ->
-        see_lines =
-          Enum.map(see_list, fn route_name ->
-            " * @see #{format_output_field(route_name)}"
-          end)
-
-        lines ++ see_lines
-    end
+  # `see_names` holds the generated function of each route in the route's
+  # `see` (`Codegen.put_see_names/1`).
+  defp maybe_add_see_tags(lines, route_info) do
+    lines ++ Enum.map(Map.get(route_info, :see_names, []), &" * @see #{&1}")
   end
 end

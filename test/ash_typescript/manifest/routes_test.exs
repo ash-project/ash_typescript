@@ -251,6 +251,71 @@ defmodule AshTypescript.Manifest.RoutesTest do
     end
   end
 
+  describe "arguments named by a key the request handler drops" do
+    # Checked by client name (query and body keys) and raw name (path
+    # segments): camelCase formats :_format as "format".
+    test "action, controller, _format and _-prefixed names fail manifest compile" do
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        defmodule ReservedKeySession do
+          @moduledoc false
+          use AshTypescript.TypedController
+
+          typed_controller do
+            module_name AshTypescript.Manifest.RoutesTest.ReservedKeyController
+
+            post :reserved do
+              run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+              argument :action, :string
+              argument :controller, :string
+              argument :_format, :string
+              argument :_token, :string
+              argument :note, :string
+            end
+          end
+        end
+      end)
+
+      error =
+        assert_raise RuntimeError, fn ->
+          InlineManifest.build!(typed_controllers: [__MODULE__.ReservedKeySession])
+        end
+
+      assert Exception.message(error) =~
+               "typed_controller -> reserved :
+  " <>
+                 "#{inspect(__MODULE__.ReservedKeySession)} route :reserved has arguments " <>
+                 "the request handler never receives:\n" <>
+                 ~s[  - :action ("action")\n] <>
+                 ~s[  - :controller ("controller")\n] <>
+                 ~s[  - :_format ("format")\n] <>
+                 ~s[  - :_token ("token")\n] <>
+                 "Phoenix sets `action`, `controller` and `_format`, and keys starting with " <>
+                 "`_` are dropped as internal: rename the arguments.\n"
+    end
+
+    test "a name that only contains one compiles" do
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        defmodule ContainsReservedKeySession do
+          @moduledoc false
+          use AshTypescript.TypedController
+
+          typed_controller do
+            module_name AshTypescript.Manifest.RoutesTest.ContainsReservedKeyController
+
+            post :contains do
+              run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+              argument :action_name, :string
+              argument :format_, :string
+            end
+          end
+        end
+      end)
+
+      assert %Ash.Info.Manifest{} =
+               InlineManifest.build!(typed_controllers: [__MODULE__.ContainsReservedKeySession])
+    end
+  end
+
   describe "RouteArgument.required?/1" do
     test "required?/1" do
       assert RouteArgument.required?(%RouteArgument{allow_nil?: false, has_default?: false})

@@ -315,7 +315,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
                CodegenTestHelper.generate_controller_content(
                  router: AshTypescript.Test.ControllerResourceAmbiguousRouter
                )
-             end) =~ ~r/don't have unique `as:` options/
+             end) =~ ~r/is mounted at several paths with the same Phoenix helper name/
     end
   end
 
@@ -345,25 +345,25 @@ defmodule AshTypescript.TypedController.CodegenTest do
         String.split(typescript, "export function providerPagePath(", parts: 2)
 
       [provider_page_body | _] = String.split(after_provider_page, "\n}\n", parts: 2)
-      assert String.contains?(provider_page_body, "${encodeURIComponent(path.provider)}")
+      assert String.contains?(provider_page_body, "${pathSegment(\"provider\", path.provider)}")
     end
 
-    # Regression: path-param values must be encodeURIComponent-wrapped so a value
+    # Regression: path-param values must be encoded so a value
     # cannot alter URL structure. Without encoding, a "/"-prefixed value on a
     # leading-param route ("/:slug") forms a protocol-relative URL that redirects
     # the request — and its credentialed headers — to another host (CVE-3215).
-    test "path helper and action wrap every path param in encodeURIComponent", %{
+    test "path helper and action encode every path param", %{
       typescript: typescript
     } do
       # Raw interpolation of a path param must never appear anywhere.
       refute String.contains?(typescript, "${path.provider}")
-      assert String.contains?(typescript, "${encodeURIComponent(path.provider)}")
+      assert String.contains?(typescript, "${pathSegment(\"provider\", path.provider)}")
 
       # Both the GET path helper and the mutation action function must encode.
       for anchor <- ["export function providerPagePath(", "export async function updateProvider("] do
         [_, after_anchor] = String.split(typescript, anchor, parts: 2)
         [body | _] = String.split(after_anchor, "\n}\n", parts: 2)
-        assert String.contains?(body, "${encodeURIComponent(path.provider)}")
+        assert String.contains?(body, "${pathSegment(\"provider\", path.provider)}")
         refute String.contains?(body, "${path.provider}")
       end
     end
@@ -917,7 +917,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
         String.split(typescript, "export function adminProfilePath(", parts: 2)
 
       [admin_profile_body | _] = String.split(after_admin_profile, "\n}\n", parts: 2)
-      assert String.contains?(admin_profile_body, "${encodeURIComponent(path.userId)}")
+      assert String.contains?(admin_profile_body, "${pathSegment(\"userId\", path.userId)}")
     end
 
     test "generates app profile path with user_id as query param", %{typescript: typescript} do
@@ -961,7 +961,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
     end
 
     test "update_provider function uses path object for URL template", %{typescript: typescript} do
-      assert String.contains?(typescript, "${encodeURIComponent(path.provider)}")
+      assert String.contains?(typescript, "${pathSegment(\"provider\", path.provider)}")
     end
 
     test "generates JSDoc for PATCH action", %{typescript: typescript} do
@@ -1061,7 +1061,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
         String.split(typescript, "export function providerPagePath(", parts: 2)
 
       [provider_page_body | _] = String.split(after_provider_page, "\n}\n", parts: 2)
-      assert String.contains?(provider_page_body, "${encodeURIComponent(provider)}")
+      assert String.contains?(provider_page_body, "${pathSegment(\"provider\", provider)}")
       refute String.contains?(provider_page_body, "${path.provider}")
     end
 
@@ -1083,7 +1083,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
         String.split(typescript, "export async function updateProvider(", parts: 2)
 
       [update_provider_body | _] = String.split(after_update_provider, "\n}\n", parts: 2)
-      assert String.contains?(update_provider_body, "${encodeURIComponent(provider)}")
+      assert String.contains?(update_provider_body, "${pathSegment(\"provider\", provider)}")
       refute String.contains?(update_provider_body, "${path.provider}")
     end
 
@@ -1092,7 +1092,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
 
       assert typescript =~
                "export function showItemPath(newParam: string): string {\n" <>
-                 "  return `/items/${encodeURIComponent(newParam)}`;"
+                 "  return `/items/${pathSegment(\"new\", newParam)}`;"
 
       assert typescript =~
                "export async function showItem(newParam: string, config?: TypedControllerConfig)"
@@ -1102,9 +1102,9 @@ defmodule AshTypescript.TypedController.CodegenTest do
       assert typescript =~
                "export async function updateItem(newParam: string, input: UpdateItemInput"
 
-      assert typescript =~ "`/items/${encodeURIComponent(newParam)}`, \"PATCH\""
+      assert typescript =~ "`/items/${pathSegment(\"new\", newParam)}`, \"PATCH\""
       refute typescript =~ "(new: string"
-      refute typescript =~ "encodeURIComponent(new)"
+      refute typescript =~ "pathSegment(\"new\", new)"
     end
 
     test "mutation path helper uses flat positional args", %{typescript: typescript} do
@@ -1645,13 +1645,15 @@ defmodule AshTypescript.TypedController.CodegenTest do
   end
 
   describe "JSDoc @see tags" do
+    # Each tag names the referenced route's generated function: its fetch
+    # function, or its path helper when it has none.
     test "generates @see tags on login path helper", %{typescript: typescript} do
       [_, after_login_path] =
         String.split(typescript, "/**\n * Path helper for /auth/login", parts: 2)
 
       [login_jsdoc | _] = String.split(after_login_path, "export function loginPath", parts: 2)
-      assert String.contains?(login_jsdoc, "@see auth")
-      assert String.contains?(login_jsdoc, "@see logout")
+      # :auth only has a path helper; :logout (a POST) has a fetch function.
+      assert login_jsdoc =~ " * @see authPath\n * @see logout\n"
     end
 
     test "generates @see tags on login action function", %{typescript: typescript} do
@@ -1661,8 +1663,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
       [login_action_jsdoc | _] =
         String.split(after_login_action, "export async function login", parts: 2)
 
-      assert String.contains?(login_action_jsdoc, "@see auth")
-      assert String.contains?(login_action_jsdoc, "@see logout")
+      assert login_action_jsdoc =~ " * @see authPath\n * @see logout\n"
     end
 
     test "routes without see do not have @see tags", %{typescript: typescript} do
@@ -1770,7 +1771,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
         end)
 
       assert typescript =~ "export function ProviderPagePath(Path: { Provider: string }"
-      assert typescript =~ "${encodeURIComponent(Path.Provider)}"
+      assert typescript =~ "${pathSegment(\"Provider\", Path.Provider)}"
       refute typescript =~ "Path.provider"
     end
   end

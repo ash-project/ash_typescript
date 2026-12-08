@@ -123,9 +123,14 @@ defmodule AshTypescript.TypedController.Dsl do
         required: false,
         doc:
           "Value used when the request omits the argument, whatever `allow_nil?`, like a " <>
-            "create/update action argument. A sent `null` (or a value that casts to `nil`) " <>
+            "create/update action argument. A literal is cast and constraint-checked at compile " <>
+            "time (an invalid one is a compile error, and so is one that casts to nil when " <>
+            "`allow_nil?` is false); a zero-arity function or `{m, f, a}` is " <>
+            "called on each request and its result cast and checked. " <>
+            "A sent `null` (or a value that casts to `nil`) " <>
             "stays `nil`, and is a `required` error when `allow_nil?` is false. " <>
-            "An argument with a default is optional in the generated TypeScript."
+            "An argument with a default is optional in the generated TypeScript; in a GET " <>
+            "route's query string, where `null` is omitted, a nilable one also takes no `null`."
       ]
     ],
     args: [:name, :type]
@@ -137,7 +142,7 @@ defmodule AshTypescript.TypedController.Dsl do
       type: :atom,
       required: true,
       doc:
-        "The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …)"
+        "The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …)"
     ],
     run: [
       type: {:or, [{:fun, 2}, :atom]},
@@ -161,7 +166,8 @@ defmodule AshTypescript.TypedController.Dsl do
       type: {:list, :atom},
       required: false,
       default: [],
-      doc: "List of related route names to reference in JSDoc @see tags."
+      doc:
+        "List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none."
     ],
     zod_schema_name: [
       type: :string,

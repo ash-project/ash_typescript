@@ -28,12 +28,16 @@ defmodule AshTypescript.TypedController.Codegen do
   render pages and are navigated to rather than fetched.
 
   Single source of truth for the rule — used by `RouteRenderer`,
-  `collect_route_exports/1`, and both manifest generators.
+  `collect_route_exports/1`, both manifest generators, and (with the DSL verb,
+  through `fetch_function?/2`) `AshTypescript.Manifest.NameCheck`.
   """
-  def fetch_function?(route_info) do
+  def fetch_function?(route_info),
+    do: fetch_function?(route_info.method, route_info.route.returns)
+
+  @doc false
+  def fetch_function?(method, returns) do
     AshTypescript.typed_controller_mode() == :full and
-      (route_info.method in @mutation_methods or
-         (route_info.method == :get and route_info.route.returns != nil))
+      (method in @mutation_methods or (method == :get and returns != nil))
   end
 
   @doc false
@@ -59,6 +63,69 @@ defmodule AshTypescript.TypedController.Codegen do
   end
 
   @doc false
+  # A route's names (path helper, fetch function, input and result types,
+  # schemas) come from its name and mount prefix only, so routes of different
+  # controllers can generate the same ones, which the routes file would
+  # declare twice.
+  def validate_unique_route_names!(route_infos) do
+    clashes =
+      route_infos
+      |> Enum.flat_map(fn info ->
+        owner = "#{inspect(info.source_module)} #{inspect(info.route.name)}"
+        for {name, _kind} <- collect_route_exports([info]), do: {name, owner}
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map(fn {name, owners} -> {name, owners |> Enum.uniq() |> Enum.sort()} end)
+      |> Enum.filter(fn {_name, owners} -> length(owners) > 1 end)
+      |> Enum.sort()
+
+    if clashes != [] do
+      throw(
+        {:error,
+         """
+         Typed controller routes generate the same TypeScript names:
+           - #{Enum.map_join(clashes, "\n  - ", fn {name, owners} -> "#{name}: #{Enum.join(owners, ", ")}" end)}
+
+         A route's names come from its name, and the routes file declares each name \
+         once: rename one of the routes.
+         """}
+      )
+    end
+
+    :ok
+  end
+
+  @doc false
+  # The manifest checks a fetch function's name only when the DSL verb gives
+  # the route one (`AshTypescript.Manifest.NameCheck`); codegen uses the
+  # router's verb, which can give a route one the manifest never saw.
+  def validate_fetch_function_names!(route_infos) do
+    reserved =
+      for info <- route_infos,
+          fetch_function?(info),
+          name = route_function_name(info),
+          AshTypescript.NameValidation.check_binding_name(name, :value) != :ok,
+          uniq: true,
+          do:
+            "#{inspect(info.source_module)} #{inspect(info.route.name)}: #{name} " <>
+              "(#{info.method |> to_string() |> String.upcase()})"
+
+    if reserved != [] do
+      throw(
+        {:error,
+         """
+         Typed controller routes get a fetch function from the router's verb whose name is a JavaScript reserved word:
+           - #{Enum.join(reserved, "\n  - ")}
+
+         Rename the routes.
+         """}
+      )
+    end
+
+    :ok
+  end
+
+  @doc false
   def validate_path_param_arguments!(route_infos) do
     validate_missing_arguments!(route_infos)
     validate_path_param_allow_nil!(route_infos)
@@ -72,6 +139,8 @@ defmodule AshTypescript.TypedController.Codegen do
   @doc false
   def validate_url_argument_types!(route_infos) do
     Enum.each(route_infos, fn info ->
+      validate_glob_arguments!(info)
+      globs = MapSet.new(Map.get(info, :glob_params, []))
       path_params = MapSet.new(info.path_params)
 
       invalid =
@@ -79,6 +148,7 @@ defmodule AshTypescript.TypedController.Codegen do
           in_path? = MapSet.member?(path_params, input.name)
 
           cond do
+            MapSet.member?(globs, input.name) -> false
             in_path? -> url_unsafe?(input.type, false)
             info.method in @mutation_methods -> false
             true -> url_unsafe?(input.type, true)
@@ -102,6 +172,32 @@ defmodule AshTypescript.TypedController.Codegen do
         )
       end
     end)
+  end
+
+  # A glob segment (`*path`) gives its argument the rest of the path as a list
+  # of segments.
+  defp validate_glob_arguments!(info) do
+    for glob <- Map.get(info, :glob_params, []),
+        input = Enum.find(info.manifest_route.inputs, &(&1.name == glob)),
+        not string_array?(input.type) do
+      throw(
+        {:error,
+         """
+         Route :#{info.route.name} has the glob segment *#{glob} in its path "#{info.path}", so its \
+         argument :#{glob} takes the path's segments and must be {:array, :string}.
+         """}
+      )
+    end
+  end
+
+  defp string_array?(type) do
+    case Introspection.resolve_named_type(type) do
+      %Ash.Info.Manifest.Type{kind: :array, item_type: item} ->
+        Introspection.resolve_named_type(item).module == Ash.Type.String
+
+      _ ->
+        false
+    end
   end
 
   # `arrays?`: whether an array of scalars is allowed (the query string).
@@ -138,7 +234,8 @@ defmodule AshTypescript.TypedController.Codegen do
         always_present =
           infos |> Enum.map(&MapSet.new(&1.path_params)) |> Enum.reduce(&MapSet.intersection/2)
 
-        throw_missing_arguments(route, named_mounts(mounts), always_present)
+        globs = infos |> Enum.flat_map(&Map.get(&1, :glob_params, [])) |> MapSet.new()
+        throw_missing_arguments(route, named_mounts(mounts), always_present, globs)
       end
     end)
   end
@@ -156,7 +253,12 @@ defmodule AshTypescript.TypedController.Codegen do
     Enum.reverse(named)
   end
 
-  defp throw_missing_arguments(route, [{path, first_missing} | others] = mounts, always_present) do
+  defp throw_missing_arguments(
+         route,
+         [{path, first_missing} | others] = mounts,
+         always_present,
+         globs
+       ) do
     missing = mounts |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
 
     also =
@@ -167,9 +269,11 @@ defmodule AshTypescript.TypedController.Codegen do
 
     suggestions =
       Enum.map_join(missing, "\n", fn param ->
+        type = if MapSet.member?(globs, param), do: "{:array, :string}", else: ":string"
+
         if MapSet.member?(always_present, param),
-          do: "    argument :#{param}, :string, allow_nil?: false",
-          else: "    argument :#{param}, :string"
+          do: "    argument :#{param}, #{type}, allow_nil?: false",
+          else: "    argument :#{param}, #{type}"
       end)
 
     throw(
@@ -324,6 +428,7 @@ defmodule AshTypescript.TypedController.Codegen do
           path: nil,
           method: route.method,
           path_params: [],
+          glob_params: [],
           scope_prefix: nil
         }
       end)
@@ -362,6 +467,8 @@ defmodule AshTypescript.TypedController.Codegen do
 
       validate_path_param_arguments!(route_infos)
       validate_url_argument_types!(route_infos)
+      validate_unique_route_names!(route_infos)
+      validate_fetch_function_names!(route_infos)
 
       generate_typescript_with_imports(
         route_infos,
@@ -440,16 +547,26 @@ defmodule AshTypescript.TypedController.Codegen do
       end
 
     sorted_infos =
-      Enum.sort_by(route_infos, fn info ->
-        {info.scope_prefix || "", info.route.name}
-      end)
+      route_infos
+      |> Enum.sort_by(fn info -> {info.scope_prefix || "", info.route.name} end)
+      |> put_see_names()
 
     functions =
       Enum.map_join(sorted_infos, "\n", &RouteRenderer.render_no_zod(&1, render_opts))
 
+    path_segment_function =
+      if functions =~ "pathSegment(",
+        do: TypescriptStatic.generate_path_segment_function(),
+        else: ""
+
     # Generate body first so we can scan it for which shared types to import
     body =
-      [TypescriptStatic.generate_imports(output_file), static_code, functions]
+      [
+        TypescriptStatic.generate_imports(output_file),
+        static_code,
+        path_segment_function,
+        functions
+      ]
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n")
 
@@ -609,6 +726,31 @@ defmodule AshTypescript.TypedController.Codegen do
     kind = if fetch_function?(route_info), do: :action, else: :path
 
     route_function_name(route_info.route, route_info.scope_prefix, kind)
+  end
+
+  # Each route's `see` as the names of the generated functions it refers to:
+  # the referenced route's fetch function, or its path helper when it has
+  # none, at the mount with the same scope when it has several.
+  defp put_see_names(infos) do
+    Enum.map(infos, fn info ->
+      source = info.manifest_route.source_module
+
+      names =
+        Enum.map(info.route.see || [], fn name ->
+          targets =
+            Enum.filter(
+              infos,
+              &(&1.manifest_route.source_module == source and &1.route.name == name)
+            )
+
+          case Enum.find(targets, &(&1.scope_prefix == info.scope_prefix)) || List.first(targets) do
+            nil -> route_function_name(name, nil, :path)
+            target -> route_function_name(target)
+          end
+        end)
+
+      Map.put(info, :see_names, names)
+    end)
   end
 
   @doc """

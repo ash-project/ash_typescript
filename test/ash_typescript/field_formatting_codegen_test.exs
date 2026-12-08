@@ -124,7 +124,9 @@ defmodule AshTypescript.FieldFormattingCodegenTest do
       assert String.contains?(typescript_output, "email_gen: string")
       assert String.contains?(typescript_output, "title_gen: string")
 
-      refute String.contains?(typescript_output, "name: string")
+      # A field `name` would be left unformatted (not a parameter, like
+      # `pathSegment(name: string, …)`).
+      refute typescript_output =~ ~r/(^|[{;,])\s*name: string/m
       refute String.contains?(typescript_output, "email: string")
       refute String.contains?(typescript_output, "title: string")
     end

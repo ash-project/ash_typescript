@@ -8,6 +8,8 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
   use ExUnit.Case, async: false
 
   @moduletag :ash_typescript
+  # Raised exceptions are logged; keep them out of the test output.
+  @moduletag :capture_log
 
   # Snapshot the global config this module mutates so it cannot leak into
   # later test modules.
@@ -78,22 +80,6 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
 
   # Declares an argument literally named `action` so a test can observe whether
   # a reserved key sneaks back in through a case/style variant (`Action`).
-  defmodule ReservedSession do
-    use AshTypescript.TypedController
-
-    typed_controller do
-      module_name AshTypescript.TypedController.RequestHandlerTest.ReservedController
-
-      get :reserved_echo do
-        run fn conn, params ->
-          Plug.Conn.send_resp(conn, 200, "action=#{inspect(Map.get(params, :action))}")
-        end
-
-        argument :action, :string, allow_nil?: true
-      end
-    end
-  end
-
   # A non-scalar struct whose `Jason.Encoder` hides a field: it must reach the
   # serializer untouched, so the encoder (not the formatter) decides what is sent.
   defmodule EncoderHiddenCredentials do
@@ -214,6 +200,26 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     def apply_constraints(_, _), do: :ok
   end
 
+  defmodule LogForwarder do
+    def log(event, %{config: %{pid: pid}}), do: send(pid, {:logged, event})
+  end
+
+  defmodule GoneError do
+    defexception message: "the thing is gone", plug_status: 410
+  end
+
+  # A status Plug has no reason phrase for.
+  defmodule ClientClosedError do
+    defexception message: "the client went away", plug_status: 499
+  end
+
+  defmodule Defaults do
+    def limit, do: 10
+    def limit_string, do: "15"
+    def scaled(factor), do: 7 * factor
+    def not_an_integer, do: "many"
+  end
+
   defmodule HandlerSession do
     use AshTypescript.TypedController
 
@@ -238,6 +244,52 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
         run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
         argument :code, AshTypescript.TypedController.RequestHandlerTest.PickyCode
       end
+
+      get :nonempty_tags do
+        run fn conn, params -> Plug.Conn.send_resp(conn, 200, :erlang.term_to_binary(params)) end
+        argument :tags, {:array, :string}, allow_nil?: false, constraints: [min_length: 1]
+      end
+
+      get :gone do
+        run fn _conn, _params ->
+          raise AshTypescript.TypedController.RequestHandlerTest.GoneError
+        end
+      end
+
+      get :client_closed do
+        run fn _conn, _params ->
+          raise AshTypescript.TypedController.RequestHandlerTest.ClientClosedError
+        end
+      end
+
+      get :computed_defaults do
+        run fn conn, params -> Plug.Conn.send_resp(conn, 200, :erlang.term_to_binary(params)) end
+        argument :literal, :integer, default: "25"
+
+        argument :fun, :integer,
+          default: &AshTypescript.TypedController.RequestHandlerTest.Defaults.limit/0
+
+        argument :fun_string, :integer,
+          default: &AshTypescript.TypedController.RequestHandlerTest.Defaults.limit_string/0
+
+        argument :mfa, :integer,
+          default: {AshTypescript.TypedController.RequestHandlerTest.Defaults, :scaled, [3]}
+      end
+
+      get :bad_fun_default do
+        run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+
+        argument :n, :integer,
+          default: &AshTypescript.TypedController.RequestHandlerTest.Defaults.not_an_integer/0
+      end
+
+      get :constrained_fun_default do
+        run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+
+        argument :n, :integer,
+          default: &AshTypescript.TypedController.RequestHandlerTest.Defaults.limit/0,
+          constraints: [max: 5]
+      end
     end
   end
 
@@ -248,7 +300,6 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     AshTypescript.Test.Session,
     __MODULE__.AllowlistSession,
     __MODULE__.BadReturnSession,
-    __MODULE__.ReservedSession,
     __MODULE__.FormattingSession,
     __MODULE__.HandlerSession
   ]
@@ -632,6 +683,34 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     end
   end
 
+  describe "empty arrays in the query string" do
+    defp query_request(action, query_string) do
+      conn =
+        Plug.Test.conn(:get, "/test?" <> query_string)
+        |> Map.put(:path_params, %{})
+        |> Plug.Conn.fetch_query_params()
+
+      AshTypescript.with_manifest(manifest(), fn ->
+        RequestHandler.handle(conn, __MODULE__.HandlerSession, action, conn.query_params)
+      end)
+    end
+
+    test "a bare name= is an empty array" do
+      assert echoed(query_request(:tagged, "tags=")) == %{tags: []}
+    end
+
+    test "name[]= pairs are the array's items" do
+      assert echoed(query_request(:tagged, "tags[]=a&tags[]=b")) == %{tags: ["a", "b"]}
+    end
+
+    test "the array's constraints still apply" do
+      conn = query_request(:nonempty_tags, "tags=")
+
+      assert conn.status == 422
+      assert error_fields(conn) == ["tags"]
+    end
+  end
+
   describe "parameter collision (CVE-3217)" do
     # The IDOR vector: the trusted path param `provider` plus an appended
     # `?provider=<victim>` both reach one argument. We can't tell which the
@@ -671,19 +750,16 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       assert conn.status == 200
     end
 
-    test "reserved keys are dropped after normalization, not before" do
-      # `Action` folds to `action`. The reserved-key filter runs after
-      # normalization, so it cannot be re-injected via a case variant.
-      before = call(ReservedSession, :reserved_echo, %{"Action" => "evil"})
+    # The runtime drop stays; an argument named by one of these keys fails the
+    # manifest compile (`routes_test.exs`), so none reaches a request.
+    test "dropped_key?/1: keys Phoenix sets and _-prefixed keys" do
+      for key <- ["action", "controller", "_format", "_csrf_token", "_"] do
+        assert AshTypescript.TypedController.RequestHandler.dropped_key?(key), key
+      end
 
-      assert before.status == 200
-      assert before.resp_body == "action=nil"
-
-      # The client name itself is reserved, so `action` never reaches the handler
-      reserved = request(ReservedSession, :reserved_echo, query: %{"action" => "evil"})
-
-      assert reserved.status == 200
-      assert reserved.resp_body == "action=nil"
+      for key <- ["Action", "actionName", "format", "note_"] do
+        refute AshTypescript.TypedController.RequestHandler.dropped_key?(key), key
+      end
     end
   end
 
@@ -1041,6 +1117,33 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
                json_body(conn)
     end
 
+    test "a literal default is cast, and function and {m, f, a} defaults are called and cast" do
+      conn = request(HandlerSession, :computed_defaults, query: %{})
+
+      assert echoed(conn) == %{literal: 25, fun: 10, fun_string: 15, mfa: 21}
+    end
+
+    test "a function default is called per request, not when a value is sent" do
+      conn = request(HandlerSession, :computed_defaults, query: %{"fun" => "3"})
+
+      assert echoed(conn).fun == 3
+    end
+
+    test "a function default whose result doesn't cast or meet the constraints is a 500, logged" do
+      for {route, detail} <- [bad_fun_default: "\"many\"", constrained_fun_default: "10"] do
+        {conn, log} =
+          ExUnit.CaptureLog.with_log(fn -> request(HandlerSession, route, query: %{}) end)
+
+        assert conn.status == 500
+        assert hd(json_body(conn)["errors"])["message"] == "Internal server error"
+
+        assert log =~
+                 "The default of argument :n of route #{inspect(route)} " <>
+                   "(AshTypescript.TypedController.RequestHandlerTest.HandlerSession) returned " <>
+                   "#{detail}, which"
+      end
+    end
+
     test "a required argument without default still reports required" do
       conn = call(:login, %{})
 
@@ -1201,6 +1304,71 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       body = json_body(conn)
       error = hd(body["errors"])
       assert error["message"] == "Internal server error"
+    end
+
+    test "a raised exception is logged with its stacktrace and crash_reason" do
+      :ok = :logger.add_handler(:route_crash_forwarder, LogForwarder, %{config: %{pid: self()}})
+      on_exit(fn -> :logger.remove_handler(:route_crash_forwarder) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert call(:raise_error, %{}).status == 500
+        end)
+
+      assert log =~ "[error] AshTypescript.Test.Session route :raise_error raised"
+      assert log =~ "** (RuntimeError) test error for show_raised_errors"
+      assert log =~ "test/support/resources/session.ex:"
+
+      assert_received {:logged,
+                       %{
+                         level: :error,
+                         meta: %{crash_reason: {%RuntimeError{}, [_ | _]}}
+                       }}
+    end
+
+    test "an exception with a status below 500 answers that status with its message" do
+      Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, false)
+
+      {conn, log} =
+        ExUnit.CaptureLog.with_log([level: :debug], fn ->
+          request(HandlerSession, :gone, query: %{})
+        end)
+
+      assert conn.status == 410
+
+      assert json_body(conn)["errors"] == [
+               %{
+                 "type" => "gone",
+                 "message" => "the thing is gone",
+                 "shortMessage" => "Gone",
+                 "vars" => %{},
+                 "fields" => [],
+                 "path" => []
+               }
+             ]
+
+      assert log =~ "[debug]"
+      refute log =~ "[error]"
+    end
+
+    test "an exception with a status Plug doesn't know answers it with a generic type" do
+      {conn, _log} =
+        ExUnit.CaptureLog.with_log([level: :debug], fn ->
+          request(HandlerSession, :client_closed, query: %{})
+        end)
+
+      assert conn.status == 499
+
+      assert json_body(conn)["errors"] == [
+               %{
+                 "type" => "error",
+                 "message" => "the client went away",
+                 "shortMessage" => "Error",
+                 "vars" => %{},
+                 "fields" => [],
+                 "path" => []
+               }
+             ]
     end
 
     test "returns actual message when show_raised_errors is true" do

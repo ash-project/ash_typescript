@@ -156,6 +156,40 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
     end
   end
 
+  describe "route names that are Phoenix controller functions" do
+    alias AshTypescript.TypedController.Verifiers.VerifyTypedController
+
+    defp verify_routes(names) do
+      routes =
+        for name <- names do
+          %AshTypescript.TypedController.Dsl.Route{
+            name: name,
+            method: :get,
+            run: fn conn, _params -> conn end,
+            arguments: []
+          }
+        end
+
+      AshTypescript.Test.Session.spark_dsl_config()
+      |> put_in([[:typed_controller], :entities], routes)
+      |> VerifyTypedController.verify()
+    end
+
+    test "rejects :action and :call, which would replace Phoenix's dispatch" do
+      assert {:error, %Spark.Error.DslError{message: message}} =
+               verify_routes([:index, :action, :call])
+
+      assert message ==
+               "Routes named :action, :call: the generated controller would define " <>
+                 "`action/2` / `call/2`, replacing Phoenix's own, so every request would " <>
+                 "run that route. Rename them."
+    end
+
+    test "accepts other names" do
+      assert verify_routes([:index, :show, :actions]) == :ok
+    end
+  end
+
   describe "argument type validation" do
     alias AshTypescript.TypedController.Verifiers.VerifyTypedController
 
@@ -238,6 +272,99 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
                  &1
                )
              )
+    end
+  end
+
+  describe "a route named by a reserved word" do
+    defmodule NewGetController do
+      use AshTypescript.TypedController
+
+      typed_controller do
+        module_name AshTypescript.Test.NewGetPhoenixController
+
+        get :new do
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        end
+      end
+    end
+
+    defmodule NewGetReturnsController do
+      use AshTypescript.TypedController
+
+      typed_controller do
+        module_name AshTypescript.Test.NewGetReturnsPhoenixController
+
+        get :new do
+          returns :map
+          constraints fields: [id: [type: :string]]
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        end
+      end
+    end
+
+    defmodule NewPostController do
+      use AshTypescript.TypedController
+
+      typed_controller do
+        module_name AshTypescript.Test.NewPostPhoenixController
+
+        post :new do
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        end
+      end
+    end
+
+    defp build(controller) do
+      AshTypescript.Test.InlineManifest.build!(
+        typed_controllers: [controller],
+        typed_channels: []
+      )
+    end
+
+    defp with_mode(mode, fun) do
+      previous = Application.get_env(:ash_typescript, :typed_controller_mode)
+      Application.put_env(:ash_typescript, :typed_controller_mode, mode)
+
+      try do
+        fun.()
+      after
+        if previous,
+          do: Application.put_env(:ash_typescript, :typed_controller_mode, previous),
+          else: Application.delete_env(:ash_typescript, :typed_controller_mode)
+      end
+    end
+
+    defp reserved_new(controller),
+      do:
+        "  Route :new of #{inspect(controller)}:\n" <>
+          ~s(    - function "new", a JavaScript reserved word: rename the route, for example :new_item\n)
+
+    test "compiles as a GET without returns, which only gets a path helper" do
+      manifest = build(NewGetController)
+
+      {:ok, content} =
+        AshTypescript.Test.CodegenTestHelper.generate_all_content(:ash_typescript,
+          manifest: manifest
+        )
+
+      assert content =~ "export function newPath("
+      refute content =~ ~r/function new\b/
+    end
+
+    test "fails as a GET with returns, which gets a fetch function" do
+      error = assert_raise RuntimeError, fn -> build(NewGetReturnsController) end
+      assert Exception.message(error) =~ "Invalid generated names found."
+      assert Exception.message(error) =~ reserved_new(NewGetReturnsController)
+    end
+
+    test "fails as a POST" do
+      error = assert_raise RuntimeError, fn -> build(NewPostController) end
+      assert Exception.message(error) =~ "Invalid generated names found."
+      assert Exception.message(error) =~ reserved_new(NewPostController)
+    end
+
+    test "compiles as a POST under typed_controller_mode :paths_only" do
+      assert %Ash.Info.Manifest{} = with_mode(:paths_only, fn -> build(NewPostController) end)
     end
   end
 

@@ -40,6 +40,25 @@ defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
   end
 
   @doc """
+  The routes file's `pathSegment`, which path helpers call for a param that
+  is a whole path segment (and for each segment of a glob): it throws for
+  `""`, `"."` and `".."`, which would send the request to another path (URL
+  parsing removes dot segments, `%2E` and `%2E%2E` included, and Plug drops
+  empty ones), and encodes anything else with `encodeURIComponent`. Emitted
+  in every mode when a path helper calls it.
+  """
+  def generate_path_segment_function do
+    """
+    export function pathSegment(name: string, value: string | number | boolean): string {
+      const segment = String(value);
+      if (segment === "" || segment === "." || segment === "..")
+        throw new TypeError(`Path param ${name} can't be ${JSON.stringify(segment)}: it would change the request path`);
+      return encodeURIComponent(segment);
+    }
+    """
+  end
+
+  @doc """
   Generates a `_basePath` constant when a base path is configured.
 
   Returns an empty string when the base path is `""` (default).

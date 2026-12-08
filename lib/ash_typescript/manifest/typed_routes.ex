@@ -26,6 +26,7 @@ defmodule AshTypescript.Manifest.TypedRoutes do
   alias Ash.Info.Manifest
   alias AshTypescript.CustomTypes
   alias AshTypescript.Manifest.{PlainData, Publication, Route, RouteArgument}
+  alias AshTypescript.TypedController.RequestHandler
 
   @spec decorate(
           Manifest.t(),
@@ -104,6 +105,7 @@ defmodule AshTypescript.Manifest.TypedRoutes do
       end)
 
     check_collisions!(route, inputs)
+    check_dropped_keys!(route, inputs)
 
     %Route{
       route
@@ -185,6 +187,31 @@ defmodule AshTypescript.Manifest.TypedRoutes do
         #{inspect(route.source_module)} route #{inspect(route.name)} has arguments that share a client name:
         #{details}
         Rename one of the arguments.
+        """
+    end
+  end
+
+  # The request handler drops a key Phoenix sets or one starting with `_`
+  # (`RequestHandler.dropped_key?/1`): an argument whose client name (query and
+  # body keys) or raw name (path segments) is one would never be received.
+  defp check_dropped_keys!(route, inputs) do
+    dropped =
+      Enum.filter(inputs, fn input ->
+        RequestHandler.dropped_key?(input.client_name) or
+          RequestHandler.dropped_key?(Atom.to_string(input.name))
+      end)
+
+    if dropped != [] do
+      details =
+        Enum.map_join(dropped, "\n", &"  - #{inspect(&1.name)} (#{inspect(&1.client_name)})")
+
+      raise Spark.Error.DslError,
+        module: route.source_module,
+        path: [:typed_controller, route.name],
+        message: """
+        #{inspect(route.source_module)} route #{inspect(route.name)} has arguments the request handler never receives:
+        #{details}
+        Phoenix sets `action`, `controller` and `_format`, and keys starting with `_` are dropped as internal: rename the arguments.
         """
     end
   end

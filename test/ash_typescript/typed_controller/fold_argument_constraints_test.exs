@@ -194,4 +194,122 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
     assert route.returns == nil
     assert route.constraints == []
   end
+
+  describe "literal defaults" do
+    test "are cast and constrained at compile time" do
+      defmodule ControllerWithLiteralDefaults do
+        use AshTypescript.TypedController
+
+        typed_controller do
+          module_name AshTypescript.Test.LiteralDefaultsController
+
+          get :page do
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+            argument :size, :integer, default: "25"
+            argument :label, :string, default: "  none  "
+            argument :fun, :integer, default: &System.os_time/0
+          end
+        end
+      end
+
+      [route] =
+        Spark.Dsl.Extension.get_entities(ControllerWithLiteralDefaults, [:typed_controller])
+
+      defaults = Map.new(route.arguments, &{&1.name, &1.default})
+
+      assert defaults.size == 25
+      assert defaults.label == "none"
+      assert is_function(defaults.fun)
+    end
+
+    test "that don't cast are a compile error" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule ControllerWithUncastableDefault do
+            use AshTypescript.TypedController
+
+            typed_controller do
+              module_name AshTypescript.Test.UncastableDefaultController
+
+              get :page do
+                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+                argument :size, :integer, default: "many"
+              end
+            end
+          end
+        end
+
+      assert error.path == [:typed_controller, :page, :argument, :size]
+
+      assert error.message =~
+               "The default \"many\" of argument `size` is not a valid :integer: is invalid"
+    end
+
+    test "that fail the constraints are a compile error" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule ControllerWithConstraintFailingDefault do
+            use AshTypescript.TypedController
+
+            typed_controller do
+              module_name AshTypescript.Test.ConstraintFailingDefaultController
+
+              get :page do
+                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+                argument :size, :integer, default: 50, constraints: [max: 10]
+              end
+            end
+          end
+        end
+
+      assert error.message =~
+               "The default 50 of argument `size` is not a valid :integer: must be less than or equal to 10"
+    end
+
+    # Ash casts "" to nil (`allow_empty?: false`), and a nil default is no
+    # default: the argument would silently become required.
+    test "that cast to nil on a non-nilable argument are a compile error" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule ControllerWithNilCastDefault do
+            use AshTypescript.TypedController
+
+            typed_controller do
+              module_name AshTypescript.Test.NilCastDefaultController
+
+              get :search do
+                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+                argument :q, :string, allow_nil?: false, default: ""
+              end
+            end
+          end
+        end
+
+      assert error.path == [:typed_controller, :search, :argument, :q]
+
+      assert error.message =~
+               "The default \"\" of argument `q` is not a valid :string: it casts to nil, " <>
+                 "and the argument isn't allow_nil?"
+    end
+
+    test "that cast to nil on a nilable argument compile" do
+      defmodule ControllerWithNilableNilCastDefault do
+        use AshTypescript.TypedController
+
+        typed_controller do
+          module_name AshTypescript.Test.NilableNilCastDefaultController
+
+          get :search do
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+            argument :q, :string, default: ""
+          end
+        end
+      end
+
+      assert [%{arguments: [%{name: :q, default: nil}]}] =
+               Spark.Dsl.Extension.get_entities(ControllerWithNilableNilCastDefault, [
+                 :typed_controller
+               ])
+    end
+  end
 end

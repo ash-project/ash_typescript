@@ -154,7 +154,8 @@ defmodule AshTypescript.TypedController.RouterIntrospectionTest do
     end
 
     test "throws when controller is mounted at multiple paths without as: options" do
-      assert ambiguous_mount_error() =~ ~r/don't have unique `as:` options/
+      assert ambiguous_mount_error() =~
+               ~r/is mounted at several paths with the same Phoenix helper name/
     end
 
     test "error message includes the conflicting paths" do

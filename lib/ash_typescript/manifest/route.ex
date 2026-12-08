@@ -9,6 +9,8 @@ defmodule AshTypescript.Manifest.Route do
   Phoenix controller (`AshTypescript.TypedController.Info.typed_controller_module_name!/1`), which codegen
   uses to join router entries. `client_input_names` resolves query and
   body keys, and `path_input_names` resolves router path segment names.
+  `method` is the DSL verb (`:get` when the route names none); codegen uses the
+  router's verb where they differ, and warns.
   """
 
   alias AshTypescript.Manifest.RouteArgument
@@ -17,6 +19,7 @@ defmodule AshTypescript.Manifest.Route do
           source_module: module(),
           controller_module: module(),
           name: atom(),
+          method: :get | :post | :patch | :put | :delete,
           inputs: [RouteArgument.t()],
           client_input_names: %{String.t() => atom()},
           path_input_names: %{String.t() => atom()},
@@ -30,6 +33,7 @@ defmodule AshTypescript.Manifest.Route do
     :controller_module,
     :name,
     :returns,
+    method: :get,
     zod_schema_name: nil,
     valibot_schema_name: nil,
     inputs: [],

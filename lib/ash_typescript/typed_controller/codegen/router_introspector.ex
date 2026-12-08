@@ -36,7 +36,8 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
 
   Throws `{:error, message}` if a controller action is mounted at multiple
   paths whose Phoenix helper names are equal (two scopes without unique `as:`
-  options), making disambiguation impossible.
+  options, or two routes in one scope), making disambiguation impossible.
+  Entries at one path that differ only in verb are one mount.
   """
   def introspect(router_module, routes_config) do
     router_routes = router_module.__routes__()
@@ -44,10 +45,12 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
     Enum.flat_map(routes_config, fn {source_module, controller_module, routes} ->
       Enum.flat_map(routes, fn route ->
         matches =
-          Enum.filter(router_routes, fn router_route ->
+          router_routes
+          |> Enum.filter(fn router_route ->
             router_route.plug == controller_module and
               router_route.plug_opts == route.name
           end)
+          |> collapse_verbs(route)
 
         case matches do
           [] ->
@@ -59,6 +62,7 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
                 path: nil,
                 method: route.method,
                 path_params: [],
+                glob_params: [],
                 scope_prefix: nil
               }
             ]
@@ -74,7 +78,7 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
   end
 
   defp build_route_info(source_module, controller_module, route, router_route, scope_prefix) do
-    path_params = extract_path_params(router_route.path)
+    {path_params, glob_params} = extract_path_params(router_route.path)
 
     %{
       source_module: source_module,
@@ -83,6 +87,7 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
       path: router_route.path,
       method: resolve_method(router_route.verb),
       path_params: path_params,
+      glob_params: glob_params,
       scope_prefix: scope_prefix
     }
   end
@@ -110,6 +115,20 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
     end)
   end
 
+  # Entries of one action with the same path that differ only in verb are one
+  # mount (`resources … only: [:update]` mounts PATCH and PUT, the PUT without
+  # a helper): the entry with the DSL route's verb is kept, else the first,
+  # with the group's helper.
+  defp collapse_verbs(matches, route) do
+    matches
+    |> Enum.group_by(& &1.path)
+    |> Enum.map(fn {_path, [first | _] = entries} ->
+      kept = Enum.find(entries, first, &(resolve_method(&1.verb) == route.method))
+      %{kept | helper: kept.helper || Enum.find_value(entries, & &1.helper)}
+    end)
+    |> Enum.sort_by(fn kept -> Enum.find_index(matches, &(&1.path == kept.path)) end)
+  end
+
   defp throw_ambiguous_mount_error(controller_module, route, matches) do
     controller_name = controller_module |> to_string() |> String.trim("Elixir.")
 
@@ -119,26 +138,28 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
         "    - #{verb} #{match.path}"
       end)
 
+    [first, second | _] = matches
+
     throw(
       {:error,
        """
-       Controller #{controller_name} action :#{route.name} is mounted at multiple paths \
-       in the router, but the scopes don't have unique `as:` options:
+       Controller #{controller_name} action :#{route.name} is mounted at several paths \
+       with the same Phoenix helper name:
 
        #{path_list}
 
-       Add `as:` options to the router scopes to disambiguate. For example:
+       Give each mount its own helper name, with an `as:` option on the route or on \
+       its scope:
 
-           scope "/first-scope", as: :first_scope do
-             get "/...", #{controller_name}, :#{route.name}
-           end
-
-           scope "/second-scope", as: :second_scope do
-             get "/...", #{controller_name}, :#{route.name}
+           #{verb(first)} "#{first.path}", #{controller_name}, :#{route.name}, as: :first
+           scope "/second", as: :second do
+             #{verb(second)} "#{second.path}", #{controller_name}, :#{route.name}
            end
        """}
     )
   end
+
+  defp verb(match), do: match.verb |> to_string() |> String.downcase()
 
   defp extract_scope_prefix(helper, base_suffix) do
     helper
@@ -163,9 +184,13 @@ defmodule AshTypescript.TypedController.Codegen.RouterIntrospector do
 
   # Path params and verbs come from the app's own Phoenix router during codegen.
   # sobelow_skip ["DOS.StringToAtom"]
+  # `{params, globs}`: every `:name` and `*name` param, and the `*name` ones
+  # (a glob takes the rest of the path, as a list of segments).
   defp extract_path_params(path) do
-    Regex.scan(~r/:(\w+)/, path)
-    |> Enum.map(fn [_, param] -> String.to_atom(param) end)
+    params = Regex.scan(~r/([:*])(\w+)/, path, capture: :all_but_first)
+
+    {Enum.map(params, fn [_, name] -> String.to_atom(name) end),
+     for(["*", name] <- params, do: String.to_atom(name))}
   end
 
   defp resolve_method(verb) when is_atom(verb), do: verb

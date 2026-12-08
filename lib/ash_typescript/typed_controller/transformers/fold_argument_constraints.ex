@@ -24,10 +24,12 @@ defmodule AshTypescript.TypedController.Transformers.FoldArgumentConstraints do
   #
   # Invalid constraints (typos, wrong option types) and types that aren't Ash
   # types become compile-time errors, matching Ash's behavior for resource
-  # arguments.
+  # arguments. A literal `default` is cast and constrained against the folded
+  # constraints, and one that fails is a compile-time error too.
 
   use Spark.Dsl.Transformer
 
+  alias AshTypescript.TypedController.ArgumentDefault
   alias AshTypescript.TypedController.Dsl.Route
   alias Spark.Dsl.Transformer
 
@@ -64,15 +66,19 @@ defmodule AshTypescript.TypedController.Transformers.FoldArgumentConstraints do
   defp fold_route(%Route{arguments: arguments} = route, module) do
     arguments
     |> Enum.reduce_while({:ok, []}, fn argument, {:ok, acc} ->
-      case fold(argument.type, argument.constraints || []) do
-        {:ok, folded} ->
-          {:cont, {:ok, [%{argument | constraints: folded} | acc]}}
-
+      with {:ok, folded} <- fold(argument.type, argument.constraints || []),
+           {:ok, default} <- fold_default(argument, folded) do
+        {:cont, {:ok, [%{argument | constraints: folded, default: default} | acc]}}
+      else
         {:error, reason} ->
           path = [:typed_controller, route.name, :argument, argument.name]
 
           message =
             case reason do
+              {:default, message} ->
+                "The default #{inspect(argument.default)} of argument `#{argument.name}` " <>
+                  "is not a valid #{inspect(argument.type)}: #{message}"
+
               :invalid_type ->
                 "Invalid type for argument `#{argument.name}`: " <>
                   "#{inspect(argument.type)} is not an Ash type"
@@ -91,6 +97,28 @@ defmodule AshTypescript.TypedController.Transformers.FoldArgumentConstraints do
 
       {:error, error} ->
         {:error, error}
+    end
+  end
+
+  # A literal default is cast and constrained here, once, so an invalid one is a
+  # compile error and the handler gets the cast value. Function and `{m, f, a}`
+  # defaults are called per request (`RequestHandler`). A nil default is no
+  # default, so one that casts to nil ("" for a string) on a non-nilable
+  # argument would make it required.
+  defp fold_default(argument, constraints) do
+    if ArgumentDefault.computed?(argument.default) do
+      {:ok, argument.default}
+    else
+      case ArgumentDefault.cast(argument.type, constraints, argument.default) do
+        {:ok, nil} when not is_nil(argument.default) and not argument.allow_nil? ->
+          {:error, {:default, "it casts to nil, and the argument isn't allow_nil?"}}
+
+        {:ok, default} ->
+          {:ok, default}
+
+        {:error, message} ->
+          {:error, {:default, message}}
+      end
     end
   end
 

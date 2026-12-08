@@ -9,7 +9,9 @@ defmodule AshTypescript.TypedController.RequestHandler do
   The route's shape comes from the decorated manifest
   (`AshTypescript.Manifest.Custom.route/3`), so the typed controller module
   must be listed in the manifest module's `typed_controllers:` option. Casting
-  data (type, constraints, `default`) comes from the DSL route.
+  data (type, constraints, `default`) comes from the DSL route: a literal
+  `default` was cast when the controller compiled, a function or `{m, f, a}`
+  default is called and cast per request.
 
   Request keys are resolved per source, never from the merged params:
 
@@ -18,6 +20,7 @@ defmodule AshTypescript.TypedController.RequestHandler do
       name (`client_input_names`)
 
   Phoenix reserved keys (`_format`, `action`, `controller`), `_`-prefixed keys
+  (`dropped_key?/1`; an argument named by one fails the manifest compile)
   and keys matching no argument (another casing, an undeclared name, a segment
   name outside the path) are dropped. An argument reached by more than one key
   or source is rejected as `ambiguous_param`.
@@ -52,8 +55,11 @@ defmodule AshTypescript.TypedController.RequestHandler do
   in RPC — interpolation is left to the client. All keys are run through the
   configured `output_field_formatter` before being sent.
 
-  A raised exception, or a handler that doesn't return a `%Plug.Conn{}`, is a
-  500 with one `internal_error`. Its message is "Internal server error" unless
+  A raised exception is answered with `Plug.Exception.status/1`. Below 500 the
+  error's `type` is named after the status (`"not_found"`) and its message is
+  the exception's. A 500 (any other exception, or a handler that doesn't return
+  a `%Plug.Conn{}`) is logged as an error and has one `internal_error`, whose
+  message is "Internal server error" unless
   `config :ash_typescript, typed_controller_show_raised_errors: true`. Every
   error passes through `typed_controller_error_handler` when one is configured
   (it can rewrite an error, or drop it by returning `nil`).
@@ -68,9 +74,16 @@ defmodule AshTypescript.TypedController.RequestHandler do
   alias AshRpc.ValueFormatter
   alias AshTypescript.FieldFormatter
   alias AshTypescript.Manifest.{Custom, Route, RouteArgument}
-  alias AshTypescript.TypedController.Info
+  alias AshTypescript.TypedController.{ArgumentDefault, Info}
 
   @reserved_keys ["_format", "action", "controller"]
+
+  @doc false
+  # A request key the handler never reads: one Phoenix sets, or an internal
+  # `_`-prefixed one. `AshTypescript.Manifest.TypedRoutes` rejects arguments
+  # named by one.
+  @spec dropped_key?(String.t()) :: boolean()
+  def dropped_key?(key), do: key in @reserved_keys or String.starts_with?(key, "_")
 
   @doc false
   # Handles a route request by resolving, formatting, casting and validating
@@ -97,16 +110,40 @@ defmodule AshTypescript.TypedController.RequestHandler do
     end
   rescue
     e ->
+      send_exception(conn, e, __STACKTRACE__, %{route: route_name, source_module: source_module})
+  end
+
+  # Answered with the exception's `Plug.Exception.status/1`, as Phoenix would.
+  # Below 500 the exception is the answer (a `plug_status: 404` "not found"):
+  # its message is sent and it is logged at debug. A 500 is a bug: it is logged
+  # as an error with its stacktrace and `crash_reason`, and its message is sent
+  # only under `typed_controller_show_raised_errors`.
+  defp send_exception(conn, exception, stacktrace, context) do
+    status = Plug.Exception.status(exception)
+
+    log_message = fn ->
+      "#{route_label(context)} raised\n" <> Exception.format(:error, exception, stacktrace)
+    end
+
+    if status < 500 do
+      Logger.debug(log_message)
+      send_errors(conn, status, [status_error(status, Exception.message(exception))], context)
+    else
+      # `crash_reason` is the metadata key Logger's handlers read for a crash.
+      # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
+      Logger.error(log_message, crash_reason: {exception, stacktrace})
+
       error_msg =
         if AshTypescript.typed_controller_show_raised_errors?(),
-          do: Exception.message(e),
+          do: Exception.message(exception),
           else: "Internal server error"
 
-      send_errors(conn, 500, [internal_error(error_msg)], %{
-        route: route_name,
-        source_module: source_module
-      })
+      send_errors(conn, status, [internal_error(error_msg)], context)
+    end
   end
+
+  defp route_label(context),
+    do: "#{inspect(context.source_module)} route #{inspect(context.route)}"
 
   defp fetch_route!(manifest, source_module, route_name) do
     Custom.route(manifest, source_module, route_name) ||
@@ -126,14 +163,14 @@ defmodule AshTypescript.TypedController.RequestHandler do
     hits =
       [
         {conn.path_params, route.path_input_names},
-        {query_params(conn), route.client_input_names},
+        {empty_query_arrays(query_params(conn), route), route.client_input_names},
         {body_params(conn), route.client_input_names}
       ]
       |> Enum.flat_map(fn {params, names} ->
         Enum.flat_map(params, fn {key, value} ->
           key = to_string(key)
 
-          with false <- key in @reserved_keys or String.starts_with?(key, "_"),
+          with false <- dropped_key?(key),
                {:ok, name} <- Map.fetch(names, key) do
             [{name, value}]
           else
@@ -146,6 +183,21 @@ defmodule AshTypescript.TypedController.RequestHandler do
     values = for {name, [value]} <- hits, into: %{}, do: {name, value}
     ambiguous = for {name, [_, _ | _]} <- hits, into: MapSet.new(), do: name
     {values, ambiguous}
+  end
+
+  # A query string can't carry an empty list as `name[]=` pairs, so route
+  # helpers send `[]` as a bare `name=`: for an array argument, that is `[]`.
+  defp empty_query_arrays(params, %Route{} = route) do
+    arrays =
+      for %RouteArgument{type: %{kind: :array}} = input <- route.inputs,
+          into: MapSet.new(),
+          do: input.client_name
+
+    Map.new(params, fn {key, value} ->
+      if value == "" and MapSet.member?(arrays, to_string(key)),
+        do: {key, []},
+        else: {key, value}
+    end)
   end
 
   defp query_params(%Plug.Conn{query_params: %Plug.Conn.Unfetched{}} = conn),
@@ -167,7 +219,7 @@ defmodule AshTypescript.TypedController.RequestHandler do
         else
           dsl_arg = Map.fetch!(dsl_args, input.name)
 
-          case cast_argument(input, dsl_arg, Map.fetch(values, input.name), runtime) do
+          case cast_argument(input, dsl_arg, Map.fetch(values, input.name), runtime, route) do
             {:ok, value} -> {Map.put(params, input.name, value), errors}
             {:error, arg_errors} -> {params, Enum.reverse(arg_errors, errors)}
           end
@@ -184,15 +236,16 @@ defmodule AshTypescript.TypedController.RequestHandler do
   # decorated types), is cast and constrained, and stays `nil` when it is or
   # becomes `nil` (`null`, `""` under allow_empty?: false): no default, and a
   # `required` error when the argument isn't nilable.
-  defp cast_argument(input, dsl_arg, :error, _runtime) do
+  defp cast_argument(input, dsl_arg, :error, _runtime, route) do
     if RouteArgument.required?(input),
       do: {:error, [required_error(input.client_name)]},
-      else: {:ok, dsl_arg.default}
+      else: {:ok, default_value(dsl_arg, route)}
   end
 
-  defp cast_argument(input, dsl_arg, {:ok, nil}, _runtime), do: nil_or_required(input, dsl_arg)
+  defp cast_argument(input, dsl_arg, {:ok, nil}, _runtime, _route),
+    do: nil_or_required(input, dsl_arg)
 
-  defp cast_argument(input, dsl_arg, {:ok, raw_value}, runtime) do
+  defp cast_argument(input, dsl_arg, {:ok, raw_value}, runtime, _route) do
     type = Ash.Type.get_type(dsl_arg.type)
     constraints = dsl_arg.constraints || []
 
@@ -203,6 +256,29 @@ defmodule AshTypescript.TypedController.RequestHandler do
       if is_nil(constrained),
         do: nil_or_required(input, dsl_arg),
         else: {:ok, constrained}
+    end
+  end
+
+  # A literal default was cast when the controller compiled
+  # (`FoldArgumentConstraints`). A function or `{m, f, a}` default is called now
+  # and its result cast like a sent value; a result that fails is the
+  # application's bug, not the client's, so it raises (a 500, logged).
+  defp default_value(dsl_arg, route) do
+    if ArgumentDefault.computed?(dsl_arg.default) do
+      value = ArgumentDefault.resolve(dsl_arg.default)
+
+      case ArgumentDefault.cast(dsl_arg.type, dsl_arg.constraints || [], value) do
+        {:ok, cast} ->
+          cast
+
+        {:error, message} ->
+          raise ArgumentError,
+                "The default of argument #{inspect(dsl_arg.name)} of route #{inspect(route.name)} " <>
+                  "(#{inspect(route.source_module)}) returned #{inspect(value)}, which is not a " <>
+                  "valid #{inspect(dsl_arg.type)}: #{message}"
+      end
+    else
+      dsl_arg.default
     end
   end
 
@@ -290,6 +366,27 @@ defmodule AshTypescript.TypedController.RequestHandler do
     }
   end
 
+  defp status_error(status, message) do
+    {type, short_message} = status_reason(status)
+
+    %{
+      type: type,
+      message: message,
+      short_message: short_message,
+      vars: %{},
+      fields: [],
+      path: []
+    }
+  end
+
+  # An exception's `plug_status` may be one Plug has no reason phrase for (499).
+  defp status_reason(status) do
+    {status |> Plug.Conn.Status.reason_atom() |> Atom.to_string(),
+     Plug.Conn.Status.reason_phrase(status)}
+  rescue
+    ArgumentError -> {"error", "Error"}
+  end
+
   defp internal_error(message) do
     %{
       type: "internal_error",
@@ -371,7 +468,7 @@ defmodule AshTypescript.TypedController.RequestHandler do
   defp unexpected_return(conn, value, context) do
     detail = "Route handler must return %Plug.Conn{}, got: #{inspect(value, limit: 50)}"
 
-    Logger.error("#{inspect(context.source_module)} route #{inspect(context.route)}: #{detail}")
+    Logger.error("#{route_label(context)}: #{detail}")
 
     error_msg =
       if AshTypescript.typed_controller_show_raised_errors?(),

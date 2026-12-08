@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: MIT
 
 // Runtime tests for the generated route helpers: a GET helper's query string
-// (array arguments as repeated `tags[]` pairs) and the request its fetch
-// function makes.
+// (array arguments as repeated `tags[]` pairs), path param encoding, and the
+// request its fetch function makes.
 
-import { search, searchPath } from "./generated_routes";
+import { providerPagePath, search, searchPath, updateProvider } from "./generated_routes";
 
 let failures = 0;
 
@@ -40,9 +40,50 @@ async function main() {
     assertEqual(queryPairs(url), [["q", "x"], ["tags[]", "ab"], ["tags[]", "cd"]], "query");
   });
 
+  await runTest("GET path helper sends an empty array as a bare tags=", async () => {
+    assertEqual(searchPath({ q: "x", tags: [] }), "/search?q=x&tags=", "url");
+  });
+
   await runTest("GET path helper leaves out unset optional arguments", async () => {
     assertEqual(searchPath({ q: "x" }), "/search?q=x", "url");
     assertEqual(searchPath({ q: "x", page: null, tags: null }), "/search?q=x", "url with nulls");
+  });
+
+  await runTest("a path param can't change the request path", async () => {
+    for (const value of ["..", ".", ""]) {
+      let message: string | undefined;
+      try {
+        providerPagePath({ provider: value });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      assertEqual(
+        message,
+        `Path param provider can't be ${JSON.stringify(value)}: it would change the request path`,
+        `path helper with ${JSON.stringify(value)}`,
+      );
+    }
+
+    const requests: string[] = [];
+    const customFetch = async (input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return new Response("{}", { status: 200 });
+    };
+
+    let rejected = false;
+    try {
+      await updateProvider({ provider: ".." }, { enabled: true }, { customFetch });
+    } catch {
+      rejected = true;
+    }
+    assertEqual(rejected, true, "fetch function rejects");
+    assertEqual(requests, [], "no request sent");
+  });
+
+  await runTest("a slash in a path param can't add a segment", async () => {
+    assertEqual(providerPagePath({ provider: "a/b" }), "/auth/providers/a%2Fb", "slash");
+    assertEqual(providerPagePath({ provider: "//evil.example" }), "/auth/providers/%2F%2Fevil.example", "leading slashes");
+    assertEqual(providerPagePath({ provider: "v1.2" }), "/auth/providers/v1.2", "dots inside");
   });
 
   await runTest("GET fetch function requests the helper's URL", async () => {
