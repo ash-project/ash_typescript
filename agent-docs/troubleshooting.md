@@ -30,6 +30,7 @@ These wire errors come from ash_rpc. What the client sent, and how to fix it:
 | `unknown_field` | A selected field doesn't exist, or sits behind a relationship to a resource without the `AshTypescript.Resource` extension (strict exposure) | Fix the field name, or add the extension to the destination resource |
 | `invalid_query_opts` | A query-options envelope on a non-relationship or to-one field, `args` combined with query options, or `page` combined with bare `limit`/`offset` | Use the envelope only on has_many/many_to_many; pick `page` or `limit`/`offset` |
 | `pagination_not_supported` | Nested `page` on a relationship whose read action has no pagination, or top-level `page` on a non-paginatable action | Add pagination to the read action, or use bare `limit`/`offset` |
+| `pagination_required` | Top-level `page: false` on an action whose pagination is `required?` | Send a page object; the generated types reject `page: false` there |
 | `filter_not_supported` / `sort_not_supported` | `details.reason: "disabled"` (`enable_filter?`/`enable_sort?: false`) or `"unsupported"` (get-style or non-read action) | Remove the param, or enable the option |
 | `unknown_field` / `unknown_filter_operator` on `filter` or `sort` | A filter or sort name that isn't a client name of the resource, or an unknown filter operator | Send the client name (exact casing) and a supported operator |
 | `unknown_input` | An `input` key, or a nested key, that isn't a client name (`path` locates it). Embedded resources without the `AshTypescript.Resource` extension use formatter-only names, and are strict too | Send the client name from the generated types |
@@ -108,9 +109,10 @@ The non-RPC-references warning lists one-hop attribution
 Suppress via `warn_on_missing_rpc_config: false` / `warn_on_non_rpc_references: false`.
 
 ### "unsupported type ..." / VerifyMappableTypes
-Unmappable types are a compile-time error again. `VerifyMappableTypes` walks
-every reachable type and aggregates all offenders into one `DslError` with
-locations; `TypeMapper` raises `unsupported type ... AshTypescript cannot map it
+Unmappable types are a compile-time error again. `VerifyMappableTypes` checks
+every node of `TypeUses.positions/1` (routes and publications included) and
+the base type of each `scalar` entry rendered through its base, and
+aggregates all offenders into one `DslError` with locations; `TypeMapper` raises `unsupported type ... AshTypescript cannot map it
 to a TypeScript type.` as a backstop. Fix by implementing `typescript_type/0`
 on the type module, adding a `scalar` entry to the manifest's `custom_types`
 section, or using a supported type. A scoped or inline manifest declares its own
@@ -189,10 +191,11 @@ and then the manifest. If you still suspect staleness, `mix compile --force`.
 - Routes not generated: the controller isn't in the manifest module's `typed_controllers:` option, or `router` isn't configured (`routes_output_file` auto-derives)
 - 500 "typed controller route ... is not in the AshTypescript manifest" (message shown with `typed_controller_show_raised_errors`): the controller isn't in the manifest module's `typed_controllers:` option, so `Custom.route/3` finds no `%Route{}`. Add it and recompile; in a test, use `InlineManifest.build!(typed_controllers: [...])` + `AshTypescript.with_manifest/2`
 - Path shows as `nil`: Router not configured or action not in Phoenix router
-- Multi-mount ambiguity: Same controller at multiple scopes without unique `as:` options
+- Multi-mount ambiguity: a route mounted at several paths with one Phoenix helper name (fix with `as:` on the route or its scope); PATCH + PUT at one path are one mount
 - 422 error: Missing required argument, failed type cast, **or a violated argument constraint** (`min_length`, `match`, `min`/`max`, …). Since 0.18 the handler runs `cast_input` → `apply_constraints` → `allow_nil?` recheck, so declared constraints are actually enforced
 - `""` rejected on a required string: `Ash.Type.String` nulls `""` under `allow_empty?: false`, so it fails the `allow_nil?` recheck with "is required". On a nilable string the handler receives `nil` instead
 - Compile error on an `argument` constraint: `FoldArgumentConstraints` now validates constraints against `Ash.Type.constraints/1` — invalid ones are compile errors, as in Ash
+- Codegen "Typed controller routes generate the same TypeScript names": routes of different controllers share a name; rename one. The general backstop "… declares these names more than once" (`Orchestrator.validate_file_names!/4`) catches any other name a generated file would declare twice
 - 500 error: Handler doesn't return `%Plug.Conn{}`
 - Path param error at codegen: Router path has `:param` without matching DSL argument
 - Invalid TypeScript names: Route or argument names contain `_1` or `?` patterns
@@ -200,6 +203,7 @@ and then the manifest. If you still suspect staleness, `mix compile --force`.
 ### Typed Channels
 - "No publication with event X found": Event name doesn't match any `event:` or action name in the resource's `pub_sub` block
 - "Duplicate event names found": Same event name across multiple resources in one channel — use unique event names
+- "… matches 2 publications (actions …) with different `returns`" (manifest compile): publications of one resource share the event with different `returns` — give them the same `returns`, or different `event:` names
 - "Payload type name conflict": Same event name across different channels maps to different TypeScript types — rename events or ensure same `returns` type
 - Manifest compile error "publication ... has no `returns`": use `transform :some_calc` with an `:auto` map calculation (recommended, lets Ash derive the type), or add an explicit `returns: :map` with `constraints` and a `transform:` function
 - Manifest compile error "publication ... returns X, which is not a typed map" or "returns untyped data": channel payloads are typed maps (Phoenix only pushes JSON objects) — use `returns: :map` with `fields` and put the value in a field

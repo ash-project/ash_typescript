@@ -114,6 +114,7 @@ implement the protocol for your own error types and set one yourself.
 | `tenant_required` | The resource is multitenant and the request has no tenant |
 | `invalid_page` / `invalid_keyset` | A `page` the action can't take, or a keyset cursor (`after` / `before`) that doesn't decode |
 | `filter_not_supported` / `sort_not_supported` / `pagination_not_supported` | A `filter`, `sort` or `page` the action can't take: disabled with `enable_filter?` / `enable_sort?` (`details.reason: "disabled"`), or not a list read or without pagination (`"unsupported"`); see [Querying Data](querying-data.md) |
+| `pagination_required` | `page: false` on an action whose pagination is required (`details.hint`, `details.suggestion`); see [Querying Data](querying-data.md) |
 | `invalid_sort` / `unsortable_field` | A `sort` that isn't a string or a list of strings, or a field that can't be sorted on (`vars.field`) |
 | `unknown_metadata_fields` | A `metadataFields` entry that isn't a metadata field the action exposes (misses in `fields`, allowed names in `details.allowedFields`) |
 | `unknown_error` | Unexpected error |

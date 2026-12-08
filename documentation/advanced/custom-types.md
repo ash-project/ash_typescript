@@ -134,7 +134,8 @@ For a scalar, the TypeScript type comes from the first of:
 2. the type's `typescript_type/0`;
 3. the `ts_type` of a built-in `scalar` entry (see
    [Built-In Types](#built-in-types)), unless the manifest declares the type;
-4. the base type.
+4. the base type, which needs a mapping itself: an unmappable base is
+   reported as that `scalar` entry's problem.
 
 So a `scalar` declaration with only `zod` and `valibot` keeps the type's
 `typescript_type/0` as its TypeScript type.
@@ -142,7 +143,9 @@ So a `scalar` declaration with only `zod` and `valibot` keeps the type's
 Any other type module without a TypeScript mapping is reported when the
 manifest compiles, as a warning (an error under `mix compile --warnings-as-errors`)
 that also fails `mix ash_typescript.codegen`: "Unsupported types found — AshTypescript cannot map them to TypeScript",
-listing each offender and its location.
+listing each offender and its location (a resource field, an action input,
+metadata or return, a typed controller route argument or return, a typed
+channel publication, or the base type of a `scalar` entry).
 
 ### TypeScript You Write Yourself
 
@@ -360,7 +363,7 @@ colorPalette: {primary: string, secondary: string, accent: string | null,
   __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"} | null;
 
 // input
-colorPalette?: ColorPaletteInput | null | undefined;
+colorPalette?: SomeLibColorPaletteInput | null | undefined;
 ```
 
 A result with every field selected is assignable to the alias:
@@ -819,10 +822,9 @@ from `storage_type/1`:
 | `:float` | `z.number()` |
 | `:boolean` | `z.boolean()` |
 | `:string`, `:ci_string`, `:atom` | `z.string()` |
-| `:uuid`, `:binary_id` | `z.uuid()` |
+| `:uuid`, `:binary_id` | `z.guid()` |
 | `:date` | `z.iso.date()` |
-| `:time`, `:time_usec` | `z.string().time()` |
-| `:naive_datetime`, `:utc_datetime`, `:utc_datetime_usec` | `z.iso.datetime()` |
+| `:time`, `:time_usec`, `:naive_datetime`, `:utc_datetime`, `:utc_datetime_usec` | `z.string().regex(…)`, a pattern accepting the strings Ash casts for that type |
 | `:decimal`, `:binary` | `z.string()` |
 | `:jsonb` | `z.record(z.string(), z.any())` |
 | `{:array, inner}` | `z.array(<inner>)` |

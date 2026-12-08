@@ -177,9 +177,12 @@ type TaskWithMetadata = {
   id: string;
   title: string;
   processingTimeMs: number;            // Metadata field (allow_nil? false)
-  cacheStatus?: string;                // Metadata field (allow_nil? true)
-  apiVersion?: string;                 // Metadata field (allow_nil? true)
+  cacheStatus: string | null;          // Metadata field (allow_nil? true)
+  apiVersion: string | null;           // Metadata field (allow_nil? true)
 }
+
+// A selected metadata field is always present in the response; a nilable one
+// that the action didn't set is `null`.
 
 // For mutations with separate metadata. The generated type is
 // `metadata: Pick<CreateTaskMetadata, MetadataFields[number]>`, so it holds the

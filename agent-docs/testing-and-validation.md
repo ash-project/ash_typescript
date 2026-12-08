@@ -10,15 +10,16 @@ Comprehensive guide for testing organization and validation procedures for maint
 
 ## Test Structure
 
-`test/ts/` holds four kinds of file. Don't rely on a hand-maintained tree —
-list them (`ls test/ts/shouldPass/*.ts`); the set grows regularly.
+`test/ts/` holds these kinds of file. Don't rely on a hand-maintained tree or
+counts: list them (`ls test/ts/shouldPass/*.ts`); the set grows regularly.
 
 | Kind | Files |
 |------|-------|
-| **Type-level entry points** | `shouldPass.ts` (~43 files in `shouldPass/`), `shouldFail.ts` (~21 files in `shouldFail/`) |
-| **Runtime entry points** | `runZodTests.ts`, `runValibotTests.ts` (compiled *and executed*) |
-| **Generated artifacts** | `generated.ts`, `ash_types.ts`, `ash_zod.ts`, `ash_valibot.ts`, `generated_routes.ts`, `generated_typed_channels.ts`, `MANIFEST.md`, `ash_rpc_manifest.json`, `account.ts`, `auth.ts` |
-| **Hand-written support** | `customTypes.ts`, `rpcHooks.ts`, `channelHooks.ts`, `routeHooks.ts` |
+| **Type-level entry points** | `shouldPass.ts` (imports `shouldPass/`, `zod/shouldPass/`, `valibot/shouldPass/`), `shouldFail.ts` (the `shouldFail/` counterparts) |
+| **Runtime entry points** | `runZodTests.ts`, `runValibotTests.ts`, `runChannelHookTests.ts`, `runRouteHelperTests.ts` (compiled *and executed*) |
+| **Generated artifacts** | `generated.ts`, `ash_types.ts`, `ash_zod.ts`, `ash_valibot.ts`, `generated_routes.ts`, `generated_typed_channels.ts`, `MANIFEST.md`, `ash_rpc_manifest.json`, `account.ts`, `auth.ts`, `agreement/probes.ts` (`mix test.agreement`), `variants/` (`mix test.codegen_variants`) |
+| **Hand-written support** | `customTypes.ts`, `customZodSchemas.ts`, `customValibotSchemas.ts`, `custom/` (nested schemas), `rpcHooks.ts`, `channelHooks.ts`, `routeHooks.ts`, `fixtures/stringTypeValues.json`, `variants/<name>/usage.ts` |
+| **Not run by any script** | `structFieldSelection.ts`, `testStructFieldSelection.ts` |
 
 `shouldPass/` covers CRUD, calculations, relationships, custom types, embedded
 resources, unions, typed maps/structs, keyword/tuple, aggregates, pagination,
@@ -84,6 +85,11 @@ The compile-only scripts pass `--noEmit`; each runtime script (`testZod`,
 parallel, and a shared `.js` output let one script load another's ES-module
 build.
 
+`mix check`'s `compile_test` tool compiles the test env once (`MIX_ENV=test`,
+warnings as errors) before `ex_unit`, `test_codegen`, `test_codegen_variants`
+and `selection_agreement` start: compiling a stale `_build/test` from several
+tools at once raced (missing beams, "module not available").
+
 ### Coverage
 
 `mix check` runs the suite as `mix test --cover`, which fails below the 90%
@@ -124,8 +130,9 @@ It walks the selection space of every rpc_action with a `Fields` type
 (rpc_actions with the same root, action type and load restrictions share one
 sample) through embedded resources, typed maps and structs, union members,
 relationships (one hop) and calculation and aggregate values, and emits
-single-path probes: each child bare, each complex child nested one child at a
-time, an empty nested list, an unknown name and a nested list on a scalar.
+single-path probes: an empty top-level list, each child bare, each complex
+child nested one child at a time, an empty nested list, an unknown name and a
+nested list on a scalar.
 Calculations with a required argument are left out.
 
 Each probe gets two verdicts. The runtime's comes from
@@ -135,9 +142,11 @@ gitignored `test/ts/agreement/probes.ts`, where each probe is one line,
 `<selection> satisfies <Action>Fields`, so each `tsc` error names its probe.
 
 Disagreements are judged against rules, one per category of probe:
-`known_bugs/0` (each names where its fix belongs, `:types` or `:ash_rpc`)
-and `intended_differences/0` (the types deliberately stricter than the
-runtime). The check fails on a disagreement no rule explains, a rule that
+`known_bugs/0` (each names where its fix belongs, `:types` or `:ash_rpc`),
+`intended_differences/0` (the types deliberately stricter than the runtime)
+and `stated_exceptions/0` (the types deliberately looser: `fields: []`, which
+the runtime rejects as `empty_fields_array`, stays allowed because a `Fields`
+type is an array). The check fails on a disagreement no rule explains, a rule that
 explains none (its fix landed: remove the rule), an intended difference where
 the types accept what the runtime rejects, and a probe two rules explain. The
 summary prints each rule's count. `known_bugs/0` only shrinks: fixing a

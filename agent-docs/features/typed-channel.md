@@ -18,7 +18,7 @@ The `AshTypescript.TypedChannel` DSL generates typed TypeScript event subscripti
 
 ## Requirements
 
-Typed channels rely on `returns`, `public?`, and calculation `transform` support on PubSub publications, as well as `:auto`-typed calculations as transforms — all introduced in **Ash 3.21.1**. AshTypescript requires Ash `~> 3.27` regardless (see `mix.exs`).
+Typed channels rely on `returns`, `public?`, and calculation `transform` support on PubSub publications, as well as `:auto`-typed calculations as transforms — all introduced in **Ash 3.21.1**. AshTypescript requires a later Ash regardless (see `mix.exs`).
 
 ## Architecture
 
@@ -170,9 +170,15 @@ The `VerifyTypedChannel` verifier runs at compile time:
 |-------|----------|---------------|-------------|
 | Event exists | Error | — | Each declared event must match a publication on the resource |
 | Unique events | Error | — | Event names must be unique across all resources in a channel |
-| `public?: true` | Warning | `warn_on_non_public_publications` (default `true`) | Publications should be marked `public?: true` |
+| `public?: true` | Warning | `warn_on_non_public_publications` (default `true`) | Every publication matching the event should be marked `public?: true` |
 
 The warning can be silenced via config; the two hard errors cannot.
+
+Several publications of a resource may match one event (`Info.find_publications/2`,
+one per action for example). `TypedRouteCollector` stores one `%Publication{}` for
+them and raises when their resolved `returns` differ ("matches 2 publications
+(actions :create, :update) with different `returns`"): `handle_out/3` can't tell
+which publication sent a payload, so the event has one payload type.
 
 ### Event names (manifest compile)
 
@@ -411,6 +417,7 @@ mix test test/ash_typescript/typed_channel/   # Typed channel tests
 |-------|-------|----------|
 | "No publication with event X found" | Event name doesn't match any publication on the resource | Check the `event:` option (or action name fallback) on the resource's `pub_sub` block |
 | "Duplicate event names found" | Same event name used across multiple resources in one channel | Use unique event names per channel |
+| "… matches 2 publications (actions …) with different `returns`" at manifest compile | Several publications of the resource share the event with different `returns` | Give them the same `returns`, or different `event:` names declared separately |
 | "Invalid generated names found." with `Publication "…" of …` | The event isn't a TypeScript identifier | Rename it in the publication's `event:` and the channel's `publish` |
 | "Payload type name conflict" | Same event name across different channels maps to different TypeScript types | Rename conflicting events or ensure they return the same type |
 | "publication ... has no `returns`" at manifest compile | Publication missing `returns` (no `transform :calc` or explicit `returns:`) | Use `transform :some_calc` with an `:auto` map calculation (recommended), or add explicit `returns:` with `constraints` and a `transform:` function |

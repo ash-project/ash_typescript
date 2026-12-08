@@ -75,10 +75,13 @@ end
    path params by router segment name (`path_input_names`), query and body keys by
    exact client name (`client_input_names`). Keys matching nothing are dropped. An
    argument hit by more than one key or source → 422 `ambiguous_param` (CVE-3217).
-3. **Strip** Phoenix-internal params (`_format`, `action`, `controller`, `_*` prefixed)
+3. **Strip** Phoenix-internal params (`_format`, `action`, `controller`, `_*` prefixed; `RequestHandler.dropped_key?/1`). `TypedRoutes.build_route/3` rejects an argument whose client or raw name is one, when the manifest compiles
    after resolution, so a style variant (`Action`) can't re-inject them
 4. **Extract** only declared arguments — undeclared params are dropped
-5. **Fill** omitted params from the argument's `default` (or `nil`) — an omitted required
+5. **Fill** omitted params from the argument's `default` (or `nil`): a literal was cast by
+   `FoldArgumentConstraints` at compile time; a zero-arity function or `{m, f, a}` is called
+   now and cast (`AshTypescript.TypedController.ArgumentDefault`), raising (a 500) on a bad
+   result. An omitted required
    argument (`RouteArgument.required?/1`: `allow_nil?: false` and no `default`) is a 422
    error. Omitted is decided per argument with `Map.fetch/2` on the resolved values: a sent
    `null` is not omitted, so it gets no default
@@ -118,7 +121,7 @@ Handlers **must** return `%Plug.Conn{}` — the request handler returns a 500 JS
 
 **Error transformation:** When `typed_controller_error_handler` is configured, errors are passed through the handler before being sent to the client. The handler is called for both 422 validation errors and 500 server errors. Returning `nil` from the handler suppresses that error.
 
-**Exception handling:** The entire handler is wrapped in a `rescue` block. When `typed_controller_show_raised_errors` is `true`, the actual exception message is included in the 500 response; otherwise, a generic "Internal server error" is returned.
+**Exception handling:** The entire handler is wrapped in a `rescue` block, answered with `Plug.Exception.status/1`. Below 500 the response has that status, the exception's message and a `type` named after the status (`Plug.Conn.Status.reason_atom/1`), logged at debug. A 500 is logged as an error (`Exception.format/3`, `crash_reason` metadata); when `typed_controller_show_raised_errors` is `true`, the actual exception message is included in the 500 response, otherwise a generic "Internal server error" is returned.
 
 ### Routes in the Manifest
 
@@ -266,7 +269,7 @@ end
 | `type` | Ash type | Yes | - | Any form `Ash.OptionsHelpers.ash_type/0` accepts — `:string`, a custom type module, or `{:array, inner}`. Array item constraints go under `constraints: [items: [...]]`. Plain data only, like `returns` (no resources, embedded resources, unions or recursive types; checked when the manifest compiles) |
 | `constraints` | keyword | No | `[]` | Type constraints. Validated and folded against the type's constraint schema at compile time (invalid constraints are compile errors); folded defaults drive both runtime enforcement and the generated Zod/Valibot schemas. |
 | `allow_nil?` | boolean | No | `true` | Whether the argument can be nil. `false` makes it required (unless it has a `default`) and rejects a sent `null`, a default or not. |
-| `default` | any | No | - | Value used when the request omits the argument, whatever `allow_nil?` (like a create/update action argument). A sent `null` (or `""` that casts to `nil`) stays `nil`. Makes the argument optional in the generated TypeScript. |
+| `default` | any | No | - | Value used when the request omits the argument, whatever `allow_nil?` (like a create/update action argument). A literal is cast and constraint-checked at compile time (an invalid one is a compile error); a zero-arity function or `{m, f, a}` is called per request and its result cast and checked (a 500 if it fails). A sent `null` (or `""` that casts to `nil`) stays `nil`. Makes the argument optional in the generated TypeScript. |
 
 ### Handler Types
 
@@ -292,8 +295,9 @@ Typed controllers are validated at compile time with these constraints:
 - **Unique route names** — no duplicate names within a module
 - **Handlers required** — every route must have a `run` handler
 - **Valid argument types** — all argument types must be valid Ash types
-- **Valid names for TypeScript** — not a typed-controller verifier: `AshTypescript.Manifest.NameCheck` checks route names (raw name without `?` or `_<digit>`; every generated function, path helper, type and schema name, `zod_schema_name` / `valibot_schema_name` values included, an identifier and not a JS reserved word; input and result type names not a predefined TS type name like `string`), argument names and `returns` / argument field names when the manifest compiles, with the manifest's formatter (rules in `AshTypescript.NameValidation`)
+- **Valid names for TypeScript** — not a typed-controller verifier: `AshTypescript.Manifest.NameCheck` checks route names (raw name without `?` or `_<digit>`; every generated function, path helper, type and schema name, `zod_schema_name` / `valibot_schema_name` values included, an identifier and not a JS reserved word; the fetch function name only when `Codegen.fetch_function?/2` says it is generated, by the DSL verb (the manifest tracks `typed_controller_mode` with `compile_env`; codegen's `validate_fetch_function_names!/1` raises when the router's verb gives a route a reserved fetch function name); input and result type names not a predefined TS type name like `string`), argument names and `returns` / argument field names when the manifest compiles, with the manifest's formatter (rules in `AshTypescript.NameValidation`)
 - **Valid argument/`returns` types** — `FoldArgumentConstraints` rejects types that aren't Ash types (`Ash.Type.ash_type?/1`) with a DslError
+- **Valid literal defaults** — `FoldArgumentConstraints` casts a literal `default` and applies the folded constraints; one that fails is a compile error ("The default \"many\" of argument `size` is not a valid :integer: is invalid").
 - **Valid argument constraints** — constraints are validated and folded against the type's constraint schema by the `FoldArgumentConstraints` transformer, so invalid constraints are compile errors exactly as in Ash. Folding also makes type defaults explicit (`allow_empty?: false`, `trim?: true` for strings), which is what drives the derived `min(1)` in route Zod/Valibot schemas and the runtime trimming/nulling behavior.
 
 Path parameters are also validated at codegen time:
@@ -343,7 +347,7 @@ The introspector generates one function per mount with scope prefix:
 - `adminAuthPath()` → `"/admin/auth"`
 - `appAuthPath()` → `"/app/auth"`
 
-**Disambiguation requirement**: Multi-mount scopes need unique `as:` options, or `as:` on all but one of them (that mount gets the unprefixed names, `loginPath` next to `adminLoginPath`). Only mounts that would get the same names are ambiguous; the introspector throws `{:error, msg}` for them, which codegen reports as a Mix error.
+**Disambiguation requirement**: Multi-mount scopes need unique `as:` options, or `as:` on all but one of them (that mount gets the unprefixed names, `loginPath` next to `adminLoginPath`). Only mounts that would get the same names are ambiguous; the introspector throws `{:error, msg}` for them (naming route-level and scope `as:`), which codegen reports as a Mix error. Router entries of one action at the same path that differ only in verb (`resources … only: [:update]` mounts PATCH and PUT, the PUT without a helper) are collapsed to one mount first (`collapse_verbs/2`): the entry with the DSL verb, else the first.
 
 ### Path Parameter Extraction
 
@@ -361,9 +365,19 @@ export function authPath(): string {
 }
 
 export function providerPagePath(path: { provider: string }): string {
-  return `/auth/providers/${encodeURIComponent(path.provider)}`;
+  return `/auth/providers/${pathSegment("provider", path.provider)}`;
 }
 ```
+
+A param that is its whole segment, and each element of a glob (`*path`), goes
+through the routes file's `pathSegment(name, value)`
+(`TypescriptStatic.generate_path_segment_function/0`, emitted when a helper calls
+it, in both modes): `encodeURIComponent`, except that it throws for `""`, `"."` and
+`".."`, which would change the request path (URL parsing removes dot segments,
+`%2E` forms included; Plug drops empty ones). A param after a prefix in its segment
+(`v:version`) keeps `encodeURIComponent`. `RouteRenderer.interpolate_path/4` works
+per segment to tell them apart. Tests: `route_paths_test.exs`,
+`runRouteHelperTests.ts`.
 
 ### GET Routes with Arguments → Query Parameters
 
@@ -375,14 +389,15 @@ export function searchPath(query: { q: string; page?: number | null | undefined;
   const searchParams = new URLSearchParams();
   searchParams.set("q", String(query.q));
   if (query?.page !== undefined && query?.page !== null) searchParams.set("page", String(query.page));
-  if (query?.tags !== undefined && query?.tags !== null) query.tags.forEach((v) => searchParams.append("tags[]", String(v)));
+  if (query?.tags !== undefined && query?.tags !== null) { if (query.tags.length === 0) searchParams.set("tags", ""); else query.tags.forEach((v) => searchParams.append("tags[]", String(v))); }
   const qs = searchParams.toString();
   return qs ? `${base}?${qs}` : base;
 }
 ```
 
 - Required arguments (`allow_nil?: false`, no default) → always set on `searchParams`
-- Optional arguments → set only when neither `undefined` nor `null`; array arguments append one `name[]` entry per item
+- Optional arguments → set only when neither `undefined` nor `null`; array arguments append one `name[]` entry per item, and an empty array a bare `name=` (the request handler's `empty_query_arrays/2` reads it as `[]` for an array argument)
+- A nilable argument with a `default` has no `| null` in a GET query type: `null` is omitted, and an omitted argument gets the default
 - If all arguments are optional, the `query` parameter itself is optional (`query?:`)
 - Path parameters are excluded from query args (they stay in the URL template)
 
@@ -422,7 +437,7 @@ export async function updateProvider(
   config?: TypedControllerConfig,
 ): Promise<Response> {
   return executeTypedControllerRequest(
-    `/auth/providers/${encodeURIComponent(path.provider)}`, "PATCH", "updateProvider",
+    `/auth/providers/${pathSegment("provider", path.provider)}`, "PATCH", "updateProvider",
     JSON.stringify(input), config,
   );
 }
@@ -847,7 +862,8 @@ cd test/ts && npm run compileGenerated            # Verify TS compilation
 | Error | Cause | Solution |
 |-------|-------|----------|
 | Path is `""` and codegen warns ("No router is configured" / "is not mounted by") | Router not configured, or action not in the router | Configure `router:` in config and add routes to the Phoenix router |
-| Multi-mount ambiguity error | Same controller at multiple scopes that give the same helper names | Add a unique `as:` to each scope, or leave it off one of them |
+| Multi-mount ambiguity error | A route mounted at several paths with the same helper name | Add `as:` to the route or its scope (unique per mount), or leave it off one scope |
+| "Typed controller routes generate the same TypeScript names" (codegen) | Routes of different controllers share a name (`TypedController.Codegen.validate_unique_route_names!/1`, over `collect_route_exports/1`) | Rename one of the routes |
 | 500 error from controller | Handler doesn't return `%Plug.Conn{}` | Ensure handler returns `%Plug.Conn{}` directly |
 | 500 "is not in the AshTypescript manifest", routes missing from codegen, or codegen warning "not listed in the manifest" | Controller not in the manifest module's `typed_controllers:` | Add it: `use AshTypescript.Manifest, ..., typed_controllers: [MyApp.Session]` |
 | Path param without matching argument | Router path has `:param` but no DSL argument | Add `argument :param, :string` to the route definition (with `allow_nil?: false` when it is in the path at every mount) |

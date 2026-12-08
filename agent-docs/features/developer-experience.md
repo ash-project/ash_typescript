@@ -281,13 +281,13 @@ Note: `importPath` (used for TypeScript imports) is always relative to the manif
 
 ### Schema
 
-The manifest includes a `version` field (currently `"1.1"`; 1.1 added `resources`) using semver so consumers can detect breaking changes. Additive changes bump the minor version.
+The manifest includes a `version` field (currently `"1.2"`; 1.1 added `resources`; 1.2 made action `resource` the type name, the key of `resources`, and `pagination.required` false when pagination isn't supported) using semver so consumers can detect breaking changes. Additive changes bump the minor version.
 
 ### Generated Structure
 
 ```json
 {
-  "version": "1.1",
+  "version": "1.2",
   "generatedAt": "2026-03-16",
   "files": {
     "rpc": { "importPath": "./generated", "filename": "./generated.ts" },
@@ -388,7 +388,7 @@ routes when `generate_valibot_schemas` is on.)
 | `actionType` | string | `"read"`, `"create"`, `"update"`, `"destroy"`, or `"action"` |
 | `get` | boolean | `true` for single-record retrieval actions |
 | `namespace` | string\|null | Namespace group if configured |
-| `resource` | string | Short resource name (e.g., `"Todo"`) |
+| `resource` | string | The resource's TypeScript type name (e.g., `"Todo"`), a key of `resources` |
 | `description` | string | Human-readable description |
 | `deprecated` | false\|true\|string | Deprecation status/message |
 | `see` | string[] | Related function names |
@@ -400,7 +400,7 @@ routes when `generate_valibot_schemas` is on.)
 | `types.input` | string | Input argument type. Absent when the action has no inputs (the manifest's unified arguments + accepted attributes) |
 | `types.config` | string | Pagination config type. Only for optional-pagination reads |
 | `types.filterInput` | string | Filter type (per-resource). Only when the function's config takes a `filter`: list reads (not get actions) with filtering enabled |
-| `pagination` | object | Pagination capabilities |
+| `pagination` | object | Pagination capabilities (`required` is false when `supported` is false, as for a get action over a paginated read) |
 | `enableFilter` | boolean | Whether client-side filtering is enabled |
 | `enableSort` | boolean | Whether client-side sorting is enabled |
 | `variants` | object | Which variant functions exist (global config flags) |

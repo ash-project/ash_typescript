@@ -104,7 +104,7 @@ the `AshTypescript.TypedController.Route` behaviour. Handlers receive
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-route-name){: #typed_controller-route-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-route-name){: #typed_controller-route-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 | [`method`](#typed_controller-route-method){: #typed_controller-route-method } | `:get \| :post \| :patch \| :put \| :delete` | `:get` | The HTTP method the route is meant for. Defaults to :get. The router's verb wins: the generated code uses the verb the router mounts the action with, and codegen warns when the two differ. |
 ### Options
 
@@ -113,7 +113,7 @@ the `AshTypescript.TypedController.Route` behaviour. Handlers receive
 | [`run`](#typed_controller-route-run){: #typed_controller-route-run .spark-required} | `(any, any -> any) \| atom` |  | The handler — an fn/2 closure or a module implementing AshTypescript.TypedController.Route |
 | [`description`](#typed_controller-route-description){: #typed_controller-route-description } | `String.t` |  | JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line). |
 | [`deprecated`](#typed_controller-route-deprecated){: #typed_controller-route-deprecated } | `boolean \| String.t` |  | Mark this route as deprecated. Set to true for a default message, or provide a custom deprecation notice. |
-| [`see`](#typed_controller-route-see){: #typed_controller-route-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. |
+| [`see`](#typed_controller-route-see){: #typed_controller-route-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none. |
 | [`zod_schema_name`](#typed_controller-route-zod_schema_name){: #typed_controller-route-zod_schema_name } | `String.t` |  | Override the generated Zod schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Zod schema. |
 | [`valibot_schema_name`](#typed_controller-route-valibot_schema_name){: #typed_controller-route-valibot_schema_name } | `String.t` |  | Override the generated Valibot schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Valibot schema. |
 | [`namespace`](#typed_controller-route-namespace){: #typed_controller-route-namespace } | `String.t` |  | Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace. |
@@ -145,7 +145,7 @@ Define an argument for this route.
 |------|------|---------|------|
 | [`constraints`](#typed_controller-route-argument-constraints){: #typed_controller-route-argument-constraints } | `keyword` | `[]` | Type constraints |
 | [`allow_nil?`](#typed_controller-route-argument-allow_nil?){: #typed_controller-route-argument-allow_nil? } | `boolean` | `true` | Whether this argument can be nil. Set to false to make it required (unless it has a `default`). |
-| [`default`](#typed_controller-route-argument-default){: #typed_controller-route-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript. |
+| [`default`](#typed_controller-route-argument-default){: #typed_controller-route-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (an invalid one is a compile error, and so is one that casts to nil when `allow_nil?` is false); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript; in a GET route's query string, where `null` is omitted, a nilable one also takes no `null`. |
 
 
 
@@ -180,7 +180,7 @@ Define a GET route. Shorthand for `route :name, :get`. For a mounted route, the 
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-get-name){: #typed_controller-get-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-get-name){: #typed_controller-get-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -188,7 +188,7 @@ Define a GET route. Shorthand for `route :name, :get`. For a mounted route, the 
 | [`run`](#typed_controller-get-run){: #typed_controller-get-run .spark-required} | `(any, any -> any) \| atom` |  | The handler — an fn/2 closure or a module implementing AshTypescript.TypedController.Route |
 | [`description`](#typed_controller-get-description){: #typed_controller-get-description } | `String.t` |  | JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line). |
 | [`deprecated`](#typed_controller-get-deprecated){: #typed_controller-get-deprecated } | `boolean \| String.t` |  | Mark this route as deprecated. Set to true for a default message, or provide a custom deprecation notice. |
-| [`see`](#typed_controller-get-see){: #typed_controller-get-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. |
+| [`see`](#typed_controller-get-see){: #typed_controller-get-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none. |
 | [`zod_schema_name`](#typed_controller-get-zod_schema_name){: #typed_controller-get-zod_schema_name } | `String.t` |  | Override the generated Zod schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Zod schema. |
 | [`valibot_schema_name`](#typed_controller-get-valibot_schema_name){: #typed_controller-get-valibot_schema_name } | `String.t` |  | Override the generated Valibot schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Valibot schema. |
 | [`namespace`](#typed_controller-get-namespace){: #typed_controller-get-namespace } | `String.t` |  | Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace. |
@@ -220,7 +220,7 @@ Define an argument for this route.
 |------|------|---------|------|
 | [`constraints`](#typed_controller-get-argument-constraints){: #typed_controller-get-argument-constraints } | `keyword` | `[]` | Type constraints |
 | [`allow_nil?`](#typed_controller-get-argument-allow_nil?){: #typed_controller-get-argument-allow_nil? } | `boolean` | `true` | Whether this argument can be nil. Set to false to make it required (unless it has a `default`). |
-| [`default`](#typed_controller-get-argument-default){: #typed_controller-get-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript. |
+| [`default`](#typed_controller-get-argument-default){: #typed_controller-get-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (an invalid one is a compile error, and so is one that casts to nil when `allow_nil?` is false); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript; in a GET route's query string, where `null` is omitted, a nilable one also takes no `null`. |
 
 
 
@@ -255,7 +255,7 @@ Define a POST route. Shorthand for `route :name, :post`. For a mounted route, th
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-post-name){: #typed_controller-post-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-post-name){: #typed_controller-post-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -263,7 +263,7 @@ Define a POST route. Shorthand for `route :name, :post`. For a mounted route, th
 | [`run`](#typed_controller-post-run){: #typed_controller-post-run .spark-required} | `(any, any -> any) \| atom` |  | The handler — an fn/2 closure or a module implementing AshTypescript.TypedController.Route |
 | [`description`](#typed_controller-post-description){: #typed_controller-post-description } | `String.t` |  | JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line). |
 | [`deprecated`](#typed_controller-post-deprecated){: #typed_controller-post-deprecated } | `boolean \| String.t` |  | Mark this route as deprecated. Set to true for a default message, or provide a custom deprecation notice. |
-| [`see`](#typed_controller-post-see){: #typed_controller-post-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. |
+| [`see`](#typed_controller-post-see){: #typed_controller-post-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none. |
 | [`zod_schema_name`](#typed_controller-post-zod_schema_name){: #typed_controller-post-zod_schema_name } | `String.t` |  | Override the generated Zod schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Zod schema. |
 | [`valibot_schema_name`](#typed_controller-post-valibot_schema_name){: #typed_controller-post-valibot_schema_name } | `String.t` |  | Override the generated Valibot schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Valibot schema. |
 | [`namespace`](#typed_controller-post-namespace){: #typed_controller-post-namespace } | `String.t` |  | Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace. |
@@ -295,7 +295,7 @@ Define an argument for this route.
 |------|------|---------|------|
 | [`constraints`](#typed_controller-post-argument-constraints){: #typed_controller-post-argument-constraints } | `keyword` | `[]` | Type constraints |
 | [`allow_nil?`](#typed_controller-post-argument-allow_nil?){: #typed_controller-post-argument-allow_nil? } | `boolean` | `true` | Whether this argument can be nil. Set to false to make it required (unless it has a `default`). |
-| [`default`](#typed_controller-post-argument-default){: #typed_controller-post-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript. |
+| [`default`](#typed_controller-post-argument-default){: #typed_controller-post-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (an invalid one is a compile error, and so is one that casts to nil when `allow_nil?` is false); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript; in a GET route's query string, where `null` is omitted, a nilable one also takes no `null`. |
 
 
 
@@ -330,7 +330,7 @@ Define a PATCH route. Shorthand for `route :name, :patch`. For a mounted route, 
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-patch-name){: #typed_controller-patch-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-patch-name){: #typed_controller-patch-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -338,7 +338,7 @@ Define a PATCH route. Shorthand for `route :name, :patch`. For a mounted route, 
 | [`run`](#typed_controller-patch-run){: #typed_controller-patch-run .spark-required} | `(any, any -> any) \| atom` |  | The handler — an fn/2 closure or a module implementing AshTypescript.TypedController.Route |
 | [`description`](#typed_controller-patch-description){: #typed_controller-patch-description } | `String.t` |  | JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line). |
 | [`deprecated`](#typed_controller-patch-deprecated){: #typed_controller-patch-deprecated } | `boolean \| String.t` |  | Mark this route as deprecated. Set to true for a default message, or provide a custom deprecation notice. |
-| [`see`](#typed_controller-patch-see){: #typed_controller-patch-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. |
+| [`see`](#typed_controller-patch-see){: #typed_controller-patch-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none. |
 | [`zod_schema_name`](#typed_controller-patch-zod_schema_name){: #typed_controller-patch-zod_schema_name } | `String.t` |  | Override the generated Zod schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Zod schema. |
 | [`valibot_schema_name`](#typed_controller-patch-valibot_schema_name){: #typed_controller-patch-valibot_schema_name } | `String.t` |  | Override the generated Valibot schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Valibot schema. |
 | [`namespace`](#typed_controller-patch-namespace){: #typed_controller-patch-namespace } | `String.t` |  | Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace. |
@@ -370,7 +370,7 @@ Define an argument for this route.
 |------|------|---------|------|
 | [`constraints`](#typed_controller-patch-argument-constraints){: #typed_controller-patch-argument-constraints } | `keyword` | `[]` | Type constraints |
 | [`allow_nil?`](#typed_controller-patch-argument-allow_nil?){: #typed_controller-patch-argument-allow_nil? } | `boolean` | `true` | Whether this argument can be nil. Set to false to make it required (unless it has a `default`). |
-| [`default`](#typed_controller-patch-argument-default){: #typed_controller-patch-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript. |
+| [`default`](#typed_controller-patch-argument-default){: #typed_controller-patch-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (an invalid one is a compile error, and so is one that casts to nil when `allow_nil?` is false); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript; in a GET route's query string, where `null` is omitted, a nilable one also takes no `null`. |
 
 
 
@@ -405,7 +405,7 @@ Define a PUT route. Shorthand for `route :name, :put`. For a mounted route, the 
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-put-name){: #typed_controller-put-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-put-name){: #typed_controller-put-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -413,7 +413,7 @@ Define a PUT route. Shorthand for `route :name, :put`. For a mounted route, the 
 | [`run`](#typed_controller-put-run){: #typed_controller-put-run .spark-required} | `(any, any -> any) \| atom` |  | The handler — an fn/2 closure or a module implementing AshTypescript.TypedController.Route |
 | [`description`](#typed_controller-put-description){: #typed_controller-put-description } | `String.t` |  | JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line). |
 | [`deprecated`](#typed_controller-put-deprecated){: #typed_controller-put-deprecated } | `boolean \| String.t` |  | Mark this route as deprecated. Set to true for a default message, or provide a custom deprecation notice. |
-| [`see`](#typed_controller-put-see){: #typed_controller-put-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. |
+| [`see`](#typed_controller-put-see){: #typed_controller-put-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none. |
 | [`zod_schema_name`](#typed_controller-put-zod_schema_name){: #typed_controller-put-zod_schema_name } | `String.t` |  | Override the generated Zod schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Zod schema. |
 | [`valibot_schema_name`](#typed_controller-put-valibot_schema_name){: #typed_controller-put-valibot_schema_name } | `String.t` |  | Override the generated Valibot schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Valibot schema. |
 | [`namespace`](#typed_controller-put-namespace){: #typed_controller-put-namespace } | `String.t` |  | Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace. |
@@ -445,7 +445,7 @@ Define an argument for this route.
 |------|------|---------|------|
 | [`constraints`](#typed_controller-put-argument-constraints){: #typed_controller-put-argument-constraints } | `keyword` | `[]` | Type constraints |
 | [`allow_nil?`](#typed_controller-put-argument-allow_nil?){: #typed_controller-put-argument-allow_nil? } | `boolean` | `true` | Whether this argument can be nil. Set to false to make it required (unless it has a `default`). |
-| [`default`](#typed_controller-put-argument-default){: #typed_controller-put-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript. |
+| [`default`](#typed_controller-put-argument-default){: #typed_controller-put-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (an invalid one is a compile error, and so is one that casts to nil when `allow_nil?` is false); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript; in a GET route's query string, where `null` is omitted, a nilable one also takes no `null`. |
 
 
 
@@ -480,7 +480,7 @@ Define a DELETE route. Shorthand for `route :name, :delete`. For a mounted route
 
 | Name | Type | Default | Docs |
 |------|------|---------|------|
-| [`name`](#typed_controller-delete-name){: #typed_controller-delete-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated function, so it must give valid TypeScript names: no `?` or underscore before a digit, and not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
+| [`name`](#typed_controller-delete-name){: #typed_controller-delete-name .spark-required} | `atom` |  | The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …) |
 ### Options
 
 | Name | Type | Default | Docs |
@@ -488,7 +488,7 @@ Define a DELETE route. Shorthand for `route :name, :delete`. For a mounted route
 | [`run`](#typed_controller-delete-run){: #typed_controller-delete-run .spark-required} | `(any, any -> any) \| atom` |  | The handler — an fn/2 closure or a module implementing AshTypescript.TypedController.Route |
 | [`description`](#typed_controller-delete-description){: #typed_controller-delete-description } | `String.t` |  | JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line). |
 | [`deprecated`](#typed_controller-delete-deprecated){: #typed_controller-delete-deprecated } | `boolean \| String.t` |  | Mark this route as deprecated. Set to true for a default message, or provide a custom deprecation notice. |
-| [`see`](#typed_controller-delete-see){: #typed_controller-delete-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. |
+| [`see`](#typed_controller-delete-see){: #typed_controller-delete-see } | `list(atom)` | `[]` | List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none. |
 | [`zod_schema_name`](#typed_controller-delete-zod_schema_name){: #typed_controller-delete-zod_schema_name } | `String.t` |  | Override the generated Zod schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Zod schema. |
 | [`valibot_schema_name`](#typed_controller-delete-valibot_schema_name){: #typed_controller-delete-valibot_schema_name } | `String.t` |  | Override the generated Valibot schema name (used as-is for the exported const). Use when the default name collides with an RPC action's Valibot schema. |
 | [`namespace`](#typed_controller-delete-namespace){: #typed_controller-delete-namespace } | `String.t` |  | Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace. |
@@ -520,7 +520,7 @@ Define an argument for this route.
 |------|------|---------|------|
 | [`constraints`](#typed_controller-delete-argument-constraints){: #typed_controller-delete-argument-constraints } | `keyword` | `[]` | Type constraints |
 | [`allow_nil?`](#typed_controller-delete-argument-allow_nil?){: #typed_controller-delete-argument-allow_nil? } | `boolean` | `true` | Whether this argument can be nil. Set to false to make it required (unless it has a `default`). |
-| [`default`](#typed_controller-delete-argument-default){: #typed_controller-delete-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript. |
+| [`default`](#typed_controller-delete-argument-default){: #typed_controller-delete-argument-default } | `any` |  | Value used when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (an invalid one is a compile error, and so is one that casts to nil when `allow_nil?` is false); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked. A sent `null` (or a value that casts to `nil`) stays `nil`, and is a `required` error when `allow_nil?` is false. An argument with a default is optional in the generated TypeScript; in a GET route's query string, where `null` is omitted, a nilable one also takes no `null`. |
 
 
 

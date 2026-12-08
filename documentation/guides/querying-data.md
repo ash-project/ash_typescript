@@ -116,9 +116,26 @@ const paginatedResult = await listTodos({
 
 TypeScript automatically infers the correct return type.
 
+Pass `page: false` to turn pagination off: the result is always a plain array.
+
+```typescript
+const allTodos = await listTodos({
+  fields: ["id", "title"],
+  page: false
+  // Always returns a simple array
+});
+```
+
 When an action's pagination is required (`required?: true`), `page` is required and
 the result is always a paginated response. If the action also sets no
-`default_limit`, `page.limit` is required too.
+`default_limit`, `page.limit` is required too. `page: false` is a type error there,
+and the server rejects it with `pagination_required`.
+
+The generated types assume a read without `page` returns an array. A read whose
+pagination sets `paginate_by_default? true` returns a page instead, and the types
+can't tell, because Ash's manifest doesn't record that option yet. Send `page`
+explicitly (a page object, or `false`) and the result always has the shape the
+types give it.
 
 ## Sorting
 
@@ -129,6 +146,8 @@ Sort results using typed sort strings with direction prefixes. AshTypescript gen
 For each resource, AshTypescript generates:
 - A `{Resource}SortField` union type of all sortable field names
 - A `{resource}SortFields` runtime const array for iteration
+
+The list holds the fields the server accepts in `sort`: attributes, aggregates and calculations without required arguments (a sort string can't pass a calculation's arguments). A field whose type the data layer can't sort (an embedded resource on ETS, say) is still listed, since the manifest doesn't record that; the server rejects it with `unsortable_field`.
 
 The `sort` parameter accepts `SortString<TodoSortField>` — a template literal type that allows bare field names or prefixed variants:
 
@@ -239,6 +258,15 @@ const overdueTodos = await listTodos({
 - `has`: Array contains a value (array fields)
 
 The exact operator set per field is derived from the field's type and generated into each resource's `FilterInput` type — your editor's autocomplete shows what's available. Note that `isNil` is not offered on fields that can never be nil, such as `count`/`exists`/`list` aggregates.
+
+A calculation with arguments takes them under `input`, required when one of them is:
+
+```typescript
+const tasks = await listTasks({
+  fields: ["id"],
+  filter: { themeLabel: { eq: "themed", input: { theme: { color: "#336699", code: "code-a1" } } } },
+});
+```
 
 A field whose value is a record, such as an embedded resource, an array of them, or a calculation returning a `Todo`, only offers `isNil`. A record sent in a filter is a new record, with its own generated id and defaults, so it never equals a stored one. Filter on an embedded resource's fields through an expression calculation (`calculate :category, :string, expr(metadata[:category])`). For a non-embedded resource, Ash's filter input can compare such a value only as a whole, which never matches, and can't reach the fields inside it. To filter on one of them, expose it as an expression calculation of its own that reaches the field through a relationship (`calculate :author_name, :string, expr(author.name)`), or filter through the relationship directly; an expression can't read fields through a calculation's returned record. Module calculations without an `expression/2` callback can only be filtered on by data layers that run them in Elixir, such as ETS; see Ash's [calculations guide](https://hexdocs.pm/ash/calculations.html).
 

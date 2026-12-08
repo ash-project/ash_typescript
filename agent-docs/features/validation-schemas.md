@@ -19,7 +19,7 @@ AshTypescript generates runtime validation schemas alongside TypeScript types. T
 The schema generation uses a **formatter behaviour pattern** to avoid duplication:
 
 - **`SchemaFormatter`** (`codegen/schema_formatter.ex`) — Behaviour defining 23 output-syntax callbacks (e.g. `wrap_optional`, `wrap_lazy`, `schema_type`, `format_enum`, `format_string`, `format_array`, `library_prefix`)
-- **`SchemaCore`** (`codegen/schema_core.ex`) — All shared logic: topological sort, field/action introspection, type mapping dispatch, regex safety. Delegates output syntax to the formatter.
+- **`SchemaCore`** (`codegen/schema_core.ex`) — All shared logic: topological sort, field/action introspection, type mapping dispatch, regex translation (`js_regex/1`). Delegates output syntax to the formatter.
 - **`SharedSchemaGenerator`** (`codegen/shared_schema_generator.ex`) — `generate/2` assembles the final schema file (imports, the custom-type schemas section, resource schemas, per-action schemas) for any formatter. The orchestrator's `validate_unique_schema_names!/3` checks for duplicate `export const` names across all of them, naming the custom type and its `*_schema_name` option when a custom-type schema is involved.
 
 **Recursive embedded resources**: `SchemaCore.generate_schemas_for_resources/2`
@@ -61,16 +61,26 @@ Each validation library is a thin adapter (~225 lines) implementing `SchemaForma
 | `:string` (`allow_empty?: false`) | `z.string().min(1)` | `v.pipe(v.string(), v.minLength(1))` |
 | `:integer` | `z.number().int()` | `v.pipe(v.number(), v.integer())` |
 | `:boolean` | `z.boolean()` | `v.boolean()` |
-| `Ash.Type.UUID` | `z.uuid()` | `v.pipe(v.string(), v.uuid())` |
-| `:utc_datetime` / `:utc_datetime_usec` | `z.iso.datetime()` | `v.pipe(v.string(), v.isoTimestamp())` |
-| `:datetime` / `:naive_datetime` | `z.iso.datetime()` | `v.pipe(v.string(), v.isoDateTime())` |
+| `Ash.Type.UUID` / `UUIDv7` | `z.guid()` | `v.pipe(v.string(), v.uuid())` |
+| `:datetime`, `:utc_datetime(_usec)`, `:naive_datetime`, `:time(_usec)`, `:duration` | `z.string().regex(<pattern>)` | `v.pipe(v.string(), v.regex(<pattern>))` |
 | `{:array, inner}` | `z.array(inner).min(...).max(...)` | `v.pipe(v.array(inner), v.minLength(...), v.maxLength(...))` |
 | Atom enum | `z.enum([...])` | `v.picklist([...])` |
 | Optional | `schema.optional()` | `v.optional(schema)` |
 
-**Note (0.18)**: UTC datetimes use `v.isoTimestamp()`, not `v.isoDateTime()` — Ash
-serializes them as full ISO timestamps (with seconds + timezone). Only the
-non-UTC `:datetime`/`:naive_datetime` kinds use `v.isoDateTime()`.
+**Date/time, duration and UUID schemas accept exactly the strings Ash casts.**
+The libraries' built-ins disagree with Ash (zod's `z.iso.datetime()` rejects naive
+values and offsets, valibot's `isoDateTime()` rejects seconds, `z.iso.duration()`
+rejects signs and weeks, `z.uuid()` rejects UUIDs outside the RFC variants), so the
+date/time and duration types get one pattern per family from
+`AshTypescript.Codegen.StringPatterns`, emitted the same in both libraries; UUIDs use
+`z.guid()` (valibot's `uuid()` already accepts any hex UUID). The table
+`test/ts/fixtures/stringTypeValues.json` holds accepted and rejected strings per
+type, starting with the server's own serialized values (a fetched value sent back
+must pass): `test/ash_typescript/rpc/string_type_values_test.exs` checks it against
+`Ash.Type.cast_input/3`, `testZod` / `testValibot` against the generated
+`acceptTemporalValues` schemas. Change a pattern by adding rows first. The patterns
+check shape, not the calendar (`2024-02-30` passes and fails on the server).
+`:date` keeps `z.iso.date()` / `v.isoDate()`.
 
 ### Constraint Handling
 
@@ -78,6 +88,19 @@ Constraints (min/max, string length, regex) are applied differently:
 
 - **Zod**: Method chaining — `z.string().min(1).max(100).regex(/pattern/)`
 - **Valibot**: Pipe composition — `v.pipe(v.string(), v.minLength(1), v.maxLength(100), v.regex(/pattern/))`
+
+A `match` regex is translated by `SchemaCore.js_regex/1` only where JavaScript
+reads it the same way: the `i`, `m` and `s` options, escapes JavaScript shares
+(class escapes, `\n`, `\xHH`, backreferences, escaped punctuation), `\A` / `\z` as
+`^` / `$` (not under `m`), and unescaped `/` escaped. One difference is kept: PCRE's
+`$` (without the `D` option) also matches before a final newline and JavaScript's
+doesn't, so the schema rejects `"abc\n"` for `~r/^abc$/` (strings are trimmed by
+default, so this rarely shows). Anything else (the `x`, `u`, `U`
+options, `\Z`, `\h`, `\x{…}`, `\p{…}`, atomic groups, inline options, lookbehind, …) is
+not emitted: the schema carries `/* match constraint checked on the server only:
+<reason> */` instead, and only the server checks it. Tests:
+`test/ash_typescript/codegen/js_regex_test.exs` (each translation run through node
+against `Regex.match?/2`).
 
 The `format_string`, `format_integer`, `format_float`, and `format_array`
 callbacks handle these differences. Array `:items` constraints are applied recursively
@@ -231,7 +254,7 @@ NewType or a manifest entry.
 A hand-rolled type matching nothing gets a schema derived from
 `Ash.Type.storage_type/1` (`:integer` → `z.number().int()`, `:jsonb` →
 `z.record(...)`, `{:array, :string}` → `z.array(z.string())`, `:utc_datetime_usec` →
-`z.iso.datetime()`, …). Storage types with no unambiguous JSON wire form resolve to
+the datetime pattern, …). Storage types with no unambiguous JSON wire form resolve to
 `any_schema()` — a wrong schema rejects valid data, which is worse than not validating.
 
 Before 0.18 every hand-rolled custom type collapsed to a flat `z.string()`/`v.string()`,

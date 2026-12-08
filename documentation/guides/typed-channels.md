@@ -460,7 +460,7 @@ them:
 |-------|----------|----------------|
 | Event exists | Error (compile warning, fails codegen) | Declared event doesn't match any publication on the resource |
 | Unique events | Error (compile warning, fails codegen) | Same event name used across multiple resources in one channel |
-| `public?: true` | Warning | Publication not marked as public |
+| `public?: true` | Warning | A publication matching the event isn't marked as public |
 
 The `public?` warning is printed to stderr rather than as a compiler warning, so
 it doesn't fail `mix compile --warnings-as-errors`. Silence it with
@@ -468,7 +468,12 @@ it doesn't fail `mix compile --warnings-as-errors`. Silence it with
 [Configuration](../reference/configuration.md#typed-channel-warnings)).
 
 The payload rules above (`returns` required, a typed map, plain data) are checked
-when the manifest module compiles, not by this verifier.
+when the manifest module compiles, not by this verifier. So is the rule for an
+event that matches several publications of its resource (`publish :create` and
+`publish :update` with one `event:`): they must have the same `returns`, since
+the event has one payload type and the channel can't tell which publication
+sent a payload. Different `returns` are a manifest compile error ("matches 2
+publications (actions :create, :update) with different `returns`").
 
 ## Configuration
 

@@ -39,6 +39,8 @@ Load restrictions shape the API surface of an action — they are **not** an aut
 
 Both lists are checked when the manifest compiles: every entry must resolve to a loadable public field (relationship, calculation, aggregate, embedded-resource or union attribute), with nested keywords checked against the relationship's destination, the embedded resource, the resource a calculation returns, or a union's members. Calculations and aggregates that return no resource or union take no nested keywords. A typo is reported as a compile warning (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it, instead of the entry silently never matching.
 
+The paths start at the resource the action's records are of. For a generic action that returns a resource (or an array of one), that is the returned resource, in the check, in the runtime and in the generated types. A generic action that returns no records (a scalar, a typed map) takes neither option.
+
 ### allowed_loads (Whitelist)
 
 Only allow loading specific fields:
@@ -510,7 +512,7 @@ See [Action Metadata](action-metadata.md) for details.
 | `get_by` | `list(atom)` | `[]` | Fields for single-record lookup |
 | `not_found_error?` | `boolean \| nil` | `nil` (global `not_found_error?`, default `true`) | Error vs null on not found |
 | `identities` | `list(atom)` | `[:_primary_key]` | Allowed identity lookups |
-| `read_action` | `atom` | `nil` | Read action used to find records for update and destroy |
+| `read_action` | `atom` | `nil` | Read action used to find records for update and destroy; must be an existing `public?` read action, and only update and destroy rpc_actions take it (checked when the manifest compiles) |
 | `show_metadata` | `list(atom) \| boolean \| nil` | `nil` | Metadata fields to expose: `nil` or `true` all, `false` or `[]` none, a list those fields |
 | `metadata_field_names` | `list({atom, string})` | `[]` | Metadata field name mappings |
 | `namespace` | `string` | `nil` | Organize action into namespace |

@@ -72,6 +72,14 @@ Codegen no longer inspects raw `Ash.Resource.Info` structs. Classification runs 
 _                              -> :primitive
 ```
 
+Arrays render `Array<T | null>` (and nullable item schemas) when `nil_items?: true`, on
+input and output, and on input only for `remove_nil_items?: true`
+(`TypeMapper.nil_items?/2`, used by `SchemaCore` for the item schemas). Not yet
+for the output of a resource field holding an array of embedded resources, typed
+maps or unions: those use the `{ __array: true; … }` selection encoding, which
+`InferFieldValue` turns into `Array<…>` with non-null items. Tests:
+`test/ash_typescript/codegen/nil_items_test.exs`.
+
 ## Type Mapping Patterns
 
 Kind → TypeScript mapping lives in `@kind_to_ts` / `@primitives` in
@@ -275,7 +283,9 @@ result read unchecked through `CustomTypes.callback_alias/1`), reporting each
 as its `check_name/2` sentence under "Type aliases:" in the "Invalid generated
 names found." `DslError` (path `[:names]`); and `ScalarAliases.name/2` for MFA
 results at codegen. An entry for a type the manifest doesn't reach isn't
-checked. `CustomTypes.check_alias_names/2` (from `DecorateManifest`, path
+checked. The alias family also holds a `:resource_type_name` slot per manifest
+resource that sets `type_name`, checked by `NameValidation.check_resource_type_name/2`
+(an identifier only: the name is never emitted bare, so a reserved word is fine). `CustomTypes.check_alias_names/2` (from `DecorateManifest`, path
 `[:custom_types]`) only rejects a callback result that isn't a string (and the
 `typescript_type/0` case below). `NormalizeCustomTypes` rejects a `scalar` string `ts_alias`
 equal to its string `ts_type`, and `scalar` entries that can't apply (an enum,
@@ -332,9 +342,8 @@ maps a NewType's scalar members with their `scalar` entry's constraints
 (`custom_fields?` is `custom_type?(definition)`), as its inline rendering does.
 
 A type module the manifest reaches (a `manifest.types` definition, or an
-`:unknown` node of `AshTypescript.Manifest.TypeUses.nodes/1`, which walks
-`VerifyMappableTypes`' positions plus route inputs/returns and publication
-returns) that still exports `typescript_type_name/0` or
+`:unknown` node of `AshTypescript.Manifest.TypeUses.nodes/1`, the
+positions `VerifyMappableTypes` checks) that still exports `typescript_type_name/0` or
 `typescript_alias_name/0`, the names before v0.20, is a
 `DslError` naming `typescript_type/0` / `typescript_type_alias/0`
 (`CustomTypes.check_renamed_callbacks/1`, from `DecorateManifest` before
@@ -477,10 +486,15 @@ TypeScript type or it is a **compile-time error**. Three layers:
    reads the manifest being verified.
 
 2. **Compile-time verifier** — `AshTypescript.Manifest.Verifiers.VerifyMappableTypes`
-   walks every reachable type (resource fields, entrypoint action inputs/returns/
-   metadata, `manifest.types` incl. embedded resources, recursing through arrays,
-   unions, and typed-container fields) and raises **one aggregated**
-   `Spark.Error.DslError` listing all offenders with locations:
+   checks every type node of `AshTypescript.Manifest.TypeUses.positions/1`
+   (resource fields, entrypoint action inputs/returns/metadata, `manifest.types`
+   incl. embedded resources, typed controller route arguments and returns,
+   typed channel publication returns, through arrays, unions, and
+   typed-container fields; each located by its owner and path) and the base
+   type of every `scalar` entry rendered through its base (an unmappable base
+   is listed as "the base type of the `scalar` entry for Mod"), and raises
+   **one aggregated** `Spark.Error.DslError` listing all offenders with
+   locations:
 
    ```
    Unsupported types found — AshTypescript cannot map them to TypeScript:

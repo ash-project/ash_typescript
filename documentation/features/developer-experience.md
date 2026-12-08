@@ -321,11 +321,11 @@ config :ash_typescript,
 
 | Key | Content |
 |-----|---------|
-| `version` | Manifest format version (`"1.1"`, semver); check it to detect format changes |
+| `version` | Manifest format version (`"1.2"`, semver); check it to detect format changes |
 | `generatedAt` | Date of generation (kept as is when nothing else in the manifest changed) |
 | `files` | The files codegen wrote, each `{ filename, importPath }`, under the keys `rpc`, `types`, `zod`, `valibot`, `routes` and `typedChannels`. An output codegen skipped isn't listed, even when its path is configured (no `types` when there are no types to share, no `typedChannels` without listed channels). `filename` follows `json_manifest_filename_format`; `importPath` is always relative to the manifest, without `.ts` |
 | `resources` | Per resource type name, its many-cardinality relationships with `pagination`, `filterable` and `sortable` (for nested relationship query options) |
-| `actions` | One entry per rpc_action, sorted by resource and name |
+| `actions` | One entry per rpc_action, sorted by resource and name. Its `resource` is the resource's type name, a key of `resources`; its `pagination.required` is true only when `supported` is |
 | `typedControllerRoutes` | One entry per typed controller route: `functionName` (the fetch function, or the path helper when the route has none), `method`, `mutation`, `path`, `pathParams` (the router's segment names as written, `org_slug`; the generated `path` object uses their client names, `orgSlug`), and `types` when the route has an input or result type or schemas |
 
 An action entry:

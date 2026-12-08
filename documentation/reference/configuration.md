@@ -178,7 +178,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `typed_channels_output_file` | `string \| nil` | `nil` | Output file for typed channel functions (when `nil`, no functions file is written; the channel types still go into `ash_types.ts`) |
 | `router` | `module \| nil` | `nil` | Phoenix router module for path introspection |
 | `routes_output_file` | `string` | Auto-derived as `ash_routes.ts` in the `output_file` dir, or `assets/js/ash_routes.ts` when `output_file` is unset | Output file path for generated route helpers |
-| `typed_controller_mode` | `:full \| :paths_only` | `:full` | Generation mode: `:full` generates path helpers + fetch functions, `:paths_only` no fetch functions or input types (result types and schemas stay) |
+| `typed_controller_mode` | `:full \| :paths_only` | `:full` | Generation mode: `:full` generates path helpers + fetch functions, `:paths_only` no fetch functions or input types (result types and schemas stay). Read when the manifest module compiles too (a fetch function's name is only checked when it's generated), and changing it recompiles the manifest |
 | `typed_controller_path_params_style` | `:object \| :args` | `:object` | Path parameter style in generated functions |
 | `typed_controller_base_path` | `string \| {:runtime_expr, string}` | `""` | Base URL prefix for all generated route URLs |
 | `enable_controller_namespace_files` | `boolean` | `false` | Generate separate files for namespaced controller routes |
@@ -291,7 +291,7 @@ end
 
 `config :ash_typescript, type_mapping_overrides: ...`, `zod_mapping_overrides: ...` and `valibot_mapping_overrides: ...` aren't read. Compiling the manifest warns while one is set (see the [upgrade guide](../upgrading/upgrading-to-0.20.md#mapping-overrides-move-to-custom_types)).
 
-For scoped manifests — e.g. building from a freshly-defined domain in a test — pass an explicit `domains:` list. The manifest is then built from exactly those domains instead of walking `Ash.Info.domains(otp_app)`, and it declares its own `custom_types`:
+For scoped manifests — e.g. building from a freshly-defined domain in a test — pass an explicit `domains:` list. The manifest is then built from exactly those domains instead of walking `Ash.Info.domains(otp_app)`, and codegen generates exactly those domains, whatever the app's `:ash_domains` are. It declares its own `custom_types`:
 
 ```elixir
 defmodule MyTest.ScopedManifest do

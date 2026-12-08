@@ -15,6 +15,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ### Breaking Changes:
 
+* deps: requires Elixir 1.18+ (was 1.15; ash_rpc needs `~> 1.18`) and a newer Ash (see `mix.exs`)
+
 * resource: an `argument_names` entry must name a declared argument of its action. An entry for an attribute the action accepts, an unknown input or an unknown action is reported as `Invalid argument_names configuration found`, a warning when the resource compiles (an error under `--warnings-as-errors`), and fails codegen; before, it was ignored. An entry now also wins over the client name of a field the argument shares a name with, and the generated-name check reports it when it is not a TypeScript identifier. Map accepted attributes with `field_names` (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#argument_names-entries-must-name-arguments))
 
 * rpc: the server-side RPC runtime moved to the `AshRpc` namespace in the new `ash_rpc` dependency, with `AshTypescript.RpcProfile` as ash_typescript's profile. See the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md) for before/after examples:
@@ -181,6 +183,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * rpc: an `allowed_loads` / `denied_loads` entry that is neither a field name atom nor a `{field, [entries]}` pair (`[comments: :author]`, `["author"]`) fails the domain's compilation (`invalid list in :allowed_loads option: … is not a load path entry`, naming where it sits); before, it was dropped without a word, and ash_rpc now rejects it with a message that doesn't name the option
 
+* rpc: an `allowed_loads` / `denied_loads` entry with an empty list (`[comments: []]`) fails the domain's compilation (`{:comments, []} at the top level has no entries: write :comments`); before, it was accepted, though ash_rpc read `denied_loads: [comments: []]` as denying nothing and `allowed_loads: [comments: []]` as forbidding `comments`, and now raises on both
+
 * rpc: an `allowed_loads` / `denied_loads` entry with entries under an aggregate or a calculation that holds no resource, embedded resource or union (`[comment_count: [:x]]`) is reported as "contains invalid load paths", a warning when the manifest compiles (an error under `--warnings-as-errors`), and fails codegen; the nested entries were ignored before. Entries under an aggregate that returns an embedded resource are now checked against it
 
 * codegen: on an action that supports both offset and keyset pagination, a page with only `limit` is typed as the page `config :ash, :default_page_type` selects (Ash's default `:offset`), read when codegen runs. Before, it was always typed as a keyset page, while Ash returns an offset page unless `default_page_type` is `:keyset` (see [Querying Data](documentation/guides/querying-data.md#keyset-cursor-based-pagination)) (see [the upgrade guide](documentation/upgrading/upgrading-to-0.20.md#a-page-with-only-limit-follows-default_page_type))
@@ -194,6 +198,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 * codegen: the unsupported-type check ("Unsupported types found") also covers calculation arguments and tuple elements, so an app with an unmapped type there now gets a compile warning (an error under `--warnings-as-errors`) and a failing codegen (see the [upgrade guide](documentation/upgrading/upgrading-to-0.20.md#unsupported-types-in-calculation-arguments-and-tuples))
 
 ### Features:
+
+* rpc: list reads whose pagination isn't required take `page: false`, which turns pagination off: the result is always a plain array, typed as one, also on a read with `paginate_by_default? true` (whose result without `page` the types still call an array). On a read whose pagination is required, `page: false` is a type error and the server returns `pagination_required`
 
 * rpc: `allowed_loads` / `denied_loads` accept paths through union members (`content: [text: [:display_text]]`), for union attributes, calculations and aggregates and arrays of unions, checked at compile time and typed in the restricted schema. ash_rpc enforces them by the full path, member included. Unions are typed in their own union shape, with only the restricted members replaced; the old `__members` shape is gone
 
@@ -228,6 +234,68 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 * codegen: every client name codegen emits (resource fields, calculation arguments, action inputs, type fields, union members, metadata) is read from the same `custom.ash_rpc` decoration the RPC runtime uses, so generated names and the names the runtime accepts can't disagree. A name missing from the decoration raises during codegen instead of falling back to the formatter. A guard test keeps every other codegen module from reading `field_names`, `argument_names` or `typescript_field_names/0` directly
 
 ### Bug Fixes:
+
+* codegen: `<resource>SortFields` leaves out calculations with a required argument, which the server rejects in `sort` (`unsortable_field`). The list now follows ash_rpc's own rule (`AshRpc.Introspection.sortable_field?/3`)
+
+* typed controllers: a route helper throws a `TypeError` for a path param that is its whole segment, or a glob segment, of `""`, `"."` or `".."`, and a fetch function given one rejects without sending a request. Before, the value was sent encoded, and the browser (dot segments, `%2E` forms included) or Plug (empty segments) sent the request to another path: `providerPagePath({provider: ".."})` requested `/auth/`. The helpers call a new generated `pathSegment(name, value)` in place of `encodeURIComponent` for those params
+
+* typed controllers: a route argument named `action`, `controller`, `_format` or starting with `_` (by client name or raw name) fails the manifest compile; before, the generated TypeScript offered it, the request handler dropped it, and with `allow_nil?: false` every request was a 422
+
+* installer: `--inertia --bundler vite` no longer adds `phoenix_vite` before stopping with "Inertia currently only supports esbuild"
+
+* rpc: a resource `type_name` that isn't a TypeScript identifier (`"Todo-Item"`) fails the manifest compile with "Invalid generated names found." and a line naming the resource; before, it compiled, and codegen failed with a misleading "Duplicate exported type names" error
+
+* typed controllers: a route named by a JavaScript reserved word (`get :new`) compiles when it has no fetch function (a GET without `returns`, or any route under `typed_controller_mode: :paths_only`); before, the manifest compile rejected the fetch function name codegen never emits. The check goes by the DSL verb, and `typed_controller_mode` is now tracked with `compile_env`, so changing it recompiles the manifest. When the router's verb gives such a route a fetch function (`get :delete` mounted with `delete`), codegen fails naming the route instead of writing `function delete`
+
+* typed controllers: a JSDoc `@see` tag names the referenced route's generated function (its path helper when it has no fetch function, `@see authPath`); before, it named a fetch function that might not exist (`@see auth`)
+
+* rpc: an rpc_action's `read_action` naming no action of the resource, or an action that isn't a read, is a manifest compile error naming both; before, it compiled and every request failed at runtime. So is `read_action` on a read, create or generic rpc_action, where it did nothing
+
+* rpc: `allowed_loads` / `denied_loads` on a generic action returning a resource are checked and typed against the returned resource, as the runtime enforces them; before, the paths were checked against the rpc_action's own resource and the generated `Fields` type ignored the restriction. The options on a generic action returning no records are a manifest compile error
+
+* codegen: a generic action whose result is field-selectable requires `fields` in its generated function (`Fields extends XFields`); before, `fields` was optional (`| undefined = undefined`), though the runtime rejects a call without it. `fields: []` stays allowed by the types (the runtime rejects it as `empty_fields_array`)
+
+* codegen: a typed query over a read with required pagination is typed as the page `run_typed_query/4` returns (offset, keyset, or either); before, it was typed as an array of records. A typed query over a read with optional pagination keeps the array type and also exports its page type as `<Name>PageResult`, for calls with `:page`
+
+* codegen: a typed query's fields constant `satisfies UnifiedFieldSelection<XResourceSchema>[]`, the resource's own field selection; before, it satisfied the `Fields` type of the first rpc_action on the same Ash action, so with a restricted one (`denied_loads`, `enable_filter?: false`) the generated file didn't compile, and with none there was no check
+
+* codegen: a nilable metadata field is typed `name: T | null` in the generated `<Action>Metadata` type; before, it was `name?: T`, though the runtime always sends a selected field, as `null` when the action didn't set it
+
+* JSON manifest (`version` `"1.2"`): an action's `resource` is the resource's TypeScript type name, the key of `resources`; before, it was the module's last segment, so actions of a resource with another `type_name` (or a module named `…Resource`) couldn't be joined to `resources`. `pagination.required` is false when `supported` is false (a get action over a read with required pagination); before, it said `supported: false, required: true`
+
+* typed controllers: routes of different controllers that generate the same names (two controllers with `get :index`) are a codegen error listing each name and its routes; before, the routes file declared `indexPath` twice and failed to compile. Codegen also fails on any other name a generated file would declare twice ("… declares these names more than once")
+
+* typed channels: an event matching several publications of a resource (`publish :create` and `publish :update` with one `event:`) with different `returns` is a manifest compile error; identical `returns` stay allowed, and the `public?` warning checks every matching publication. Before, the first publication's `returns` typed and formatted them all, so the others' payloads were formatted down to `%{}`. `AshTypescript.TypedChannel.Info.find_publication/2` is now `find_publications/2`, returning every match
+
+* typed controllers: an exception raised by a route handler is logged as an error with its stacktrace (and `crash_reason` metadata); before, the 500 left no trace. An exception with a `Plug.Exception` status below 500 (`plug_status: 404`) answers that status with its message, logged at debug
+
+* typed controllers: a route argument's literal `default` is cast and constraint-checked at compile time (`default: "25"` on an `:integer` gives the handler `25`; an invalid default, or one that casts to `nil` on an `allow_nil?: false` argument, is a compile error), and a zero-arity function or `{m, f, a}` default is called on each request and its result cast and checked (a 500 if it fails). Before, the handler got the default as written: `"25"`, or the function itself
+
+* typed controllers: a GET route helper sends an empty array argument as a bare `name=`, which the request handler reads as `[]` for an array argument; before, `[]` sent nothing, so a required array answered 422 `required` and a defaulted one got its default. A nilable GET query argument with a `default` is typed without `| null` (a `null` is omitted, so the server applies the default)
+
+* typed controllers: a route named `:action` or `:call` is a compile error; before, its generated function replaced Phoenix's `action/2` / `call/2`, so every request to the controller ran that route
+
+* typed controllers: a route mounted with PATCH and PUT at one path (what `resources … only: [:update]` mounts) generates one helper with the route's DSL verb; before, codegen failed with the multi-mount ambiguity error, whose advice (scope `as:`) couldn't fix it. That error now also names route-level `as:`
+
+* typed controllers: glob routes (`get "/files/*path", …`) are supported: the route's argument (which must be `{:array, :string}`, a codegen error otherwise) takes the segments, and the helper encodes each and joins them with `/`; before, the helper returned `"/files/*path"` literally
+
+* typed controllers: a path param whose name extends another param's (`/teams/:team/members/:team_member`) is interpolated whole in the route helper; before, `:team` was replaced inside `:team_member`, giving `…${path.team}_member`
+
+* codegen: a filter on a calculation with arguments takes them under `input` in the generated `FilterInput` types (required when an argument is required), as the runtime does; before, there was no `input` key, so a typed filter on a calculation with a required argument always failed at runtime. Typed queries render a filter's `input` too, instead of raising
+
+* codegen: valibot float bounds keep every digit (`v.gtValue(1.0e-11)`); before, they were rounded to ten decimals, so `greater_than: 1.0e-11` became `v.gtValue(0.0)`. Large bounds are written in exponent form as in zod (`v.ltValue(1.0e6)`)
+
+* codegen: an array with `nil_items?: true` is typed `Array<T | null>` on input and output, with nullable item schemas; one with `remove_nil_items?: true` takes `null` items on input (types and schemas) and is `Array<T>` on output. Before, both rejected the `null` items Ash accepts. A resource field holding an array of embedded resources, typed maps or unions still types its selected items as non-null
+
+* codegen: a `match` regex goes into zod/valibot schemas only when JavaScript reads it the same way; one it would read differently is left to the server and the schema says so in a comment (`/* match constraint checked on the server only: the x option */`). Before, the `x`, `u` and `U` options were dropped (so `~r/^ \d+ $/x` rejected `"123"`), `\z`, `\Z` and `\h` became literal letters, and an escaped `/` was escaped again into a syntax error in the schema file. `\A` and `\z` (without `m`) are now translated to `^` and `$`
+
+* codegen: zod and valibot schemas for `:datetime`, `:utc_datetime(_usec)`, `:naive_datetime`, `:time(_usec)`, `:duration` and UUIDs accept exactly the strings Ash casts, the server's own serialized values included. Before, valibot rejected `"2024-01-01T10:00:00Z"` for `:datetime` and `"10:00"` for `:time`, zod rejected naive values, offsets (`+02:00`), signed or week durations (`-P1D`, `P1Y2M3W4D`) and non-RFC UUIDs, and valibot didn't check `:time_usec` or `:duration` at all. The date/time and duration schemas are now `z.string().regex(…)` / `v.pipe(v.string(), v.regex(…))` (one pattern per type family), UUIDs `z.guid()`
+
+* codegen: a resource an input takes as a struct below the input's top level (in a typed map field, a NewType, a union member) or through an accepted attribute gets its `InputSchema` and zod/valibot schemas; before, they were referenced but never declared. A struct resource held only by another struct resource's attribute still isn't covered (it needs an ash_rpc change)
+
+* manifest: an unmappable type in a typed controller route argument or `returns`, a typed channel publication's `returns`, or the base type of a `scalar` entry is reported when the manifest compiles ("Unsupported types found", with its location); before, it passed and codegen raised `unsupported type …` without a location
+
+* codegen: generates the domains of the manifest, never the otp_app's. A manifest built with `domains:` gets its resource schemas, filter and sort types whatever the app's `:ash_domains` are; before, they were missing when its domains weren't the app's, and codegen raised `resource … not found in resource_lookup` when the app had other domains. Duplicate resource `type_name`s are now a manifest compile error over the manifest's resources (`Duplicate TypeScript type names found`), instead of a resource compile error over the app's domains
 
 * codegen: a list read with `enable_sort?: false` or `enable_filter?: false` rejects a top-level `sort` or `filter` in its types (`sort?: never` / `filter?: never` in its `<Action>Config`), as documented; before, the generic `Config` parameter skipped TypeScript's excess-property check, so `listTodosNoSort({ sort: "-title" })` compiled and only failed at runtime with `sort_not_supported`
 

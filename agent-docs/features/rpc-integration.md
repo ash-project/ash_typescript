@@ -211,6 +211,12 @@ server-side call. It is never a wire action.
 
 ## Load Restrictions (Codegen Side)
 
+Paths start at `LoadPaths.selection_root_resource/3`: the rpc_action's resource, or a
+generic action's returned resource (or the item resource of an array), as ash_rpc applies
+them. `VerifyRpc` walks the paths from it, and `ResultTypes` builds the restricted
+schema over it. A generic action returning no records with either option is a manifest
+compile error.
+
 ### `allowed_loads` Option
 
 Restricts loadable fields to only those listed (a whitelist). Accepts atoms for simple fields or keyword lists for nested fields.
@@ -261,8 +267,8 @@ type XSchema = Omit<Base, '__primitiveFields' | 'a' | 'b'> & {
 Rewriting `__primitiveFields` is what makes scalar loads (calculations,
 aggregates) restrictable. `LeafFieldSelection<T> = T["__primitiveFields"]` is a
 string-literal union that `Omit` cannot reach, so before 0.18 omitting a scalar load
-had no effect on field selection. Omit keys are built with the resource-aware
-`format_client_field_name/2`. With `format_output_field/1`, a mapped name
+had no effect on field selection. Omit keys are the fields' client names from
+`ClientNames.resource_field/2`. With `format_output_field/1`, a mapped name
 (`field_names is_active?: "isActive"`) came out as `'isActive?'` and the `Omit`
 silently did nothing. A flat `allowed_loads` entry is omitted only when an
 override replaces it (relationships/embedded get an `AttributesOnlySchema`

@@ -35,11 +35,11 @@ This guide covers common issues you may encounter when using AshTypescript and h
 **Solutions:**
 - Verify RPC controller and routes are configured:
   ```elixir
-  # router.ex
-  scope "/rpc", MyAppWeb do
-    pipe_through :api
-    post "/run", RpcController, :run
-    post "/validate", RpcController, :validate
+  # router.ex (what `mix igniter.install ash_typescript` adds)
+  scope "/", MyAppWeb do
+    pipe_through :browser
+    post "/rpc/run", AshTypescriptRpcController, :run
+    post "/rpc/validate", AshTypescriptRpcController, :validate
   end
   ```
 - Ensure the RPC controller exists and calls `AshRpc.Plug.run(conn, AshTypescript.RpcProfile)` / `AshRpc.Plug.validate(conn, AshTypescript.RpcProfile)` (or `AshRpc.run_action/4` / `AshRpc.validate_action/4`)
@@ -81,8 +81,9 @@ This guide covers common issues you may encounter when using AshTypescript and h
 **Cause:** A name the generated TypeScript would use isn't valid there. When the manifest compiles, AshTypescript checks every name codegen emits for what the manifest reaches (the resources and actions in `typescript_rpc` blocks, typed queries, the typed controllers and channels listed on the manifest module, and the custom types they use), and fails with one error that lists every problem, grouped by owner, one line each with its fix. There are three kinds of names:
 
 - **Client names**, the keys of generated objects: resource fields, action and calculation arguments, metadata fields, fields of maps, structs and custom types, union members, route arguments. Each must be a TypeScript identifier (`[A-Za-z_$][A-Za-z0-9_$]*`). A name the `output_field_formatter` makes from a raw name with an underscore before a digit is rejected too (`field_1` becomes `field1`, which doesn't tell `field_1` from `field1`). A name you set yourself (`field_names`, `argument_names`, `metadata_field_names`, `typescript_field_names/0`, a `custom_types` field's `client_name`) only has to be an identifier. Under a custom (MFA) `output_field_formatter`, the generated code's own keys (`hasMore`, `results`, `fetchOptions`, …) are checked too; the built-in formatters always give identifiers.
-- **Function, const, type and schema names** generated for RPC actions, typed queries, routes and typed channels. Each must be an identifier that isn't a JavaScript reserved word (`:delete`, `:new`, `:import`, `:default`, `:class`, …, strict-mode words such as `:let` and `:static` included), and a type name (an input or result type, `ts_result_type_name`, a channel's `<Event>Payload` type) can't be a predefined TypeScript type name (`string`, `any`, `never`, …). This holds for names you set too (`ts_fields_const_name`, `ts_result_type_name`, `zod_schema_name`, `valibot_schema_name`). An `rpc_action`, `typed_query` or route name can't contain `?` or an underscore before a digit. Names that only contain a reserved word (`:import_users`) are accepted. A typed channel event is a key of the generated `<Channel>Events` type and names its payload type, so it must be an identifier too (`"post_created"`, not `"post-created"`); as a key, it may be a reserved word.
+- **Function, const, type and schema names** generated for RPC actions, typed queries, routes and typed channels. Each must be an identifier that isn't a JavaScript reserved word (`:delete`, `:new`, `:import`, `:default`, `:class`, …, strict-mode words such as `:let` and `:static` included), and a type name (an input or result type, `ts_result_type_name`, a channel's `<Event>Payload` type) can't be a predefined TypeScript type name (`string`, `any`, `never`, …). This holds for names you set too (`ts_fields_const_name`, `ts_result_type_name`, `zod_schema_name`, `valibot_schema_name`). An `rpc_action`, `typed_query` or route name can't contain `?` or an underscore before a digit. Names that only contain a reserved word (`:import_users`) are accepted. A route's fetch function is checked only when it is generated (a mutation, or a GET with `returns`, in `typed_controller_mode: :full`, by the DSL verb), so `get :new` without `returns` is fine; if the router mounts such a route with a mutation verb, codegen fails instead ("Typed controller routes get a fetch function from the router's verb whose name is a JavaScript reserved word"). A typed channel event is a key of the generated `<Channel>Events` type and names its payload type, so it must be an identifier too (`"post_created"`, not `"post-created"`); as a key, it may be a reserved word.
 - **Type aliases**: a `map` or `scalar` entry's string `ts_alias`, and a type's `typescript_type_alias/0` (see the `ts_alias` entry below).
+- **Resource type names**: a resource's `type_name`, which every name generated for the resource is built from (`TodoResourceSchema`, `todoFilterFields`, …), must be an identifier (`"TodoItem"`, not `"Todo-Item"`). It is never used bare, so it may be a reserved word.
 
 For example:
 
@@ -219,7 +220,9 @@ rpc_action :list_tasks, :read_with_meta, show_metadata: [:has_more]     # ❌ re
 
 Nested keywords under an aggregate or a calculation that doesn't return a resource or a union are rejected too (`has no fields to load under it`). Under a union, the next level names its members: an unknown member, or a member's field written directly under the union, is `no member :x in the union :content`, and nested keywords under a scalar member are rejected (`the member :note of the union :content … has no fields to load under it`).
 
-An entry that is neither a field name atom nor a `{field, [entries]}` pair (`[comments: :author]`, `["author"]`) fails earlier, when the domain compiles: `invalid list in :allowed_loads option: invalid value for list element at position 0: {:comments, :author} at the top level is not a load path entry`.
+On a generic action, the paths start at the resource the action returns, not the rpc_action's resource. A generic action that returns no records is rejected with `restricts the loads of the records an action returns, but the generic action :summary of MyApp.Report returns no records`: remove the option, or return a resource (or an array of one).
+
+An entry that is neither a field name atom nor a `{field, [entries]}` pair (`[comments: :author]`, `["author"]`) fails earlier, when the domain compiles: `invalid list in :allowed_loads option: invalid value for list element at position 0: {:comments, :author} at the top level is not a load path entry`. So does an empty list (`[comments: []]`): `{:comments, []} at the top level has no entries: write :comments`.
 
 The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
@@ -287,7 +290,7 @@ New projects get this automatically from `mix igniter.install ash_typescript`. S
 
 #### Error: "Unsupported types found — AshTypescript cannot map them to TypeScript"
 
-**Cause:** A type module reachable from your RPC configuration (resource attribute, calculation argument, action input/return, metadata, embedded resource field, tuple element) has no TypeScript mapping. The error lists every offending type with its location. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
+**Cause:** A type module reachable from your RPC configuration (resource attribute, calculation argument, action input/return, metadata, embedded resource field, tuple element, typed controller route argument or return, typed channel publication, or the base type of a `scalar` entry) has no TypeScript mapping. The error lists every offending type with its location. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Declare it in the manifest module's `custom_types` section with its base type (or, on a type you own, implement `typescript_type/0`):
 
@@ -648,6 +651,18 @@ end
 - Union: a typed map with a field per variant (all `allow_nil?: true`)
 - Recursive type: expand it to a fixed depth, or send an untyped `:map` field
 
+#### Error: "Typed controller routes generate the same TypeScript names"
+
+**Cause:** Routes of different typed controllers have the same name. A route's generated names (path helper, fetch function, input and result types, schemas) come from its name, so the routes file would declare them twice. Codegen fails and lists each name with the routes that generate it.
+
+**Solution:** Rename one of the routes.
+
+#### Error: "… declares these names more than once"
+
+**Cause:** A generated file would declare a name twice, and no more specific check names the cause, for example a route named `:execute_typed_controller_request`, whose fetch function is the routes file's own request helper.
+
+**Solution:** Rename what generates the repeated name.
+
 #### Every Request to a Typed Controller Returns 500
 
 **Cause:** The controller is not listed in the manifest module's `typed_controllers:` option, so the manifest has no routes for it. Codegen warns about it ("Found typed controllers or typed channels not listed in the manifest"). With `typed_controller_show_raised_errors: true`, the message reads "typed controller route ... is not in the AshTypescript manifest".
@@ -678,9 +693,9 @@ config :ash_typescript,
 
 #### Multi-Mount Ambiguity Error
 
-**Cause:** A controller action is mounted at multiple paths whose scopes don't have unique `as:` options, so two mounts would get the same helper names. One mount without `as:` is fine (`as:` on all but one).
+**Cause:** A controller action is mounted at multiple paths with the same Phoenix helper name: scopes without unique `as:` options, or two mounts of the route in one scope. One mount without `as:` is fine (`as:` on all but one). PATCH and PUT at the same path (what `resources` mounts) are one mount and never ambiguous.
 
-**Solution:** Give each scope a unique `as:`, or leave it off one of them (that mount keeps the unprefixed names, `authPath`, and the others get prefixed ones, `adminAuthPath`):
+**Solution:** Give each mount its own helper name with `as:` on the route (`get "/all", MyController, :index, as: :all`) or on its scope, or leave it off one scope (that mount keeps the unprefixed names, `authPath`, and the others get prefixed ones, `adminAuthPath`):
 
 ```elixir
 # ❌ Wrong — ambiguous
@@ -822,6 +837,12 @@ end
 **Cause:** Two resources in one typed channel declare the same event name. Reported like the missing-event error above.
 
 **Solution:** Give each event a name that is unique within the channel.
+
+#### Error: "publication … matches 2 publications (actions …) with different `returns`"
+
+**Cause:** Several publications of one resource share the event (`publish :create` and `publish :update` with one `event:`) and have different `returns`. An event has one payload type, and the channel can't tell which publication sent a payload, so the manifest module fails to compile.
+
+**Solution:** Give these publications the same `returns`, or give them different `event:` names and declare each in the channel. See [Compile-Time Verification](../guides/typed-channels.md#compile-time-verification).
 
 #### Error: "Payload type name conflict detected across typed channels."
 

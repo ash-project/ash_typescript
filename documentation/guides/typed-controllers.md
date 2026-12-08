@@ -266,7 +266,7 @@ end
 | type | Ash type | Yes | — | An Ash type that is plain data: `:string`, `:boolean`, `:integer`, an enum, a typed map (`:map` with `fields`, an `Ash.TypedStruct`, a NewType of one), a custom type module, or `{:array, inner}` of those. Resources, embedded resources, unions and recursive types are rejected (see [Response Types](#response-types)). On GET routes and in path params, only scalars (and, in a GET query string, arrays of scalars) are allowed; see [Compile-Time Validation](#compile-time-validation) |
 | `constraints` | keyword | No | `[]` | Type constraints (e.g. `min_length`, `match`, `min`, `max`). Validated against `Ash.Type.constraints/1` at compile time — invalid constraints are compile errors — and enforced at runtime like Ash action arguments |
 | `allow_nil?` | boolean | No | `true` | If `false`, argument is required (unless it has a `default`) and can't be `null`, a default or not |
-| `default` | any | No | — | Value the handler receives when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A sent `null` (or `""` that casts to `nil`) stays `nil`: a 422 when `allow_nil?` is `false`; an argument with a default is optional in the generated TypeScript |
+| `default` | any | No | — | Value the handler receives when the request omits the argument, whatever `allow_nil?`, like a create/update action argument. A literal is cast and constraint-checked at compile time (`default: "25"` on an `:integer` is `25`; an invalid one is a compile error, and so is one that casts to `nil`, like `default: ""` on a string, when `allow_nil?` is `false`); a zero-arity function or `{m, f, a}` is called on each request and its result cast and checked (a result that fails is a 500, logged). A sent `null` (or `""` that casts to `nil`) stays `nil`: a 422 when `allow_nil?` is `false`; an argument with a default is optional in the generated TypeScript |
 
 ## Route Handlers
 
@@ -323,7 +323,7 @@ Handlers **must** return a `%Plug.Conn{}` struct. Returning anything else result
 When a request hits a typed controller route, AshTypescript automatically:
 
 1. **Resolves** param keys to argument names, per source. Query and body keys must be an argument's generated client name (from your `output_field_formatter`); router path params resolve by their segment name (`:user_id`). Keys matching no argument (another casing, an undeclared name, a segment name sent outside the path) are dropped. An argument reached by more than one key or source is rejected with an `ambiguous_param` 422
-2. **Strips** Phoenix internal params (`_format`, `action`, `controller`, params starting with `_`)
+2. **Strips** Phoenix internal params (`_format`, `action`, `controller`, params starting with `_`). An argument named by one of them (its client name, or its raw name, which path segments use) would never be received, so it fails the manifest compile ("has arguments the request handler never receives")
 3. **Extracts** only declared arguments (undeclared params are dropped)
 4. **Validates** required arguments (`allow_nil?: false` and no `default`) — missing args produce 422 errors; an omitted argument with a `default` gets the default, while a sent `null` stays `nil` (a 422 on a non-nilable argument)
 5. **Formats and casts** values. Nested keys are converted per the argument's type, as for RPC action inputs: nested keys must be the client names of their type (`typescript_field_names` mappings included; any other key is an `unknown_input` 422 whose `path` locates it), and untyped maps are passed through as sent. Values are then cast with `Ash.Type.cast_input/3`, and invalid values produce 422 errors
@@ -375,8 +375,10 @@ messages. See [Message Interpolation](error-handling.md#message-interpolation).
 
 **500 Internal Server Error** (handler doesn't return `%Plug.Conn{}`, the
 handler raised, or the controller isn't listed in the manifest module's
-`typed_controllers:` option). With `typed_controller_show_raised_errors: true`
-(otherwise `message` is `"Internal server error"`):
+`typed_controllers:` option). A raised exception is logged as an error with its
+stacktrace (and `crash_reason` metadata). With
+`typed_controller_show_raised_errors: true` (otherwise `message` is
+`"Internal server error"`):
 
 ```json
 {
@@ -392,6 +394,11 @@ handler raised, or the controller isn't listed in the manifest module's
   ]
 }
 ```
+
+An exception whose `Plug.Exception.status/1` is below 500 (one with a
+`plug_status: 404` field, like `Ecto.NoResultsError`) answers that status
+instead, with its message and a `type` named after the status (`"not_found"`),
+whatever `typed_controller_show_raised_errors`. It is logged at debug level.
 
 ## Generated TypeScript
 
@@ -430,15 +437,20 @@ export function searchPath(query: { q: string; page?: number | null | undefined;
   const searchParams = new URLSearchParams();
   searchParams.set("q", String(query.q));
   if (query?.page !== undefined && query?.page !== null) searchParams.set("page", String(query.page));
-  if (query?.tags !== undefined && query?.tags !== null) query.tags.forEach((v) => searchParams.append("tags[]", String(v)));
+  if (query?.tags !== undefined && query?.tags !== null) { if (query.tags.length === 0) searchParams.set("tags", ""); else query.tags.forEach((v) => searchParams.append("tags[]", String(v))); }
   const qs = searchParams.toString();
   return qs ? `${base}?${qs}` : base;
 }
 ```
 
 Array arguments are serialized as repeated `name[]=` pairs so `Plug.Conn.Query`
-rebuilds them as a list. Optional arguments are omitted when `undefined` *or*
-`null`, so an explicit `null` never reaches the server as the string `"null"`.
+rebuilds them as a list, and an empty array as a bare `name=`, which the request
+handler reads as `[]` for an array argument (its constraints still apply).
+Optional arguments are omitted when `undefined` *or* `null`, so an explicit
+`null` never reaches the server as the string `"null"`. An omitted argument gets
+its `default`, so a nilable argument with a default takes no `null` in a GET
+query type (it couldn't be told from omitted); send it in the body of a
+mutation route to set it to `nil`.
 
 ### Mutation Routes — Typed Fetch Functions
 
@@ -493,7 +505,24 @@ end
 Generated TypeScript (default `:object` style):
 ```typescript
 export function settingsPath(path: { orgSlug: string }): string {
-  return `/organizations/${encodeURIComponent(path.orgSlug)}/settings`;
+  return `/organizations/${pathSegment("orgSlug", path.orgSlug)}/settings`;
+}
+```
+
+Each path param is encoded with `encodeURIComponent`, so a `/` in a value stays inside its segment. A param that is a whole segment (and each segment of a glob) goes through the generated `pathSegment`, which also throws a `TypeError` for `""`, `"."` and `".."`: no encoding can keep those from changing the request path, since URL parsing removes dot segments (`%2E` and `%2E%2E` too) and Plug drops empty ones. `settingsPath({orgSlug: ".."})` would otherwise request `/settings`; it throws instead, and a fetch function given such a value rejects without sending a request. A param after a prefix in its segment (`/files/v:version`) can't form such a segment, so it is only encoded.
+
+A glob segment (`get "/files/*path", …`) takes the rest of the path as a list of segments, so its argument must be `{:array, :string}` (codegen fails otherwise). The helper takes the segments, encodes each and joins them with `/`:
+
+```elixir
+get :file do
+  argument :path, {:array, :string}, allow_nil?: false
+  run fn conn, %{path: segments} -> render(conn, "file.html", segments: segments) end
+end
+```
+
+```typescript
+export function filePath(path: { path: Array<string> }): string {
+  return `/files/${path.path.map((segment) => pathSegment("path", segment)).join("/")}`;
 }
 ```
 
@@ -521,7 +550,7 @@ export function membersPath(
   path: { orgSlug: string },
   query?: { role?: string | null | undefined; page?: number | null | undefined }
 ): string {
-  const base = `/organizations/${encodeURIComponent(path.orgSlug)}/members`;
+  const base = `/organizations/${pathSegment("orgSlug", path.orgSlug)}/members`;
   const searchParams = new URLSearchParams();
   if (query?.role !== undefined && query?.role !== null) searchParams.set("role", String(query.role));
   if (query?.page !== undefined && query?.page !== null) searchParams.set("page", String(query.page));
@@ -561,7 +590,7 @@ export async function updateProvider(
   config?: TypedControllerConfig,
 ): Promise<Response> {
   return executeTypedControllerRequest(
-    `/auth/providers/${encodeURIComponent(path.provider)}`, "PATCH", "updateProvider",
+    `/auth/providers/${pathSegment("provider", path.provider)}`, "PATCH", "updateProvider",
     JSON.stringify(input), config,
   );
 }
@@ -632,7 +661,7 @@ if (response.ok) {
 | `:map`, `:keyword`, `:tuple`, `:struct` **with** `fields` constraints | Object type with exactly those fields (`allow_nil?` fields become `T \| null`) |
 | `:map` **without** `fields` constraints (`:keyword` and `:tuple` always need `fields`) | `Record<string, any>` (or your `untyped_map_type`) |
 | `:struct` **without** `fields` constraints (or with `fields: []`, unless `instance_of` is an Ash type) | Rejected when the manifest compiles (use an `Ash.TypedStruct`, `fields` constraints or a plain `:map`) |
-| `{:array, inner}` | `Array<inner>` |
+| `{:array, inner}` | `Array<inner>` (`Array<inner \| null>` with `nil_items?: true`, and for arguments with `remove_nil_items?: true`) |
 | `Ash.Type.NewType` of any of the above | Expanded inline, or its alias when it has one (see [Naming the Type](../advanced/custom-types.md#naming-the-type)) |
 | A map-like custom type with declared fields | Its exported alias (`Money`, see [Custom Types](../advanced/custom-types.md#generated-typescript)) |
 | A scalar custom type | Its TypeScript type, or its alias when it has one (`ULID`, a `ts_alias`) |
@@ -679,9 +708,10 @@ end
 ```
 
 Field names inside `fields` constraints must be representable in TypeScript, since
-the body is sent as-is: names with a `?` or an underscore before a digit
-(`is_active?`, `line_1`), or that aren't valid identifiers (`:"foo-bar"`), are
-rejected. Rename them (`is_active`, `line1`), or move the fields into an
+the generated types and the request use each field's client name (made by the
+`output_field_formatter`), which the request handler converts back to the field
+name: names with a `?` or an underscore before a digit (`is_active?`, `line_1`),
+or that aren't valid identifiers (`:"foo-bar"`), are rejected. Rename them (`is_active`, `line1`), or move the fields into an
 `Ash.Type.NewType` whose `typescript_field_names/0` maps them (see
 [Map Type Field Mapping](../advanced/field-name-mapping.md#map-type-field-mapping)).
 The same applies to fields inside argument types.
@@ -768,7 +798,7 @@ export function appAuthPath(): string { return "/app/auth"; }
 export async function appLogin(input: AppLoginInput, config?: TypedControllerConfig): Promise<Response> { ... }
 ```
 
-If a route is mounted at multiple paths without unique `as:` options (`as:` on all of them, or on all but one), codegen fails with an error that says to add them. A mount without `as:` gets the unprefixed names (`loginPath`, next to `adminLoginPath`).
+If a route is mounted at multiple paths with the same Phoenix helper name (scopes without unique `as:` options, or two mounts in one scope), codegen fails with an error that says to give each mount its own `as:`, on the route or its scope. A mount without `as:` gets the unprefixed names (`loginPath`, next to `adminLoginPath`). Router entries at one path that differ only in verb, such as the PATCH and PUT that `resources … only: [:update]` mounts, are one mount: the helper uses the route's DSL verb.
 
 ## Base Path
 
@@ -900,7 +930,7 @@ Generated TypeScript includes `@see` tags in the JSDoc comments:
 ```typescript
 /**
  * POST /auth/login
- * @see auth
+ * @see authPath
  * @see logout
  */
 export async function login(input: LoginInput, config?: TypedControllerConfig): Promise<Response> {
@@ -908,7 +938,7 @@ export async function login(input: LoginInput, config?: TypedControllerConfig): 
 }
 ```
 
-The `@see` tags reference route names using their formatted output names (camelCase by default).
+Each `@see` tag names the referenced route's generated function: its fetch function, or its path helper when it has none (`:auth` here is a GET page, so `authPath`).
 
 ## Lifecycle Hooks
 
@@ -1078,7 +1108,7 @@ config :ash_typescript,
   typed_controller_show_raised_errors: true
 ```
 
-When enabled, 500 responses include the real exception message (or the inspected handler return value) instead of the generic one. **Do not enable in production.** Unexpected handler return values are always logged server-side regardless of this setting.
+When enabled, 500 responses include the real exception message (or the inspected handler return value) instead of the generic one. **Do not enable in production.** Raised exceptions (with their stacktraces) and unexpected handler return values are always logged server-side regardless of this setting.
 
 ## Configuration Reference
 
@@ -1121,7 +1151,7 @@ Controls how path parameters are represented in all generated TypeScript functio
   A path param whose client name is a JavaScript reserved word can't be a parameter name, so it's bound as the name plus `Param` (`/items/:new`):
   ```typescript
   export function showItemPath(newParam: string): string {
-    return `/items/${encodeURIComponent(newParam)}`;
+    return `/items/${pathSegment("new", newParam)}`;
   }
   ```
   Positional parameter names aren't part of the API, so callers don't change. Under `:object` the key stays `path: { new: string }`.
@@ -1130,11 +1160,12 @@ Controls how path parameters are represented in all generated TypeScript functio
 
 AshTypescript validates typed controllers at compile time:
 
-- **Unique route names** — no duplicates within a module
+- **Unique route names** — no duplicates within a module (across controllers: see the codegen checks below)
+- **No `:action` or `:call` routes** — the generated controller defines a function per route, and those would replace Phoenix's own dispatch, so every request would run that route ("Routes named :action: …")
 - **Handlers present** — every route must have a `run` handler
 - **Valid argument and `returns` types** — all types must be valid Ash types, and their constraints must be valid for the type
 - **Plain-data arguments and `returns`** — no resources, embedded resources, unions or recursive types, at any depth (checked when the manifest module compiles, which raises)
-- **Valid names for TypeScript** — checked when the manifest module compiles, with every other generated name, using the manifest's formatter. Route names can't contain `?` or an underscore before a digit, and every name generated for a route (fetch function, path helper, input and result types, schemas, a `zod_schema_name` or `valibot_schema_name` you set included) must be a valid identifier that isn't a JavaScript reserved word, and the input and result type names can't be a predefined TypeScript type name (`string`, `any`, …). So a route's function name (the route name under the output formatter) can't be a reserved word (`:delete`, `:new`, `:import`, … whatever the method or mode; `:delete_item` is fine), nor can a `zod_schema_name "class"`. Argument names and the field names inside `returns` and argument types (`fields` constraints, at any depth) must be valid identifiers once formatted, without `?` or an underscore before a digit. A failure raises "Invalid generated names found." with a line per problem:
+- **Valid names for TypeScript** — checked when the manifest module compiles, with every other generated name, using the manifest's formatter. Route names can't contain `?` or an underscore before a digit, and every name generated for a route (fetch function, path helper, input and result types, schemas, a `zod_schema_name` or `valibot_schema_name` you set included) must be a valid identifier that isn't a JavaScript reserved word, and the input and result type names can't be a predefined TypeScript type name (`string`, `any`, …). So a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode) can't be named by a reserved word under the output formatter (`:delete`, `:new`, `:import`, …; `:delete_item` is fine), nor can a `zod_schema_name "class"`. A GET without `returns`, or any route under `typed_controller_mode: :paths_only`, only gets a path helper, so `get :new` (the usual "new" page) is fine. The check goes by the DSL verb: give a route the verb the router mounts it with (codegen warns when they differ). When the router's verb gives a route a fetch function its DSL verb doesn't (`get :delete` mounted with `delete`), codegen fails with "Typed controller routes get a fetch function from the router's verb whose name is a JavaScript reserved word" if that name is reserved. Argument names and the field names inside `returns` and argument types (`fields` constraints, at any depth) must be valid identifiers once formatted, without `?` or an underscore before a digit. A failure raises "Invalid generated names found." with a line per problem:
 
   ```
     Route :delete of MyApp.Session:
@@ -1153,9 +1184,11 @@ verifier error: like all verifier errors, it is reported as a warning when the
 module compiles (so `mix compile --warnings-as-errors` fails), and
 `mix ash_typescript.codegen` fails with the same error instead of generating code.
 
-Path parameters are also validated at codegen time:
+Routes and path parameters are also validated at codegen time:
 
+- **Unique generated names across controllers** — a route's names (path helper, fetch function, input and result types, schemas) come from its name, so two controllers with a `get :index` would both declare `indexPath`. Codegen fails, listing each clashing name and the routes that generate it ("Typed controller routes generate the same TypeScript names: - indexPath: MyApp.Admin :index, MyApp.Public :index"); rename one of the routes
 - Every `:param` in the router path must have a matching DSL argument
+- **Glob arguments are string arrays** — the argument of a glob segment (`*path`) must be `{:array, :string}` ("Route :file has the glob segment *path in its path…")
 - **URL arguments are scalars** — arguments sent in the URL are written with `String(...)`, so they must be scalar types. That means a route's path params, and every argument of a GET route (its query string). A GET query argument may also be an array of scalars (sent as `name[]=` pairs). A map, struct, keyword, tuple, union or resource argument there fails codegen ("Route :search sends the arguments :range in its URL…"). Use a scalar, or make the route a POST, PATCH, PUT or DELETE so the argument goes in the JSON body.
 - **Always-present path params** must have `allow_nil?: false` — if a path parameter exists at every mount of a route, it is always provided by the router and can never be nil
 - **Sometimes-present path params** must have `allow_nil?: true` — if a route is mounted at multiple paths and a parameter only appears at some mounts, it will be nil at the others

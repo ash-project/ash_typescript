@@ -71,11 +71,11 @@ end
 // (a get-style action gives the record type)
 export type DashboardTodo = Array<InferResult<TodoResourceSchema, ["id", "title", "priority", { user: ["name"] }]>>;
 
-// (satisfies the fields type of an rpc_action that exposes the same action,
-// e.g. ListTodosFields, when one exists; otherwise there is no satisfies clause)
+// (checked against the resource's own field selection, with filters and sorts
+// allowed, not against an rpc_action's Fields type, which may restrict loads)
 export const dashboardTodoFields = [
   "id", "title", "priority", { user: ["name"] }
-] satisfies ListTodosFields;
+] satisfies UnifiedFieldSelection<TodoResourceSchema>[];
 ```
 
 ## Complete Inertia Example
@@ -278,7 +278,7 @@ The fields constant writes the options in the client's form, so the result type
 infers them (a `page` option makes the relationship a page, as in an RPC call):
 
 ```typescript
-export const todosWithRecentComments = ["id", { comments: { filter: { authorName: { in: ["Ann", "Bob"] } }, sort: ["insertedAt"], limit: 3, fields: ["id", "content"] } }] satisfies ListTodosFields;
+export const todosWithRecentComments = ["id", { comments: { filter: { authorName: { in: ["Ann", "Bob"] } }, sort: ["insertedAt"], limit: 3, fields: ["id", "content"] } }] satisfies UnifiedFieldSelection<TodoResourceSchema>[];
 ```
 
 Atoms are the Elixir names. Strings are client names, as a client sends them
@@ -304,10 +304,12 @@ it (`filter: [title: [eq: "x"], completed: false]` becomes
 `{ and: [{ title: { eq: "x" } }, { completed: { eq: false } }] }`), operators may
 be a keyword list, and a tuple field's value may be an Elixir tuple of its
 elements (`coordinates: %{eq: {1.5, 2.5}}` becomes
-`{ latitude: 1.5, longitude: 2.5 }`). Calculation arguments in a filter
-(`input`) and a keyword field's value given as a keyword list
-(`options: %{eq: [priority: 1]}`; write it as a map) have no form in the
-generated filter types, and codegen raises.
+`{ latitude: 1.5, longitude: 2.5 }`), and a calculation's arguments go under
+`input`, keyed by internal or client names
+(`filtered_data: %{eq: "x", input: %{user_id: nil}}` becomes
+`filteredData: { eq: "x", input: { userId: null } }`). A keyword field's value
+given as a keyword list (`options: %{eq: [priority: 1]}`; write it as a map) has
+no form in the generated filter types, and codegen raises.
 
 ## Passing Arguments
 
@@ -358,8 +360,17 @@ end
 ## Pagination
 
 Use maps (not keyword lists) for pagination. With `:page`, `data` is a page map
-(`results`, `hasMore`, …) rather than a list, while the generated result type
-stays the plain array of records:
+(`results`, `hasMore`, …) rather than a list. The generated result type follows
+the read's pagination:
+
+- **Required pagination** (`required?: true`): `data` is always a page, and the
+  result type is the page (offset, keyset, or either when the read supports
+  both; its `type` field tells them apart).
+- **Optional pagination**: the result type stays the plain array of records,
+  which is what you get without `:page`. The page type is exported next to it
+  as `<Name>PageResult`, the result type name without a trailing `Result`
+  (`TodoListResult` → `TodoListPageResult`); use it for the `data` of a call
+  with `:page`.
 
 ```elixir
 def index(conn, params) do
