@@ -176,7 +176,8 @@ defmodule AshTypescript.Rpc do
       ],
       read_action: [
         type: :atom,
-        doc: "The read action to use for update and destroy operations when finding records",
+        doc:
+          "The read action to use for update and destroy operations when finding records. It must be an existing `public?` read action of the resource, and is only accepted on update and destroy actions, both checked when the manifest compiles.",
         required: false
       ],
       show_metadata: [
@@ -229,12 +230,12 @@ defmodule AshTypescript.Rpc do
       allowed_loads: [
         type: {:list, {:custom, __MODULE__, :validate_load_entry, []}},
         doc:
-          "Restricts loadable fields to only those specified. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `denied_loads`."
+          "Restricts loadable fields to only those specified. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `denied_loads`. On a generic action, the paths start at the resource it returns; one returning no records takes neither option."
       ],
       denied_loads: [
         type: {:list, {:custom, __MODULE__, :validate_load_entry, []}},
         doc:
-          "Denies loading of the specified fields. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `allowed_loads`."
+          "Denies loading of the specified fields. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `allowed_loads`. On a generic action, the paths start at the resource it returns; one returning no records takes neither option."
       ]
     ],
     args: [:name, :action]
@@ -312,13 +313,21 @@ defmodule AshTypescript.Rpc do
 
   @doc false
   # The entry type of `allowed_loads` / `denied_loads`: a field name (atom) or
-  # a `{field, list}` pair, at every level. Whether each name is a loadable
-  # field is checked later, against the manifest (`AshTypescript.Manifest.LoadPaths`).
+  # a `{field, list}` pair with entries, at every level. An empty list is
+  # rejected: ash_rpc reads `{:deny, [x: []]}` as denying nothing and
+  # `{:allow, [x: []]}` as forbidding `x`, and raises on both. Whether each
+  # name is a loadable field is checked later, against the manifest
+  # (`AshTypescript.Manifest.LoadPaths`).
   @spec validate_load_entry(term()) :: {:ok, term()} | {:error, String.t()}
   def validate_load_entry(entry) do
     case malformed_load_entry([entry], []) do
       nil ->
         {:ok, entry}
+
+      {:empty, field, path} ->
+        {:error,
+         "#{inspect({field, []})} #{load_entry_place(path)} has no entries: " <>
+           "write #{inspect(field)}"}
 
       {malformed, path} ->
         {:error,
@@ -331,6 +340,9 @@ defmodule AshTypescript.Rpc do
     Enum.find_value(loads, fn
       field when is_atom(field) ->
         nil
+
+      {field, []} when is_atom(field) ->
+        {:empty, field, path}
 
       {field, nested} when is_atom(field) and is_list(nested) ->
         malformed_load_entry(nested, path ++ [field])

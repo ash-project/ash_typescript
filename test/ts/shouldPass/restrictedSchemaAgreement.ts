@@ -30,6 +30,7 @@ import {
   listTodosDenyUnionMember,
   listTodosDenyUser,
   listUsersDenyMappedCalc,
+  searchTodosDenyUser,
 } from "../generated";
 
 export const allowEmbedded = await listTodosAllowEmbedded({
@@ -152,6 +153,11 @@ export const denyUnionMember = await listTodosDenyUnionMember({
 });
 
 export const denyUser = await listTodosDenyUser({
+  fields: ["id", { comments: ["id"] }],
+});
+
+export const searchDenyUser = await searchTodosDenyUser({
+  input: { query: "q" },
   fields: ["id", { comments: ["id"] }],
 });
 

@@ -24,7 +24,10 @@ end
 
 defmodule AshTypescript.Rpc.VerifyRpcOptionsTest.Item do
   @moduledoc false
-  use Ash.Resource, domain: nil, extensions: [AshTypescript.Resource]
+  use Ash.Resource,
+    domain: nil,
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [AshTypescript.Resource]
 
   typescript do
     type_name "VerifyOptionsItem"
@@ -36,6 +39,10 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest.Item do
     attribute :source_id, :uuid, public?: true
   end
 
+  calculations do
+    calculate :label, :string, expr(name), public?: true
+  end
+
   actions do
     defaults [:read]
   end
@@ -43,7 +50,10 @@ end
 
 defmodule AshTypescript.Rpc.VerifyRpcOptionsTest.Source do
   @moduledoc false
-  use Ash.Resource, domain: nil, extensions: [AshTypescript.Resource]
+  use Ash.Resource,
+    domain: nil,
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [AshTypescript.Resource]
 
   typescript do
     type_name "VerifyOptionsSource"
@@ -76,6 +86,19 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest.Source do
       metadata :total_count, :integer
       metadata :cache_status, :string
     end
+
+    action :pick_item, :struct do
+      constraints instance_of: AshTypescript.Rpc.VerifyRpcOptionsTest.Item
+      run fn _input, _ctx -> {:ok, nil} end
+    end
+
+    action :summary, :string do
+      run fn _input, _ctx -> {:ok, ""} end
+    end
+
+    update :rename do
+      accept [:name]
+    end
   end
 end
 
@@ -87,9 +110,13 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest do
   """
   use ExUnit.Case, async: false
 
-  alias AshTypescript.Rpc.VerifyRpcOptionsTest.{Item, Source}
+  # Used by the domains defined inside the tests, which Spark expands later, so
+  # the compiler never sees the use.
+  alias AshTypescript.Rpc.VerifyRpcOptionsTest.{Item, Source}, warn: false
 
   describe "show_metadata validation" do
+    # Checked before ash_rpc decorates the manifest, whose own check would
+    # name the option by its wire name (`exposed_metadata_fields`).
     test "rejects metadata fields the action does not define" do
       {domain, stderr} =
         define_quietly(fn ->
@@ -112,8 +139,12 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest do
 
       refute stderr =~ "Exception while verifying"
 
-      assert {:error, message} = silent_verify_for_domains([domain])
+      error =
+        assert_raise Spark.Error.DslError, fn -> silent_verify_for_domains([domain]) end
+
+      message = Exception.message(error)
       assert message =~ "show_metadata contains unknown metadata fields"
+      refute message =~ "exposed_metadata_fields"
       assert message =~ ":has_more"
       assert message =~ "list_with_meta"
     end
@@ -272,6 +303,31 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest do
       assert Exception.message(error) =~ ~s("name" under items is not a load path entry)
     end
 
+    test "rejects an empty nested tree, suggesting the bare field" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule EmptyNestedLoadsDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :list_empty_nested, :read, denied_loads: [settings: [items: []]]
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end
+
+      assert Exception.message(error) =~ "denied_loads"
+
+      assert Exception.message(error) =~
+               "{:items, []} under settings has no entries: write :items"
+    end
+
     test "rejects unknown fields nested under an embedded attribute" do
       {domain, stderr} =
         define_quietly(fn ->
@@ -310,8 +366,8 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest do
                   allowed_loads: [
                     :display_name,
                     :items_count,
-                    settings: [:display_theme],
-                    items: []
+                    :items,
+                    settings: [:display_theme]
                   ]
               end
             end
@@ -324,6 +380,219 @@ defmodule AshTypescript.Rpc.VerifyRpcOptionsTest do
         end)
 
       refute stderr =~ "Exception while verifying"
+
+      assert :ok = silent_verify_for_domains([domain])
+    end
+
+    test "on a generic action, checks the paths against the resource it returns" do
+      {domain, stderr} =
+        define_quietly(fn ->
+          defmodule ReturnedResourceLoadsDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :pick_item_label, :pick_item, allowed_loads: [:label]
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      refute stderr =~ "Exception while verifying"
+
+      assert :ok = silent_verify_for_domains([domain])
+    end
+
+    test "on a generic action, rejects paths only its own resource has" do
+      {domain, stderr} =
+        define_quietly(fn ->
+          defmodule ActionResourceLoadsDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :pick_item_items, :pick_item, denied_loads: [:items]
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      refute stderr =~ "Exception while verifying"
+
+      assert {:error, message} = silent_verify_for_domains([domain])
+      assert message =~ "RPC action pick_item_items: denied_loads contains invalid load paths"
+
+      assert message =~
+               "  - items (no loadable public field :items on AshTypescript.Rpc.VerifyRpcOptionsTest.Item)"
+    end
+
+    test "rejects them on a generic action that returns no records" do
+      {domain, stderr} =
+        define_quietly(fn ->
+          defmodule NoRecordsLoadsDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :summary_no_items, :summary, denied_loads: [:items]
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      refute stderr =~ "Exception while verifying"
+
+      assert {:error, message} = silent_verify_for_domains([domain])
+
+      assert message =~
+               "RPC action summary_no_items: denied_loads restricts the loads of the records " <>
+                 "an action returns, but the generic action :summary of " <>
+                 "AshTypescript.Rpc.VerifyRpcOptionsTest.Source returns no records.\n\n" <>
+                 "Remove denied_loads, or return a resource (or an array of one) from the action."
+    end
+  end
+
+  describe "read_action" do
+    test "rejects one naming no action" do
+      {domain, _stderr} =
+        define_quietly(fn ->
+          defmodule MissingReadActionDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :rename_missing_read, :rename, read_action: :nope
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      assert {:error, message} = silent_verify_for_domains([domain])
+
+      assert message =~
+               "RPC action rename_missing_read references read_action nope, which does not " <>
+                 "exist on resource AshTypescript.Rpc.VerifyRpcOptionsTest.Source"
+    end
+
+    test "rejects one naming an action that isn't a read" do
+      {domain, _stderr} =
+        define_quietly(fn ->
+          defmodule NonReadReadActionDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :rename_non_read, :rename, read_action: :rename
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      assert {:error, message} = silent_verify_for_domains([domain])
+
+      assert message =~
+               "RPC action rename_non_read references read_action rename on " <>
+                 "AshTypescript.Rpc.VerifyRpcOptionsTest.Source, which is an update action. " <>
+                 "A read_action must be a read action."
+    end
+
+    test "rejects one on a read rpc_action, where it does nothing" do
+      {domain, _stderr} =
+        define_quietly(fn ->
+          defmodule ReadActionOnReadDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :list_with_read_action, :read, read_action: :read_with_meta
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      assert {:error, message} = silent_verify_for_domains([domain])
+
+      assert message =~
+               "RPC action list_with_read_action sets read_action, but its action read on " <>
+                 "AshTypescript.Rpc.VerifyRpcOptionsTest.Source is a read action. " <>
+                 "read_action only applies to update and destroy actions: remove it."
+    end
+
+    test "rejects one on a generic rpc_action, where it does nothing" do
+      {domain, _stderr} =
+        define_quietly(fn ->
+          defmodule ReadActionOnGenericDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :summary_with_read_action, :summary, read_action: :read_with_meta
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
+
+      assert {:error, message} = silent_verify_for_domains([domain])
+
+      assert message =~
+               "RPC action summary_with_read_action sets read_action, but its action summary on " <>
+                 "AshTypescript.Rpc.VerifyRpcOptionsTest.Source is a generic action. " <>
+                 "read_action only applies to update and destroy actions: remove it."
+    end
+
+    test "accepts a public read action" do
+      {domain, _stderr} =
+        define_quietly(fn ->
+          defmodule GoodReadActionDomain do
+            use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+            typescript_rpc do
+              resource Source do
+                rpc_action :rename_with_read, :rename, read_action: :read_with_meta
+              end
+            end
+
+            resources do
+              resource Source
+              resource Item
+            end
+          end
+        end)
 
       assert :ok = silent_verify_for_domains([domain])
     end

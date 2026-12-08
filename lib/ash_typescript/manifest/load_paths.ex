@@ -18,6 +18,9 @@ defmodule AshTypescript.Manifest.LoadPaths do
   # an `Ash.Type.Union`, or an array of one, also behind a NewType), or a leaf:
   # any other aggregate or calculation, with nothing under it.
   #
+  # Load paths start at `selection_root_resource/3`: the rpc_action's resource,
+  # or for a generic action the resource it returns.
+  #
   # The level under a union names its members, as client field selection does
   # (`content: [text: [:display_text]]`): a member holding a resource (or an
   # array of one) descends into it, and a scalar member has nothing under it.
@@ -120,6 +123,27 @@ defmodule AshTypescript.Manifest.LoadPaths do
        do: module
 
   defp resource_module(%Manifest.Type{}), do: nil
+
+  @doc """
+  The resource a field selection of `action` (a manifest action of `resource`)
+  starts from, and so the one its load restrictions apply to, as ash_rpc
+  applies them: `resource` itself, or for a generic action the resource it
+  returns (or an array of). `:none` for a generic action returning no records.
+  """
+  @spec selection_root_resource(Manifest.type_lookup(), module(), Manifest.Action.t()) ::
+          {:ok, module()} | :none
+  def selection_root_resource(type_lookup, _resource, %Manifest.Action{type: :action} = action) do
+    classification =
+      AshRpc.Manifest.Custom.action_return_classification(action) ||
+        AshRpc.Introspection.compute_return_classification(action, type_lookup)
+
+    case classification do
+      {:ok, kind, returned} when kind in [:resource, :array_of_resource] -> {:ok, returned}
+      _ -> :none
+    end
+  end
+
+  def selection_root_resource(_type_lookup, resource, _action), do: {:ok, resource}
 
   @doc """
   Walks `loads` (atoms and `{field, nested}` entries) from `resource` and

@@ -62,6 +62,115 @@ defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest.RDomain do
   end
 end
 
+# A generic action of one resource returning records of another (an editor
+# only on GArticle), for restrictions over the returned resource.
+defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest.GAuthor do
+  @moduledoc false
+  use Ash.Resource,
+    domain: AshTypescript.Rpc.RestrictedSchemaCodegenTest.GDomain,
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [AshTypescript.Resource]
+
+  typescript do
+    type_name "RestrictedGAuthor"
+  end
+
+  attributes do
+    uuid_primary_key :id
+    attribute :name, :string, public?: true
+  end
+
+  actions do
+    defaults [:read]
+  end
+end
+
+defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest.GArticle do
+  @moduledoc false
+  use Ash.Resource,
+    domain: AshTypescript.Rpc.RestrictedSchemaCodegenTest.GDomain,
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [AshTypescript.Resource]
+
+  typescript do
+    type_name "RestrictedGArticle"
+  end
+
+  attributes do
+    uuid_primary_key :id
+    attribute :headline, :string, public?: true
+  end
+
+  relationships do
+    belongs_to :author, AshTypescript.Rpc.RestrictedSchemaCodegenTest.GAuthor, public?: true
+    belongs_to :editor, AshTypescript.Rpc.RestrictedSchemaCodegenTest.GAuthor, public?: true
+  end
+
+  actions do
+    defaults [:read]
+  end
+end
+
+defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest.GPost do
+  @moduledoc false
+  use Ash.Resource,
+    domain: AshTypescript.Rpc.RestrictedSchemaCodegenTest.GDomain,
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [AshTypescript.Resource]
+
+  typescript do
+    type_name "RestrictedGPost"
+  end
+
+  attributes do
+    uuid_primary_key :id
+  end
+
+  actions do
+    defaults [:read]
+
+    action :pick, :struct do
+      constraints instance_of: AshTypescript.Rpc.RestrictedSchemaCodegenTest.GArticle
+
+      run fn _input, _ctx ->
+        {:ok,
+         %AshTypescript.Rpc.RestrictedSchemaCodegenTest.GArticle{
+           id: Ash.UUID.generate(),
+           headline: "h"
+         }}
+      end
+    end
+  end
+end
+
+defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest.GDomain do
+  @moduledoc false
+  use Ash.Domain,
+    otp_app: :ash_typescript,
+    extensions: [AshTypescript.Rpc],
+    validate_config_inclusion?: false
+
+  typescript_rpc do
+    resource AshTypescript.Rpc.RestrictedSchemaCodegenTest.GAuthor do
+      rpc_action :list_g_authors, :read
+    end
+
+    resource AshTypescript.Rpc.RestrictedSchemaCodegenTest.GArticle do
+      rpc_action :list_g_articles, :read
+    end
+
+    resource AshTypescript.Rpc.RestrictedSchemaCodegenTest.GPost do
+      rpc_action :pick_g_article_editor_only, :pick, allowed_loads: [:editor]
+    end
+  end
+
+  resources do
+    resource AshTypescript.Rpc.RestrictedSchemaCodegenTest.GAuthor
+    resource AshTypescript.Rpc.RestrictedSchemaCodegenTest.GArticle
+    resource AshTypescript.Rpc.RestrictedSchemaCodegenTest.GPost
+  end
+end
+
 defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest do
   use ExUnit.Case
 
@@ -315,6 +424,44 @@ defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest do
 
     test "no restricted schema uses __members", %{generated: generated} do
       refute generated =~ "__members"
+    end
+  end
+
+  describe "a generic action returning records" do
+    test "of its own resource uses the restricted schema", %{generated: generated} do
+      # rpc_action :search_todos_deny_user, :search, denied_loads: [:user]
+      assert generated =~
+               "type SearchTodosDenyUserSchema = Omit<TodoResourceSchema, '__primitiveFields' | 'user'> & {\n"
+
+      assert generated =~
+               "export type SearchTodosDenyUserFields = UnifiedFieldSelection<SearchTodosDenyUserSchema>[];\n"
+
+      assert generated =~
+               "> = Array<InferResult<SearchTodosDenyUserSchema, Fields>>;"
+    end
+
+    test "of another resource restricts the returned resource" do
+      alias AshTypescript.Test.{CodegenTestHelper, InlineManifest}
+
+      manifest =
+        InlineManifest.build!(domains: [AshTypescript.Rpc.RestrictedSchemaCodegenTest.GDomain])
+
+      {:ok, generated} =
+        CodegenTestHelper.generate_all_content(:restricted_generic_action_app,
+          manifest: manifest
+        )
+
+      assert generated =~
+               "type PickGArticleEditorOnlySchema = Omit<RestrictedGArticleResourceSchema, " <>
+                 "'__primitiveFields' | 'author' | 'editor'> & {\n"
+
+      assert generated =~
+               ~s(  editor: { __type: "Relationship"; __resource: RestrictedGAuthorAttributesOnlySchema | null; };\n)
+
+      assert generated =~
+               "export type PickGArticleEditorOnlyFields = UnifiedFieldSelection<PickGArticleEditorOnlySchema>[];\n"
+
+      assert generated =~ "> = InferResult<PickGArticleEditorOnlySchema, Fields>;"
     end
   end
 
@@ -580,7 +727,7 @@ defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest do
 
     typescript_rpc do
       resource AshTypescript.Test.Todo do
-        rpc_action :step_unexposed_relationship, :read, denied_loads: [not_exposed_items: []]
+        rpc_action :step_unexposed_relationship, :read, denied_loads: [:not_exposed_items]
         rpc_action :step_resource_calculation, :read, denied_loads: [self: [:user]]
         rpc_action :step_flat_union_aggregate, :read, allowed_loads: [:first_comment_author_info]
         rpc_action :step_flat_resource_calculation, :read, allowed_loads: [:self]

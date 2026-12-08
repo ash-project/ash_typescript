@@ -15,6 +15,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
   import AshTypescript.Codegen
 
   alias AshTypescript.Codegen.ClientNames
+  alias AshTypescript.Manifest.LoadPaths
   alias AshTypescript.Rpc.Codegen.FunctionNames
   alias AshTypescript.Rpc.Codegen.Helpers.{ActionIntrospection, EntrypointOptions}
   alias AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes
@@ -47,9 +48,16 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
     fields_type_name = FunctionNames.fields_type(rpc_action_name)
     metadata_type_name = FunctionNames.metadata_type(rpc_action_name)
 
-    # Get restricted schema if load restrictions are configured
+    # The restricted schema, over the resource the records are of (a generic
+    # action's returned resource), when the rpc_action restricts loads.
     {schema_def, schema_ref} =
-      RestrictedSchema.get_schema_and_reference(resource, rpc_action, resource_lookup)
+      case LoadPaths.selection_root_resource(AshTypescript.type_lookup(), resource, action) do
+        {:ok, root} ->
+          RestrictedSchema.get_schema_and_reference(root, rpc_action, resource_lookup)
+
+        :none ->
+          {nil, nil}
+      end
 
     entrypoint = EntrypointOptions.entrypoint!(rpc_action)
     is_get_action = EntrypointOptions.get?(entrypoint, action)
@@ -183,26 +191,17 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
 
       {:action, _} ->
         case ActionIntrospection.action_returns_field_selectable_type?(action) do
-          {:ok, type, value} when type in [:resource, :array_of_resource] ->
-            target_resource_name = build_resource_type_name(value)
+          {:ok, type, _resource} when type in [:resource, :array_of_resource] ->
+            # schema_ref is the returned resource's schema, or its restricted one.
+            result_type = "InferResult<#{schema_ref}, Fields>"
 
-            if type == :array_of_resource do
-              """
-              export type #{fields_type_name} = #{unified_field_selection_ref("#{target_resource_name}ResourceSchema", rpc_action)}[];
+            prepend_schema_def.("""
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
 
-              export type #{infer_result_type_name}<
-                Fields extends #{fields_type_name} | undefined,
-              > = Array<InferResult<#{target_resource_name}ResourceSchema, Fields>>;
-              """
-            else
-              """
-              export type #{fields_type_name} = #{unified_field_selection_ref("#{target_resource_name}ResourceSchema", rpc_action)}[];
-
-              export type #{infer_result_type_name}<
-                Fields extends #{fields_type_name} | undefined,
-              > = InferResult<#{target_resource_name}ResourceSchema, Fields>;
-              """
-            end
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name} | undefined,
+            > = #{if type == :array_of_resource, do: "Array<#{result_type}>", else: result_type};
+            """)
 
           {:ok, type, _fields} when type in [:typed_map, :array_of_typed_map] ->
             typed_map_schema = action.returns |> return_container() |> build_map_type()

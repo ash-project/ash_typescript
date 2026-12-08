@@ -31,6 +31,7 @@ import {
   listTodosDenyUnionMember,
   listTodosDenyUser,
   listUsersDenyMappedCalc,
+  searchTodosDenyUser,
 } from "../generated";
 
 export const allowEmbedded = await listTodosAllowEmbedded({
@@ -347,6 +348,17 @@ export const denyUnionMember = await listTodosDenyUnionMember({
 });
 
 export const denyUser = await listTodosDenyUser({
+  fields: [
+    "id",
+    {
+      // @ts-expect-error - user is denied
+      user: ["id"],
+    },
+  ],
+});
+
+export const searchDenyUser = await searchTodosDenyUser({
+  input: { query: "q" },
   fields: [
     "id",
     {

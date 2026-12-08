@@ -10,13 +10,18 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
   # Checks per RPC action:
   #
   #   * The referenced action exists on the resource.
-  #   * The action (and any `read_action` override) is `public?: true`.
+  #   * The action is `public?: true`, and any `read_action` override is an
+  #     existing `public?` read action.
   #   * `:get?` and `:get_by` options are coherent (read-only, mutually exclusive,
   #     `get_by` references real attributes).
   #   * `:allowed_loads` / `:denied_loads` are mutually exclusive, and every path
-  #     they name is a load path (`AshTypescript.Manifest.LoadPaths`).
+  #     they name is a load path (`AshTypescript.Manifest.LoadPaths`) from the
+  #     resource the action's records are of (a generic action's returned
+  #     resource; one returning no records takes neither).
   #   * Each public relationship's destination has a public read action.
-  #   * `show_metadata` names only declared metadata fields.
+  #
+  # `check_show_metadata/1` (`show_metadata` names only declared metadata
+  # fields) runs earlier, from `DecorateManifest`.
   #
   # Also rejects a resource with rpc actions or typed queries that lacks the
   # `AshTypescript.Resource` extension, and a typed query whose action is
@@ -33,6 +38,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
 
   use Spark.Dsl.Verifier
 
+  alias Ash.Info.Manifest
   alias AshTypescript.Manifest.LoadPaths
   alias Spark.Dsl.Verifier
 
@@ -40,7 +46,8 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
   def verify(dsl) do
     do_verify(
       Verifier.get_persisted(dsl, :rpc_configs) || [],
-      {Verifier.get_persisted(dsl, :resource_lookup), Verifier.get_persisted(dsl, :type_lookup)}
+      {Verifier.get_persisted(dsl, :resource_lookup), Verifier.get_persisted(dsl, :type_lookup),
+       Verifier.get_persisted(dsl, :action_lookup)}
     )
   end
 
@@ -152,12 +159,30 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
 
       action ->
         with :ok <- verify_action_public(resource, rpc_action, action),
-             :ok <- verify_read_action_public(resource, rpc_action),
-             :ok <- verify_get_options(resource, rpc_action, action),
-             :ok <- verify_show_metadata(resource, rpc_action, action) do
+             :ok <- verify_read_action(resource, rpc_action, action),
+             :ok <- verify_get_options(resource, rpc_action, action) do
           verify_load_restrictions(lookups, resource, rpc_action)
         end
     end
+  end
+
+  @doc false
+  # `show_metadata` names only metadata fields the action declares. Run by
+  # `DecorateManifest` before ash_rpc decorates the manifest: ash_rpc raises
+  # on the same mistake, naming the option by its wire name
+  # (`exposed_metadata_fields`). An action that doesn't exist is reported here.
+  @spec check_show_metadata(list()) :: :ok | {:error, Spark.Error.DslError.t()}
+  def check_show_metadata(rpc_configs) do
+    Enum.find_value(rpc_configs, :ok, fn {_domain, resource_config} ->
+      resource = resource_config.resource
+
+      Enum.find_value(resource_config.rpc_actions, fn rpc_action ->
+        case Ash.Resource.Info.action(resource, rpc_action.action) do
+          nil -> nil
+          action -> with :ok <- verify_show_metadata(resource, rpc_action, action), do: nil
+        end
+      end)
+    end)
   end
 
   defp verify_show_metadata(resource, rpc_action, action) do
@@ -195,26 +220,56 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
     end
   end
 
-  defp verify_read_action_public(resource, rpc_action) do
+  # `read_action:` finds the record an update or destroy changes; on any other
+  # action it does nothing.
+  defp verify_read_action(resource, rpc_action, action) do
     case Map.get(rpc_action, :read_action) do
       nil ->
         :ok
 
-      read_action_name ->
-        read_action = Ash.Resource.Info.action(resource, read_action_name)
+      _read_action_name when action.type not in [:update, :destroy] ->
+        dsl_error(
+          "RPC action #{rpc_action.name} sets read_action, but its action #{action.name} on " <>
+            "#{inspect(resource)} is #{action_kind(action.type)} action. " <>
+            "read_action only applies to update and destroy actions: remove it."
+        )
 
-        if read_action && !Map.get(read_action, :public?, true) do
-          {:error,
-           Spark.Error.DslError.exception(
-             message:
-               "RPC action #{rpc_action.name} references read_action #{read_action_name} on #{inspect(resource)}, which is not `public?`. " <>
-                 "Only `public?` actions can be used with AshTypescript RPC."
-           )}
-        else
-          :ok
-        end
+      read_action_name ->
+        resource
+        |> Ash.Resource.Info.action(read_action_name)
+        |> check_read_action(resource, rpc_action, read_action_name)
     end
   end
+
+  defp check_read_action(nil, resource, rpc_action, name),
+    do:
+      dsl_error(
+        "RPC action #{rpc_action.name} references read_action #{name}, which does not exist on resource #{inspect(resource)}"
+      )
+
+  defp check_read_action(%{type: type}, resource, rpc_action, name) when type != :read,
+    do:
+      dsl_error(
+        "RPC action #{rpc_action.name} references read_action #{name} on #{inspect(resource)}, which is #{action_kind(type)} action. " <>
+          "A read_action must be a read action."
+      )
+
+  defp check_read_action(read_action, resource, rpc_action, name) do
+    if Map.get(read_action, :public?, true) do
+      :ok
+    else
+      dsl_error(
+        "RPC action #{rpc_action.name} references read_action #{name} on #{inspect(resource)}, which is not `public?`. " <>
+          "Only `public?` actions can be used with AshTypescript RPC."
+      )
+    end
+  end
+
+  defp action_kind(:action), do: "a generic"
+  defp action_kind(:update), do: "an update"
+  defp action_kind(type), do: "a #{type}"
+
+  defp dsl_error(message), do: {:error, Spark.Error.DslError.exception(message: message)}
 
   defp verify_get_options(resource, rpc_action, action) do
     get? = Map.get(rpc_action, :get?, false)
@@ -280,17 +335,39 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
          )}
 
       not is_nil(allowed_loads) ->
-        verify_load_paths(lookups, resource, rpc_action, :allowed_loads, allowed_loads)
+        verify_load_root(lookups, resource, rpc_action, :allowed_loads, allowed_loads)
 
       not is_nil(denied_loads) ->
-        verify_load_paths(lookups, resource, rpc_action, :denied_loads, denied_loads)
+        verify_load_root(lookups, resource, rpc_action, :denied_loads, denied_loads)
 
       true ->
         :ok
     end
   end
 
-  defp verify_load_paths({resource_lookup, type_lookup}, resource, rpc_action, option, loads) do
+  # The paths start at the resource the action's records are of: for a generic
+  # action, the resource it returns.
+  defp verify_load_root(lookups, resource, rpc_action, option, loads) do
+    {_resource_lookup, type_lookup, action_lookup} = lookups
+    action = Manifest.get_action(action_lookup, resource, rpc_action.action)
+
+    case LoadPaths.selection_root_resource(type_lookup, resource, action) do
+      {:ok, root} ->
+        verify_load_paths(lookups, root, rpc_action, option, loads)
+
+      :none ->
+        {:error,
+         Spark.Error.DslError.exception(
+           message: """
+           RPC action #{rpc_action.name}: #{option} restricts the loads of the records an action returns, but the generic action #{inspect(rpc_action.action)} of #{inspect(resource)} returns no records.
+
+           Remove #{option}, or return a resource (or an array of one) from the action.
+           """
+         )}
+    end
+  end
+
+  defp verify_load_paths({resource_lookup, type_lookup, _}, resource, rpc_action, option, loads) do
     case LoadPaths.invalid_paths(resource_lookup, type_lookup, resource, loads) do
       [] ->
         :ok
