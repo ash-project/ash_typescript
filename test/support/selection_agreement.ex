@@ -11,9 +11,9 @@ defmodule AshTypescript.Test.SelectionAgreement do
   type: the fields of its resource or generic return, and through them
   embedded resources, typed maps and structs, union members, relationships,
   and the values of calculations and aggregates. It emits single-path probes
-  in client names: each child bare, each complex child nested one child at a
-  time, an empty nested list on each complex child, and per position an
-  unknown name and a nested list on a scalar. It doesn't decide which probes
+  in client names: an empty top-level list, each child bare, each complex
+  child nested one child at a time, an empty nested list on each complex
+  child, and per position an unknown name and a nested list on a scalar. It doesn't decide which probes
   are valid. Each probe gets two verdicts:
 
     * the runtime's, from `AshRpc.Pipeline.parse_request/3` (`classify/1`);
@@ -21,10 +21,11 @@ defmodule AshTypescript.Test.SelectionAgreement do
       which holds each probe on its own line as
       `<selection> satisfies <Action>Fields` (`types_rejected/2`).
 
-  `evaluate/2` judges the disagreements against two lists of rules, each a
+  `evaluate/2` judges the disagreements against three lists of rules, each a
   category of probes: `known_bugs/0`, which only shrinks (a fix removes its
-  rule), and `intended_differences/0`, where the types are deliberately
-  stricter than the runtime. A disagreement no rule explains, a rule that
+  rule), `intended_differences/0`, where the types are deliberately stricter
+  than the runtime, and `stated_exceptions/0`, the few places where the types
+  are deliberately looser. A disagreement no rule explains, a rule that
   explains none (its fix landed), an intended difference where the types
   accept what the runtime rejects, and a probe two rules explain all fail
   `check!/0` (`mix test.agreement`).
@@ -142,6 +143,29 @@ defmodule AshTypescript.Test.SelectionAgreement do
     ]
   end
 
+  @doc """
+  The disagreements where the types deliberately accept what the runtime
+  rejects, rules like `intended_differences/0`'s with `kind: :exception`. Each
+  is an exception to "the types are only stricter", so the list stays short
+  and each reason says why the types can't be stricter.
+  """
+  def stated_exceptions do
+    [
+      %{
+        name: :empty_top_level_fields,
+        kind: :exception,
+        fix: nil,
+        reason:
+          "The types accept `fields: []`, which the runtime rejects as " <>
+            "empty_fields_array. A `Fields` type is an array of selections, " <>
+            "and requiring a non-empty tuple would break selections built as arrays.",
+        match: &(&1.error == :empty_fields_array and last_position(&1) == {:empty, :root})
+      }
+    ]
+  end
+
+  defp rules, do: known_bugs() ++ intended_differences() ++ stated_exceptions()
+
   defp last_position(%{positions: positions}), do: List.last(positions)
 
   # ── Checking ──────────────────────────────────────────────────────────
@@ -171,7 +195,7 @@ defmodule AshTypescript.Test.SelectionAgreement do
     cases =
       Enum.map(cases, &Map.put(&1, :types, if(&1.id in rejected, do: :rejected, else: :accepted)))
 
-    result = evaluate(cases, known_bugs() ++ intended_differences())
+    result = evaluate(cases, rules())
     IO.puts(summary(cases, result))
 
     if problems?(result), do: raise(ArgumentError, report(result)), else: :ok
@@ -218,7 +242,7 @@ defmodule AshTypescript.Test.SelectionAgreement do
     disagreeing = Enum.count(cases, &(&1.verdict != &1.types))
 
     rules =
-      Enum.map_join(known_bugs() ++ intended_differences(), "\n", fn rule ->
+      Enum.map_join(rules(), "\n", fn rule ->
         "  #{rule.kind} #{rule.name}: #{length(Map.get(explained, rule.name, []))}"
       end)
 
@@ -311,8 +335,10 @@ defmodule AshTypescript.Test.SelectionAgreement do
     end)
   end
 
-  # The errors `RequestedFieldsProcessor` reports for a selection.
+  # The errors the runtime reports for a selection: `empty_fields_array` for a
+  # top-level `[]`, the rest from `RequestedFieldsProcessor`.
   @selection_errors [
+    :empty_fields_array,
     :unknown_field,
     :invalid_field_selection,
     :field_does_not_support_nesting,
@@ -544,8 +570,9 @@ defmodule AshTypescript.Test.SelectionAgreement do
   defp probes_for_root(%{node: node, via: via} = root) do
     ctx = %{depth: 1, hops: 0, seen: MapSet.new([node_identity(node)])}
 
-    node
-    |> probes([{via, container(node)}], ctx)
+    root_positions = [{via, container(node)}]
+
+    [{[], root_positions ++ [{:empty, :root}]} | probes(node, root_positions, ctx)]
     |> Enum.map(fn {selection, positions} ->
       %{
         action: root.action,

@@ -76,6 +76,14 @@ defmodule AshTypescript.SelectionAgreementTest do
                SelectionAgreement.evaluate([stricter, looser], rules)
     end
 
+    test "a stated exception may have the types accept what the runtime rejects" do
+      looser = probe("c1", :rejected, :accepted)
+      rules = [rule(:stated, :exception, fn _ -> true end)]
+
+      assert %{misdirected: [], unexplained: [], explained: %{stated: [^looser]}} =
+               SelectionAgreement.evaluate([looser], rules)
+    end
+
     test "a disagreement two rules explain is reported" do
       disagreement = probe("c1", :rejected, :accepted)
       rules = [rule(:a, :bug, fn _ -> true end), rule(:b, :bug, fn _ -> true end)]
@@ -127,13 +135,17 @@ defmodule AshTypescript.SelectionAgreementTest do
   end
 
   describe "the rules" do
-    test "bugs name where their fix belongs, intended differences don't" do
+    test "bugs name where their fix belongs, intended differences and exceptions don't" do
       for rule <- SelectionAgreement.known_bugs() do
         assert rule.kind == :bug and rule.fix in [:types, :ash_rpc], inspect(rule.name)
       end
 
       for rule <- SelectionAgreement.intended_differences() do
         assert rule.kind == :intended and is_nil(rule.fix), inspect(rule.name)
+      end
+
+      for rule <- SelectionAgreement.stated_exceptions() do
+        assert rule.kind == :exception and is_nil(rule.fix), inspect(rule.name)
       end
     end
   end
@@ -167,6 +179,7 @@ defmodule AshTypescript.SelectionAgreementTest do
     {:union_member, :resource},
     {:union_member, :leaf},
     {:empty, :leaf},
+    {:empty, :root},
     {:unknown, :leaf},
     {:nested_scalar, :leaf}
   ]
