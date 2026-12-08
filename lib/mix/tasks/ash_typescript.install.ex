@@ -21,7 +21,7 @@ if Code.ensure_loaded?(Igniter) do
     * `--bundler` - The bundler to use (esbuild, vite). Default: esbuild. Needs
       a framework; without one the install stops with an error.
       Vite is set up by `phoenix_vite`, which the installer only adds when
-      `--framework` and `--bundler vite` are given here. The bundler is only
+      `--framework` and `--bundler vite` are given here, without `--inertia`. The bundler is only
       asked for when `phoenix_vite` is already set up (`assets/vite.config.mjs`);
       otherwise esbuild is used and the closing notice says how to get Vite.
 
@@ -53,12 +53,18 @@ if Code.ensure_loaded?(Igniter) do
 
     @impl Igniter.Mix.Task
     def info(argv, _source) do
-      {opts, _, _} = OptionParser.parse(argv, switches: [framework: :string, bundler: :string])
+      {opts, _, _} =
+        OptionParser.parse(argv,
+          switches: [framework: :string, bundler: :string, inertia: :boolean]
+        )
 
+      # Inertia with Vite stops the install (Inertia only supports esbuild), and
+      # Igniter applies `installs` before the task runs: add nothing then.
       installs =
-        if opts[:bundler] == "vite" and opts[:framework] in Framework.valid_frameworks(),
-          do: [{:phoenix_vite, "~> 0.4.2"}],
-          else: []
+        if opts[:bundler] == "vite" and opts[:framework] in Framework.valid_frameworks() and
+             opts[:inertia] != true,
+           do: [{:phoenix_vite, "~> 0.4.2"}],
+           else: []
 
       %Igniter.Mix.Task.Info{
         group: :ash,

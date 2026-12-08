@@ -219,6 +219,18 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
     test "adds nothing for an unsupported framework" do
       assert Install.info(["--framework", "angular", "--bundler", "vite"], nil).installs == []
     end
+
+    # Inertia only supports esbuild, so the install stops; Igniter would have
+    # applied the installs first.
+    test "adds nothing for --bundler vite with --inertia" do
+      assert Install.info(["--framework", "react", "--bundler", "vite", "--inertia"], nil).installs ==
+               []
+    end
+
+    test "adds phoenix_vite for --bundler vite with --no-inertia" do
+      assert Install.info(["--framework", "react", "--bundler", "vite", "--no-inertia"], nil).installs ==
+               [{:phoenix_vite, "~> 0.4.2"}]
+    end
   end
 
   @bundler_needs_framework "--bundler needs a framework: pass --framework too, or leave --bundler out."
