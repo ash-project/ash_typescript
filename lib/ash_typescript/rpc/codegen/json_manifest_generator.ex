@@ -14,14 +14,18 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
   #
   # ## Schema version
   #
-  # The manifest includes a `version` field (currently `"1.1"`, semver) so
+  # The manifest includes a `version` field (currently `"1.2"`, semver) so
   # consumers can detect breaking changes to the manifest format.
   #
   # 1.1 adds a top-level `resources` object exposing per-relationship query
   # capabilities (pagination/filterable/sortable) for nested relationship
   # query options.
+  #
+  # 1.2 names each action's `resource` by its TypeScript type name (the key of
+  # `resources`; it was the module's last segment) and gives
+  # `pagination.required: false` when pagination isn't supported.
 
-  @manifest_version "1.1"
+  @manifest_version "1.2"
 
   @tc_mutation_methods [:post, :patch, :put, :delete]
 
@@ -168,7 +172,8 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
       "actionType" => to_string(action.type),
       "get" => is_get_action,
       "namespace" => namespace,
-      "resource" => resource_name,
+      # The TypeScript type name, the key of `resources`.
+      "resource" => CodegenHelpers.build_resource_type_name(resource),
       "description" => get_description(rpc_action, action, resource_name),
       "deprecated" => build_deprecated(rpc_action),
       "see" =>
@@ -220,7 +225,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
 
     %{
       "supported" => supports,
-      "required" => ActionIntrospection.action_requires_pagination?(action),
+      "required" => supports and ActionIntrospection.action_requires_pagination?(action),
       "offset" =>
         if(supports,
           do: ActionIntrospection.action_supports_offset_pagination?(action),
