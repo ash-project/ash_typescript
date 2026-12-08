@@ -36,7 +36,7 @@ defmodule AshTypescript.Rpc.TypedQueryFieldMappingCrossDomainTest do
 
       [fields_line] =
         Regex.run(
-          ~r/export const listUsersSecondDomain\s*=\s*\[.*\]\s*satisfies\s*\w+;/,
+          ~r/export const listUsersSecondDomain\s*=\s*\[.*\]\s*satisfies UnifiedFieldSelection<UserResourceSchema>\[\];/,
           typescript
         )
 

@@ -18,7 +18,8 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries do
   alias AshTypescript.Manifest.Custom
   alias AshTypescript.Rpc.Codegen.FunctionGenerators.JsdocGenerator
   alias AshTypescript.Rpc.Codegen.FunctionNames
-  alias AshTypescript.Rpc.Codegen.Helpers.EntrypointOptions
+  alias AshTypescript.Rpc.Codegen.Helpers.{ActionIntrospection, EntrypointOptions}
+  alias AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes
 
   @doc """
   Generates the typed queries section for TypeScript output.
@@ -81,7 +82,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries do
         resource,
         action,
         typed_query,
-        rpc_resources_and_actions,
+        _rpc_resources_and_actions,
         _all_resources
       ) do
     resource_name = build_resource_type_name(resource)
@@ -99,52 +100,43 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries do
 
         entrypoint = Custom.typed_query_entrypoint(manifest, typed_query.name)
         is_array = action.type == :read and not EntrypointOptions.get?(entrypoint, action)
+        record_type = "InferResult<#{resource_name}ResourceSchema, #{selection}>"
 
-        result_type =
-          if is_array do
-            "Array<InferResult<#{resource_name}ResourceSchema, #{selection}>>"
-          else
-            "InferResult<#{resource_name}ResourceSchema, #{selection}>"
+        # `run_typed_query/4` returns a page when the read requires pagination,
+        # and when `params` has a `page` for one that paginates optionally.
+        {result_type, page_result} =
+          cond do
+            not is_array ->
+              {record_type, nil}
+
+            ActionIntrospection.action_requires_pagination?(action) ->
+              {PaginationTypes.page_type(action, "Array<#{record_type}>"), nil}
+
+            ActionIntrospection.action_supports_pagination?(action) ->
+              {"Array<#{record_type}>",
+               "export type #{FunctionNames.typed_query_page_result_type(typed_query)} = " <>
+                 "#{PaginationTypes.page_type(action, "Array<#{record_type}>")};\n"}
+
+            true ->
+              {"Array<#{record_type}>", nil}
           end
 
-        fields_type = find_matching_rpc_fields_type(resource, action, rpc_resources_and_actions)
         jsdoc = JsdocGenerator.generate_typed_query_jsdoc(typed_query, resource)
+
+        # Checked against the resource's own field selection, with filters and
+        # sorts allowed: an rpc_action on the same Ash action may restrict loads,
+        # filtering or sorting, and the typed query isn't run through it.
 
         """
         #{jsdoc}
         export type #{type_name} = #{result_type};
-
+        #{page_result && "\n#{jsdoc}\n#{page_result}"}
         #{jsdoc}
-        export const #{const_name} = #{selection}#{satisfies_clause(fields_type)};
+        export const #{const_name} = #{selection} satisfies UnifiedFieldSelection<#{resource_name}ResourceSchema>[];
         """
 
       {:error, error} ->
         raise "Error processing typed query #{typed_query.name}: #{inspect(error)}"
-    end
-  end
-
-  defp satisfies_clause(nil), do: ""
-  defp satisfies_clause(fields_type), do: " satisfies #{fields_type}"
-
-  defp find_matching_rpc_fields_type(resource, action, rpc_resources_and_actions) do
-    matches =
-      rpc_resources_and_actions
-      |> Enum.filter(fn {rpc_resource, rpc_action, _rpc_action_config} ->
-        rpc_resource == resource && rpc_action.name == action.name
-      end)
-      |> Enum.sort_by(fn {_resource, _action, rpc_action_config} ->
-        is_get = EntrypointOptions.get?(EntrypointOptions.entrypoint!(rpc_action_config), action)
-
-        # Prefer non-get actions (list-style) for typed queries, then sort alphabetically
-        {is_get, to_string(rpc_action_config.name)}
-      end)
-
-    case List.first(matches) do
-      {_resource, _action, rpc_action_config} ->
-        FunctionNames.fields_type(rpc_action_config.name)
-
-      nil ->
-        nil
     end
   end
 
@@ -356,11 +348,9 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries do
       |> Enum.map(fn {key, value} -> {vocabulary_name!(rt, :filter_ops, key), value} end)
       |> Enum.sort_by(fn {op, _value} -> to_string(op) end)
       |> Enum.map_join(", ", fn
-        {:input, _args} ->
-          raise ArgumentError,
-                "cannot render the filter on #{inspect(field.name)} of #{inspect(resource.module)} " <>
-                  "in a typed query's fields: the generated filter types don't support " <>
-                  "calculation arguments (input)"
+        {:input, args} ->
+          "#{ClientNames.vocabulary!(:filter_ops, :input)}: " <>
+            calculation_input(args, resource, field, rt)
 
         {op, value} ->
           "#{ClientNames.vocabulary!(:filter_ops, op)}: " <>
@@ -377,6 +367,32 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries do
 
   defp format_filter_ops(value, resource, field, rt),
     do: format_filter_ops(%{eq: value}, resource, field, rt)
+
+  # A calculation's arguments in a filter, keyed by internal atoms or client
+  # strings, as an object of their client names.
+  defp calculation_input(args, resource, field, rt) when is_map(args) or is_list(args) do
+    entries =
+      args
+      |> Enum.map(fn {key, value} ->
+        argument = calculation_argument!(resource, field, key)
+
+        {ClientNames.calculation_argument(resource, field.name, argument.name),
+         filter_value(value, argument.type, rt)}
+      end)
+      |> Enum.sort()
+      |> Enum.map_join(", ", fn {name, rendered} -> "#{name}: #{rendered}" end)
+
+    "{ #{entries} }"
+  end
+
+  defp calculation_input(args, _resource, _field, _rt), do: unrenderable!(args)
+
+  defp calculation_argument!(resource, field, key) do
+    Enum.find(field.arguments || [], fn argument ->
+      key == argument.name or
+        key == ClientNames.calculation_argument(resource, field.name, argument.name)
+    end) || unrenderable!(key)
+  end
 
   # The type an operator's value takes, as the runtime's filter reads it: the
   # field's own type, one element of it (`has`), a list of either (`in`,

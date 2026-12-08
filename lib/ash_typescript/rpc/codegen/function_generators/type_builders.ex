@@ -185,13 +185,14 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypeBuilders do
           {result_type_generics_str, result_data_generics_str, function_generics_str,
            "config: #{config_type_ref}", function_return_generics_str}
 
-        shape.action.type == :read ->
-          # Read actions without metadata - fields are required, no conditional needed
+        shape.action.type in [:read, :action] ->
+          # Reads and generic actions without metadata - fields are required,
+          # no conditional needed
           {shape.fields_generic, "<Fields>", shape.fields_generic, "config: #{config_type_ref}",
            "<Fields>"}
 
         true ->
-          # Mutations and generic actions without metadata - fields are optional
+          # Mutations without metadata - fields are optional
           {shape.fields_generic, "<Fields>", shape.fields_generic, "config: #{config_type_ref}",
            "<Fields extends undefined ? [] : Fields>"}
       end

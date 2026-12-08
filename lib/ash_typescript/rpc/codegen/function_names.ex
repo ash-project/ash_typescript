@@ -87,5 +87,14 @@ defmodule AshTypescript.Rpc.Codegen.FunctionNames do
       pascal(typed_query.name) <> "Result"
   end
 
+  @doc """
+  A typed query's page type, exported next to its result type when its read
+  paginates optionally: the result type name without a trailing `Result`, plus
+  `PageResult` (`DashboardTodo` → `DashboardTodoPageResult`).
+  """
+  def typed_query_page_result_type(typed_query) do
+    String.replace_suffix(typed_query_result_type(typed_query), "Result", "") <> "PageResult"
+  end
+
   defp pascal(rpc_action_name), do: Helpers.snake_to_pascal_case(to_string(rpc_action_name))
 end

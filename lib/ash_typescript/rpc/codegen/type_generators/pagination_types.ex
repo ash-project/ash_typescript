@@ -375,67 +375,60 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     end
   end
 
-  defp generate_offset_pagination_type_inline(schema_ref, rpc_action_name, has_metadata) do
+  @doc false
+  # The page a paginated read returns, its results typed as `records_type`
+  # (an `Array<…>` type): offset, keyset, or either for an action with both.
+  @spec page_type(map(), String.t()) :: String.t()
+  def page_type(action, records_type) do
+    supports_offset = ActionIntrospection.action_supports_offset_pagination?(action)
+    supports_keyset = ActionIntrospection.action_supports_keyset_pagination?(action)
+
+    [supports_offset && offset_page(records_type), supports_keyset && keyset_page(records_type)]
+    |> Enum.filter(& &1)
+    |> Enum.join(" | ")
+  end
+
+  defp generate_offset_pagination_type_inline(schema_ref, rpc_action_name, has_metadata),
+    do: offset_page(records_type(schema_ref, rpc_action_name, has_metadata))
+
+  defp generate_keyset_pagination_type_inline(schema_ref, rpc_action_name, has_metadata),
+    do: keyset_page(records_type(schema_ref, rpc_action_name, has_metadata))
+
+  defp records_type(schema_ref, rpc_action_name, true) do
     metadata_type_name = FunctionNames.metadata_type(rpc_action_name)
 
-    results_field = formatted_results_field()
-    has_more_field = formatted_has_more_field()
-    limit_field = formatted_limit_field()
-    offset_field = formatted_offset_field()
-    count_field = formatted_count_field()
-    type_field = format_output_field(:type)
+    "Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>"
+  end
 
-    result_array_type =
-      if has_metadata do
-        "Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>"
-      else
-        "Array<InferResult<#{schema_ref}, Fields>>"
-      end
+  defp records_type(schema_ref, _rpc_action_name, false),
+    do: "Array<InferResult<#{schema_ref}, Fields>>"
 
+  defp offset_page(records_type) do
     """
     {
-      #{results_field}: #{result_array_type};
-      #{has_more_field}: boolean;
-      #{limit_field}: number;
-      #{offset_field}: number;
-      #{count_field}?: number | null;
-      #{type_field}: "offset";
+      #{formatted_results_field()}: #{records_type};
+      #{formatted_has_more_field()}: boolean;
+      #{formatted_limit_field()}: number;
+      #{formatted_offset_field()}: number;
+      #{formatted_count_field()}?: number | null;
+      #{format_output_field(:type)}: "offset";
     }
     """
     |> String.trim()
   end
 
-  defp generate_keyset_pagination_type_inline(schema_ref, rpc_action_name, has_metadata) do
-    metadata_type_name = FunctionNames.metadata_type(rpc_action_name)
-
-    results_field = formatted_results_field()
-    has_more_field = formatted_has_more_field()
-    limit_field = formatted_limit_field()
-    after_field = formatted_after_field()
-    before_field = formatted_before_field()
-    previous_page_field = formatted_previous_page_field()
-    next_page_field = formatted_next_page_field()
-    count_field = formatted_count_field()
-    type_field = format_output_field(:type)
-
-    result_array_type =
-      if has_metadata do
-        "Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>"
-      else
-        "Array<InferResult<#{schema_ref}, Fields>>"
-      end
-
+  defp keyset_page(records_type) do
     """
     {
-      #{results_field}: #{result_array_type};
-      #{has_more_field}: boolean;
-      #{limit_field}: number;
-      #{after_field}: string | null;
-      #{before_field}: string | null;
-      #{previous_page_field}: string | null;
-      #{next_page_field}: string | null;
-      #{count_field}?: number | null;
-      #{type_field}: "keyset";
+      #{formatted_results_field()}: #{records_type};
+      #{formatted_has_more_field()}: boolean;
+      #{formatted_limit_field()}: number;
+      #{formatted_after_field()}: string | null;
+      #{formatted_before_field()}: string | null;
+      #{formatted_previous_page_field()}: string | null;
+      #{formatted_next_page_field()}: string | null;
+      #{formatted_count_field()}?: number | null;
+      #{format_output_field(:type)}: "keyset";
     }
     """
     |> String.trim()

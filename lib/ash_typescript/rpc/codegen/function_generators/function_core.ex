@@ -122,20 +122,16 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
   # Private helpers
 
   # Whether the action selects fields is `ActionExports.fields?/1`, the
-  # predicate its exports and the JSON manifest read: reads require `fields`,
-  # the others take it optionally.
+  # predicate its exports and the JSON manifest read: reads and generic actions
+  # require `fields`, creates and updates take it optionally.
   defp build_fields_config(config_fields, action, fields_type) do
     cond do
       not ActionExports.fields?(action) ->
         {config_fields, false, nil}
 
-      action.type == :read ->
+      action.type in [:read, :action] ->
         {config_fields ++ ["  #{formatted_fields_field()}: Fields;"], true,
          "Fields extends #{fields_type}"}
-
-      action.type == :action ->
-        {config_fields ++ ["  #{formatted_fields_field()}: Fields;"], true,
-         "Fields extends #{fields_type} | undefined = undefined"}
 
       true ->
         {config_fields ++ ["  #{formatted_fields_field()}?: Fields;"], true,

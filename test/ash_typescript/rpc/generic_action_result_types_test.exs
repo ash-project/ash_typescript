@@ -24,6 +24,23 @@ defmodule AshTypescript.Rpc.GenericActionResultTypesTest do
     end
   end
 
+  describe "fields of a generic action with a field-selectable result" do
+    test "are required" do
+      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      assert typescript =~
+               ~r/export async function getSuggestion<Fields extends GetSuggestionFields>\(\n  config: \{\n(?:  .*\n)*?  fields: Fields;\n/
+    end
+
+    test "stay optional for a create action" do
+      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      assert typescript =~
+               "export async function createArticleWithOptionalHeroImage<Fields extends " <>
+                 "CreateArticleWithOptionalHeroImageFields | undefined = undefined>("
+    end
+  end
+
   describe "NewType wrapping map return type (get_suggestion)" do
     test "codegen generates fields type for NewType map return" do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()

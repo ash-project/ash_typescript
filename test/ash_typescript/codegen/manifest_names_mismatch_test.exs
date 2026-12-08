@@ -145,7 +145,7 @@ defmodule AshTypescript.Codegen.ManifestNamesMismatchTest do
                ~s(export const listTodosUserPage = ["id", "title", "description", "priority", ) <>
                  ~s("commentCount", { comments: ["id", "content"] }, { self: { args: ) <>
                  ~s({ prefix: "some prefix" }, fields: ["id", "title", "isOverdue"] } }] ) <>
-                 "satisfies ListTodosFields;"
+                 "satisfies UnifiedFieldSelection<TodoResourceSchema>[];"
     end
 
     test "the runtime accepts the generated selection" do

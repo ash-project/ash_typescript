@@ -115,7 +115,8 @@ defmodule AshTypescript.Rpc.TypedQueryClientNamesTest do
         ] do
       test "renders #{const} with the client names", %{ts_output: ts_output} do
         assert ts_output =~
-                 "export const #{unquote(const)} = #{@selection};"
+                 "export const #{unquote(const)} = #{@selection} " <>
+                   "satisfies UnifiedFieldSelection<TodoResourceSchema>[];"
 
         assert ts_output =~
                  "export type #{unquote(type)} = " <>
