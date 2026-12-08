@@ -88,6 +88,7 @@ implement the protocol for your own error types and set one yourself.
 | `invalid_changes` | Invalid changeset |
 | `load_not_allowed` | Requested field not in `allowed_loads` |
 | `load_denied` | Requested field in `denied_loads` |
+| `unknown_input` | Input key not accepted by the action |
 | `unknown_field` | Unknown or inaccessible field |
 | `unknown_error` | Unexpected error |
 | `internal_error` | Error details withheld; see `errorId` in the server log |
