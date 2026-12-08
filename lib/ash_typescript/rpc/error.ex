@@ -167,6 +167,19 @@ defimpl AshTypescript.Rpc.Error, for: Ash.Error.Changes.InvalidArgument do
   end
 end
 
+defimpl AshTypescript.Rpc.Error, for: Ash.Error.Invalid.NoSuchInput do
+  def to_error(error) do
+    %{
+      message: Exception.message(error),
+      short_message: "Unknown input",
+      vars: Map.new(error.vars || []) |> Map.put(:field, error.input),
+      type: "unknown_input",
+      fields: List.wrap(error.input),
+      path: Map.get(error, :path, [])
+    }
+  end
+end
+
 defimpl AshTypescript.Rpc.Error, for: Ash.Error.Query.InvalidArgument do
   def to_error(error) do
     %{
