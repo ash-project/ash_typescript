@@ -83,6 +83,8 @@ defmodule AshTypescript.Test.Domain do
       rpc_action :list_todos_deny_user, :read, denied_loads: [:user]
       # Test denied_loads with nested fields
       rpc_action :list_todos_deny_nested, :read, denied_loads: [comments: [:todo]]
+      # A generic action returning Todo records, restricted
+      rpc_action :search_todos_deny_user, :search, denied_loads: [:user]
 
       # Nested scalar loads (a calculation on a related resource) must be
       # checked against the restrictions too - see CVE-3210 regression test.
@@ -145,6 +147,13 @@ defmodule AshTypescript.Test.Domain do
 
       rpc_action :process_metadata_todo, :process_metadata
       rpc_action :process_metadata_batch_todo, :process_metadata_batch
+
+      # A read with required pagination: the result is a page
+      typed_query :mixed_required_todos, :list_mixed_required do
+        ts_fields_const_name "mixedRequiredTodos"
+        ts_result_type_name "MixedRequiredTodosResult"
+        fields [:id, :title]
+      end
 
       typed_query :list_todos_user_page, :read do
         description "Pre-configured query for the user dashboard page"
@@ -290,6 +299,17 @@ defmodule AshTypescript.Test.Domain do
               ]
             },
             sort: [:title],
+            fields: [:title]
+          }
+        ]
+      end
+
+      # A calculation's arguments in a filter, under `input`
+      typed_query :list_users_with_calculation_input, :read do
+        fields [
+          :id,
+          todos: %{
+            filter: %{filtered_data: %{eq: "filtered", input: %{user_id: nil}}},
             fields: [:title]
           }
         ]
@@ -513,6 +533,11 @@ defmodule AshTypescript.Test.Domain do
       rpc_action :struct_no_instance_value, :struct_no_instance_value
     end
 
+    # One argument per date/time, duration and UUID type (schema fixture table)
+    resource AshTypescript.Test.TemporalValues do
+      rpc_action :accept_temporal_values, :accept
+    end
+
     # Test resource for nested map field formatting bugs
     resource AshTypescript.Test.NestedMapResource do
       rpc_action :list_users_map, :list_users_map
@@ -542,5 +567,6 @@ defmodule AshTypescript.Test.Domain do
     resource AshTypescript.Test.TenantSetting
     resource AshTypescript.Test.InputParsing.Resource
     resource AshTypescript.Test.NestedMapResource
+    resource AshTypescript.Test.TemporalValues
   end
 end

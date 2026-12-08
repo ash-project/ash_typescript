@@ -14,7 +14,7 @@ defmodule AshTypescript.Codegen.SchemaCore do
   # argument to each public function.
 
   alias Ash.Info.Manifest.Type, as: SpecType
-  alias AshTypescript.Codegen.{ClientNames, CustomTypeAliases}
+  alias AshTypescript.Codegen.{ClientNames, CustomTypeAliases, TypeMapper}
   alias AshTypescript.Codegen.Helpers, as: CodegenHelpers
   alias AshTypescript.CustomTypes
   alias AshTypescript.CustomTypes.{MapType, Scalar}
@@ -106,6 +106,11 @@ defmodule AshTypescript.Codegen.SchemaCore do
         # carries the array's own cardinality (`min_length`/`max_length`), which
         # the formatter renders alongside the item schema.
         inner = map_spec_type(formatter, type_info.item_type, opts) || formatter.any_schema()
+
+        inner =
+          if TypeMapper.nil_items?(type_info, :input),
+            do: formatter.wrap_nullable(inner),
+            else: inner
 
         formatter.format_array(inner, type_info.constraints || [])
 
@@ -600,32 +605,109 @@ defmodule AshTypescript.Codegen.SchemaCore do
   # Regex utilities (shared by both formatters)
   # ─────────────────────────────────────────────────────────────────
 
-  @doc "Returns true when a regex source string is safe to emit as a JS literal."
-  def regex_safe_for_js?(source) do
-    pcre_only_patterns = [
-      ~r/\(\?<[!=]/,
-      ~r/[*+?]\+/,
-      ~r/\(\?>/,
-      ~r/\(\?P</,
-      ~r/\(\?[imsxADSUXJ]/,
-      ~r/\(\?R\)/,
-      ~r/\(\?[0-9]/,
-      ~r/\(\?\([^)]+\)/,
-      ~r/\\[AG]/,
-      ~r/\\[pP]\{/
-    ]
+  @js_flags %{caseless: "i", multiline: "m", dotall: "s"}
+  @option_letters %{extended: "x", unicode: "u", ucp: "u", ungreedy: "U", firstline: "f"}
 
-    not Enum.any?(pcre_only_patterns, &Regex.match?(&1, source))
+  @pcre_only_constructs [
+    ~r/\(\?<[!=]/,
+    ~r/[*+?]\+/,
+    ~r/\(\?>/,
+    ~r/\(\?P</,
+    ~r/\(\?[imsxADSUXJ]/,
+    ~r/\(\?R\)/,
+    ~r/\(\?[0-9]/,
+    ~r/\(\?\([^)]+\)/
+  ]
+
+  # Escapes JavaScript reads as PCRE does: class escapes, control characters
+  # and backreferences. Escaped punctuation is kept too; `\xHH`, `\A` and `\z`
+  # are handled on their own.
+  @kept_escapes ~c"dDwWsSbBnrtfv123456789"
+  @hex_digits ~c"0123456789abcdefABCDEF"
+
+  @doc """
+  The JavaScript regex literal (`/source/flags`) for a `match` constraint, or
+  `{:skip, reason}` when JavaScript would read it differently: only the `i`,
+  `m` and `s` options, escapes JavaScript reads the same way, and `\\A` / `\\z`
+  (as `^` / `$`, without `m`) are translated; an unescaped `/` is escaped.
+  """
+  @spec js_regex(Regex.t()) :: {:ok, String.t()} | {:skip, String.t()}
+  def js_regex(%Regex{} = regex) do
+    opts = Regex.opts(regex)
+    source = Regex.source(regex)
+
+    with :ok <- check_options(opts),
+         :ok <- check_constructs(source),
+         {:ok, translated} <- translate_source(source, :multiline in opts) do
+      flags = for opt <- [:caseless, :multiline, :dotall], opt in opts, do: @js_flags[opt]
+      {:ok, "/#{translated}/#{Enum.join(flags)}"}
+    end
   end
 
-  @doc "Builds a JS regex flag string from Elixir Regex opts."
-  def build_js_flags(opts) do
-    []
-    |> then(fn flags -> if :caseless in opts, do: ["i" | flags], else: flags end)
-    |> then(fn flags -> if :multiline in opts, do: ["m" | flags], else: flags end)
-    |> then(fn flags -> if :dotall in opts, do: ["s" | flags], else: flags end)
-    |> Enum.join()
+  @doc """
+  `js_regex/1` of a `match` constraint value (a regex or a `Spark.Regex` cache
+  tuple); `nil` when there is none.
+  """
+  @spec js_match(term()) :: {:ok, String.t()} | {:skip, String.t()} | nil
+  def js_match(%Regex{} = regex), do: js_regex(regex)
+
+  def js_match({Spark.Regex, :cache, [pattern, opts]}),
+    do: js_regex(Spark.Regex.cache(pattern, opts))
+
+  def js_match(_other), do: nil
+
+  @doc """
+  A numeric constraint as a JavaScript number literal: floats in their shortest
+  round-trip form (`1.0e-11`, never rounded), integers as they are.
+  """
+  @spec js_number(number() | term()) :: String.t()
+  def js_number(value) when is_float(value), do: Float.to_string(value)
+  def js_number(value), do: to_string(value)
+
+  @doc "The comment a schema carries in place of a `match` constraint it skips."
+  @spec skipped_regex_comment(String.t()) :: String.t()
+  def skipped_regex_comment(reason),
+    do: "/* match constraint checked on the server only: #{reason} */"
+
+  # Elixir's `s` option also sets `{:newline, :anycrlf}`, which comes with it.
+  defp check_options(opts) do
+    case Enum.reject(opts, &(Map.has_key?(@js_flags, &1) or &1 == {:newline, :anycrlf})) do
+      [] -> :ok
+      [opt | _] -> {:skip, "the #{Map.get(@option_letters, opt, inspect(opt))} option"}
+    end
   end
+
+  defp check_constructs(source) do
+    if Enum.any?(@pcre_only_constructs, &Regex.match?(&1, source)),
+      do: {:skip, "a PCRE-only construct"},
+      else: :ok
+  end
+
+  defp translate_source(source, multiline?), do: translate(source, multiline?, [])
+
+  defp translate("", _multiline?, acc), do: {:ok, acc |> Enum.reverse() |> IO.iodata_to_binary()}
+
+  defp translate("/" <> rest, m, acc), do: translate(rest, m, ["\\/" | acc])
+
+  defp translate(<<"\\x", a, b, rest::binary>>, m, acc)
+       when a in @hex_digits and b in @hex_digits,
+       do: translate(rest, m, [<<"\\x", a, b>> | acc])
+
+  defp translate("\\x{" <> _, _m, _acc), do: {:skip, "the escape \\x{"}
+
+  defp translate(<<"\\", c, _rest::binary>>, true, _acc) when c in [?A, ?z],
+    do: {:skip, "the escape \\#{<<c>>} under the m option"}
+
+  defp translate("\\A" <> rest, m, acc), do: translate(rest, m, ["^" | acc])
+  defp translate("\\z" <> rest, m, acc), do: translate(rest, m, ["$" | acc])
+
+  defp translate(<<"\\", c, rest::binary>>, m, acc)
+       when c in @kept_escapes or not (c in ?a..?z or c in ?A..?Z or c in ?0..?9),
+       do: translate(rest, m, [<<"\\", c>> | acc])
+
+  defp translate(<<"\\", c, _rest::binary>>, _m, _acc), do: {:skip, "the escape \\#{<<c>>}"}
+
+  defp translate(<<c::utf8, rest::binary>>, m, acc), do: translate(rest, m, [<<c::utf8>> | acc])
 
   # ─────────────────────────────────────────────────────────────────
   # Private — type-specific dispatch

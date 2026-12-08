@@ -30,7 +30,7 @@ defmodule AshTypescript.Rpc.RecursiveEmbeddedSchemasTest do
       assert output =~ """
              export const TaskNoteZodSchema = z.lazy(() => z.object({
                body: z.string().min(1),
-               id: z.uuid().optional(),
+               id: z.guid().optional(),
                replies: z.array(TaskNoteZodSchema).nullable().optional(),
              })) as z.ZodType<TaskNoteInputSchema>;
              """
@@ -39,7 +39,7 @@ defmodule AshTypescript.Rpc.RecursiveEmbeddedSchemasTest do
     test "mutually recursive schemas are both lazy", %{output: output} do
       assert output =~ """
              export const TaskOutlineZodSchema = z.lazy(() => z.object({
-               id: z.uuid().optional(),
+               id: z.guid().optional(),
                items: z.array(TaskOutlineItemZodSchema),
                title: z.string().min(1),
              })) as z.ZodType<TaskOutlineInputSchema>;
@@ -47,7 +47,7 @@ defmodule AshTypescript.Rpc.RecursiveEmbeddedSchemasTest do
 
       assert output =~ """
              export const TaskOutlineItemZodSchema = z.lazy(() => z.object({
-               id: z.uuid().optional(),
+               id: z.guid().optional(),
                label: z.string().min(1),
                sublist: TaskOutlineZodSchema.nullable().optional(),
              })) as z.ZodType<TaskOutlineItemInputSchema>;
@@ -59,7 +59,7 @@ defmodule AshTypescript.Rpc.RecursiveEmbeddedSchemasTest do
     } do
       assert output =~ """
              export const TaskNoteBoardZodSchema = z.object({
-               id: z.uuid().optional(),
+               id: z.guid().optional(),
                pinned: TaskNoteZodSchema,
              });
              """

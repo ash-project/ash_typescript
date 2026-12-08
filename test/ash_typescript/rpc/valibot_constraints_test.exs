@@ -167,7 +167,7 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
       schema = ValibotSchemaGenerator.generate_valibot_schema(OrgTodo, action, "create_org_todo")
 
       # temperature has constraints [greater_than: -273.15, less_than: 1_000_000.0]
-      assert schema =~ "temperature: v.pipe(v.number(), v.gtValue(-273.15), v.ltValue(1000000.0))"
+      assert schema =~ "temperature: v.pipe(v.number(), v.gtValue(-273.15), v.ltValue(1.0e6))"
     end
 
     test "generates min and max constraints for percentage" do
@@ -175,6 +175,17 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
       schema = ValibotSchemaGenerator.generate_valibot_schema(OrgTodo, action, "create_org_todo")
 
       assert schema =~ "percentage: v.pipe(v.number(), v.minValue(0.0), v.maxValue(100.0))"
+    end
+
+    test "float bounds keep every digit, as zod's do" do
+      constraints = [greater_than: 1.0e-11, less_than: 1.0e21, min: 0.1, max: 123_456.789_012_345]
+
+      assert ValibotSchemaGenerator.format_float(constraints) ==
+               "v.pipe(v.number(), v.minValue(0.1), v.maxValue(123456.789012345), " <>
+                 "v.gtValue(1.0e-11), v.ltValue(1.0e21))"
+
+      assert AshTypescript.Codegen.ZodSchemaGenerator.format_float(constraints) ==
+               "z.number().min(0.1).max(123456.789012345).gt(1.0e-11).lt(1.0e21)"
     end
 
     test "float without constraints generates plain v.number()" do

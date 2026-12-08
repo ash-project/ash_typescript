@@ -213,7 +213,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
       :array ->
         inner_ts = map_type_info(type_info.item_type, direction, custom_fields?)
-        wrap_array(inner_ts)
+        wrap_array(inner_ts, type_info, direction)
 
       kind when kind in [:resource, :embedded_resource] ->
         resource = type_info.resource_module || type_info.module
@@ -419,6 +419,24 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
   defp wrap_array(inner_type), do: "Array<#{inner_type}>"
 
+  # An array with `nil_items?: true` takes and returns `null` items; one with
+  # `remove_nil_items?: true` takes them (the server drops them) and never
+  # returns them.
+  defp wrap_array(inner_type, %Type{} = array, direction) do
+    if nil_items?(array, direction),
+      do: wrap_array("#{inner_type} | null"),
+      else: wrap_array(inner_type)
+  end
+
+  @doc false
+  @spec nil_items?(Type.t(), :input | :output) :: boolean()
+  def nil_items?(%Type{constraints: constraints}, direction) do
+    constraints = constraints || []
+
+    Keyword.get(constraints, :nil_items?, false) or
+      (direction == :input and Keyword.get(constraints, :remove_nil_items?, false))
+  end
+
   defp map_resource(resource, :input), do: Helpers.resource_input_type_name(resource)
 
   defp map_resource(resource, :output),
@@ -597,8 +615,12 @@ defmodule AshTypescript.Codegen.TypeMapper do
     CustomTypeAliases.plain_name(definition) || map_plain_output_type(definition, false, seen)
   end
 
-  defp map_plain_output_type(%Type{kind: :array, item_type: item_type}, custom_fields?, seen),
-    do: wrap_array(map_plain_output_type(item_type, custom_fields?, seen))
+  defp map_plain_output_type(
+         %Type{kind: :array, item_type: item_type} = array,
+         custom_fields?,
+         seen
+       ),
+       do: wrap_array(map_plain_output_type(item_type, custom_fields?, seen), array, :output)
 
   defp map_plain_output_type(%Type{kind: kind} = type_info, _custom_fields?, seen)
        when kind in [:map, :keyword, :tuple, :struct] do
@@ -857,8 +879,8 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
   defp union_member_output(type, nil), do: map_union_member_from_spec(type, :output)
 
-  defp union_member_output(%Type{kind: :array, item_type: item_type}, schema),
-    do: wrap_array(union_member_output(item_type, schema))
+  defp union_member_output(%Type{kind: :array, item_type: item_type} = array, schema),
+    do: wrap_array(union_member_output(item_type, schema), array, :output)
 
   defp union_member_output(%Type{}, schema), do: schema
 

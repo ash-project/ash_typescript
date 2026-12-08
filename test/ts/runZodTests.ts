@@ -13,6 +13,7 @@ import * as routePass from "./zod/shouldPass/routeSchemas";
 import * as routeFail from "./zod/shouldFail/routeSchemas";
 import * as recursivePass from "./zod/shouldPass/recursiveSchemas";
 import * as recursiveFail from "./zod/shouldFail/recursiveSchemas";
+import * as stringTypeValues from "./zod/shouldPass/stringTypeValues";
 
 interface TestResult {
   name: string;
@@ -180,6 +181,8 @@ runTest("testActionSchemaWithRecursiveArgumentsAccepted", () => recursivePass.te
 runTest("testRecursiveNoteRejectsInvalidNestedReply", () => recursiveFail.testRecursiveNoteRejectsInvalidNestedReply());
 runTest("testMutuallyRecursiveOutlineRejectsInvalidNestedItem", () => recursiveFail.testMutuallyRecursiveOutlineRejectsInvalidNestedItem());
 runTest("testActionSchemaRejectsInvalidPinnedReply", () => recursiveFail.testActionSchemaRejectsInvalidPinnedReply());
+
+runTest("testStringTypeValuesMatchAsh", () => stringTypeValues.testStringTypeValuesMatchAsh());
 
 console.log("\n========================================");
 console.log("Test Results Summary");

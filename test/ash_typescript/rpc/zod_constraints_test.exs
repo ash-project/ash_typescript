@@ -97,21 +97,21 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
           "array_constraints"
         )
 
-      assert zod_schema =~ "minimumReferenceIds: z.array(z.uuid()).min(1)"
+      assert zod_schema =~ "minimumReferenceIds: z.array(z.guid()).min(1)"
     end
 
     test "generates max_length constraint for array arguments" do
       action = AshTypescript.Test.SpecHelpers.spec_action(OrgTodo, :validate_array_constraints)
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "array_constraints")
 
-      assert zod_schema =~ "maximumReferenceIds: z.array(z.uuid()).max(16)"
+      assert zod_schema =~ "maximumReferenceIds: z.array(z.guid()).max(16)"
     end
 
     test "generates both array cardinality constraints" do
       action = AshTypescript.Test.SpecHelpers.spec_action(OrgTodo, :validate_array_constraints)
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "array_constraints")
 
-      assert zod_schema =~ "boundedReferenceIds: z.array(z.uuid()).min(1).max(16)"
+      assert zod_schema =~ "boundedReferenceIds: z.array(z.guid()).min(1).max(16)"
     end
 
     test "preserves item constraints alongside array cardinality constraints" do
@@ -144,10 +144,10 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "array_constraints")
 
       assert zod_schema =~
-               "optionalReferenceIds: z.array(z.uuid()).max(16).optional()"
+               "optionalReferenceIds: z.array(z.guid()).max(16).optional()"
 
       assert zod_schema =~
-               "nullableReferenceIds: z.array(z.uuid()).min(1).nullable().optional()"
+               "nullableReferenceIds: z.array(z.guid()).min(1).nullable().optional()"
     end
   end
 
@@ -201,7 +201,7 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "create_org_todo")
 
       # Fields without constraints should not crash
-      assert zod_schema =~ "userId: z.uuid()"
+      assert zod_schema =~ "userId: z.guid()"
       assert is_binary(zod_schema)
     end
 

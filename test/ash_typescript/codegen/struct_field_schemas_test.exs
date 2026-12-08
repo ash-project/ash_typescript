@@ -91,7 +91,7 @@ defmodule AshTypescript.Codegen.StructFieldSchemasTest do
     assert schemas(manifest, ZodSchemaGenerator) =~ """
            export const StructFieldShapeZodSchema = z.object({
              corners: z.array(z.object({ x: z.number().int().nullable().optional() })).nullable().optional(),
-             id: z.uuid().optional(),
+             id: z.guid().optional(),
              origin: z.object({ x: z.number().int().nullable().optional() }).nullable().optional(),
            });
            """

@@ -12,36 +12,38 @@ defmodule AshTypescript.Codegen.ZodSchemaGenerator do
 
   @behaviour AshTypescript.Codegen.SchemaFormatter
 
-  alias AshTypescript.Codegen.SchemaCore
+  alias AshTypescript.Codegen.{SchemaCore, StringPatterns}
 
   # ─────────────────────────────────────────────────────────────────
   # Type Constants
   # ─────────────────────────────────────────────────────────────────
 
-  @simple_primitives %{
-    Ash.Type.Boolean => "z.boolean()",
-    Ash.Type.UUID => "z.uuid()",
-    Ash.Type.UUIDv7 => "z.uuid()",
-    Ash.Type.Date => "z.iso.date()",
-    Ash.Type.Time => "z.string().time()",
-    Ash.Type.TimeUsec => "z.string().time()",
-    Ash.Type.UtcDatetime => "z.iso.datetime()",
-    Ash.Type.UtcDatetimeUsec => "z.iso.datetime()",
-    Ash.Type.DateTime => "z.iso.datetime()",
-    Ash.Type.NaiveDatetime => "z.iso.datetime()",
-    Ash.Type.Duration => "z.iso.duration()",
-    Ash.Type.DurationName => "z.string()",
-    Ash.Type.Decimal => "z.string()",
-    Ash.Type.Binary => "z.string()",
-    Ash.Type.UrlEncodedBinary => "z.string()",
-    Ash.Type.File => "z.any()",
-    # A function can never cross a JSON boundary, so there is nothing to
-    # validate; this matches the generated TS type (`export type Function = any`).
-    Ash.Type.Function => "z.any()",
-    Ash.Type.Term => "z.any()",
-    Ash.Type.Vector => "z.array(z.number())",
-    Ash.Type.Module => "z.string()"
-  }
+  # Date/time and duration types share one pattern per family with the
+  # valibot generator (`StringPatterns`).
+  @pattern_primitives Map.new(StringPatterns.types(), fn type ->
+                        {type, "z.string().regex(#{StringPatterns.pattern!(type)})"}
+                      end)
+
+  @simple_primitives Map.merge(
+                       %{
+                         Ash.Type.Boolean => "z.boolean()",
+                         Ash.Type.UUID => "z.guid()",
+                         Ash.Type.UUIDv7 => "z.guid()",
+                         Ash.Type.Date => "z.iso.date()",
+                         Ash.Type.DurationName => "z.string()",
+                         Ash.Type.Decimal => "z.string()",
+                         Ash.Type.Binary => "z.string()",
+                         Ash.Type.UrlEncodedBinary => "z.string()",
+                         Ash.Type.File => "z.any()",
+                         # A function can never cross a JSON boundary, so there is nothing to
+                         # validate; this matches the generated TS type (`export type Function = any`).
+                         Ash.Type.Function => "z.any()",
+                         Ash.Type.Term => "z.any()",
+                         Ash.Type.Vector => "z.array(z.number())",
+                         Ash.Type.Module => "z.string()"
+                       },
+                       @pattern_primitives
+                     )
 
   # ─────────────────────────────────────────────────────────────────
   # SchemaFormatter callbacks
@@ -145,20 +147,20 @@ defmodule AshTypescript.Codegen.ZodSchemaGenerator do
     "z.string()"
     |> add_string_min(effective_min)
     |> add_string_max(max_length)
-    |> add_string_regex(Keyword.get(constraints, :match))
+    |> add_string_regex(SchemaCore.js_match(Keyword.get(constraints, :match)))
   end
 
   defp add_min(s, nil), do: s
-  defp add_min(s, n), do: "#{s}.min(#{n})"
+  defp add_min(s, n), do: "#{s}.min(#{SchemaCore.js_number(n)})"
 
   defp add_max(s, nil), do: s
-  defp add_max(s, n), do: "#{s}.max(#{n})"
+  defp add_max(s, n), do: "#{s}.max(#{SchemaCore.js_number(n)})"
 
   defp add_gt(s, nil), do: s
-  defp add_gt(s, n), do: "#{s}.gt(#{n})"
+  defp add_gt(s, n), do: "#{s}.gt(#{SchemaCore.js_number(n)})"
 
   defp add_lt(s, nil), do: s
-  defp add_lt(s, n), do: "#{s}.lt(#{n})"
+  defp add_lt(s, n), do: "#{s}.lt(#{SchemaCore.js_number(n)})"
 
   defp add_string_min(s, nil), do: s
   defp add_string_min(s, n), do: "#{s}.min(#{n})"
@@ -167,22 +169,8 @@ defmodule AshTypescript.Codegen.ZodSchemaGenerator do
   defp add_string_max(s, n), do: "#{s}.max(#{n})"
 
   defp add_string_regex(s, nil), do: s
+  defp add_string_regex(s, {:ok, literal}), do: "#{s}.regex(#{literal})"
 
-  defp add_string_regex(s, regex) when is_struct(regex, Regex) do
-    source = Regex.source(regex)
-
-    if SchemaCore.regex_safe_for_js?(source) do
-      flags = SchemaCore.build_js_flags(Regex.opts(regex))
-      escaped = String.replace(source, "/", "\\/")
-      "#{s}.regex(/#{escaped}/#{flags})"
-    else
-      s
-    end
-  end
-
-  defp add_string_regex(s, {Spark.Regex, :cache, [pattern, opts]}) do
-    add_string_regex(s, Spark.Regex.cache(pattern, opts))
-  end
-
-  defp add_string_regex(s, _other), do: s
+  defp add_string_regex(s, {:skip, reason}),
+    do: "#{s} #{SchemaCore.skipped_regex_comment(reason)}"
 end

@@ -24,6 +24,7 @@ defmodule AshTypescript.Rpc.CustomTypeSchemaTest do
   alias Ash.Info.Manifest.Generator.TypeResolver
   alias Ash.Info.Manifest.Type, as: SpecType
   alias AshTypescript.Codegen.SchemaCore
+  alias AshTypescript.Codegen.StringPatterns
   alias AshTypescript.Codegen.ValibotSchemaGenerator
   alias AshTypescript.Codegen.ZodSchemaGenerator
   alias AshTypescript.CustomTypes.{Field, MapType, Scalar}
@@ -179,8 +180,10 @@ defmodule AshTypescript.Rpc.CustomTypeSchemaTest do
     end
 
     test "derives from storage for datetime-backed types" do
-      assert zod(DatetimeStorageType) == "z.iso.datetime()"
-      assert valibot(DatetimeStorageType) == "v.pipe(v.string(), v.isoTimestamp())"
+      pattern = StringPatterns.pattern!(Ash.Type.UtcDatetimeUsec)
+
+      assert zod(DatetimeStorageType) == "z.string().regex(#{pattern})"
+      assert valibot(DatetimeStorageType) == "v.pipe(v.string(), v.regex(#{pattern}))"
     end
 
     test "derives an array schema for array storage" do
