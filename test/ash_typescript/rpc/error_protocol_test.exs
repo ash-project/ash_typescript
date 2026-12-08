@@ -165,6 +165,26 @@ defmodule AshTypescript.Rpc.ErrorProtocolTest do
       assert result.fields == [:age]
     end
 
+    test "NoSuchInput error includes the rejected input" do
+      error =
+        Ash.Error.Invalid.NoSuchInput.exception(
+          resource: AshTypescript.Test.Todo,
+          action: :create,
+          input: :internal_tracking_id,
+          inputs: [:title],
+          path: [:input, :internal_tracking_id]
+        )
+
+      result = Error.to_error(error)
+
+      assert is_binary(result.message)
+      assert result.short_message == "Unknown input"
+      assert result.type == "unknown_input"
+      assert result.vars == %{field: :internal_tracking_id}
+      assert result.fields == [:internal_tracking_id]
+      assert result.path == [:input, :internal_tracking_id]
+    end
+
     test "errors without path default to empty list" do
       error = %Ash.Error.Query.Required{
         field: :name,
@@ -248,6 +268,25 @@ defmodule AshTypescript.Rpc.ErrorProtocolTest do
       assert result.type == "required"
       # Field names are formatted for client
       assert result.fields == ["email"]
+    end
+
+    test "processes NoSuchInput as a client validation error" do
+      error =
+        Ash.Error.Invalid.NoSuchInput.exception(
+          resource: AshTypescript.Test.Todo,
+          action: :create,
+          input: :internal_tracking_id,
+          inputs: [:title],
+          path: [:input, :internal_tracking_id]
+        )
+
+      [result] = Errors.to_errors(error)
+
+      assert result.type == "unknown_input"
+      assert result.fields == ["internalTrackingId"]
+      assert result.path == ["input", "internalTrackingId"]
+      assert result.vars == %{field: "internalTrackingId"}
+      refute Map.has_key?(result, :error_id)
     end
 
     test "processes multiple errors" do
