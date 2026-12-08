@@ -200,15 +200,15 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.ChannelRenderer do
 
   # The page config field spans multiple list elements (an inline union/object
   # from ConfigBuilder.generate_pagination_config_fields/1, opening with
-  # `page?:` and closing with `);` or `};` at two-space indent). Replaces the
-  # whole run with a single `page?: Page;` so TypeScript infers the Page
-  # generic from the caller's page literal.
+  # `page?:` and closing with `) | false;` or `} | false;` at two-space
+  # indent). Replaces the whole run with a single `page?: Page;` so
+  # TypeScript infers the Page generic from the caller's page literal.
   # Only actions with optional pagination get here, so the field is there.
   defp replace_page_field(config_fields, page_key) do
     opener = "  #{page_key}?:"
     start_idx = Enum.find_index(config_fields, &String.starts_with?(&1, opener))
     {before, [_opener | rest]} = Enum.split(config_fields, start_idx)
-    close_idx = Enum.find_index(rest, &(&1 in ["  );", "  };"]))
+    close_idx = Enum.find_index(rest, &(&1 in ["  ) | false;", "  } | false;"]))
 
     before ++ ["  #{page_key}?: Page;"] ++ Enum.drop(rest, close_idx + 1)
   end

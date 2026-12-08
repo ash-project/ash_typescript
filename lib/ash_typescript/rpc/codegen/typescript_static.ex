@@ -279,6 +279,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
                 #{formatted_after_field()}?: string;
                 #{formatted_before_field()}?: string;
               }
+            | false
             | undefined;
 
           // Metadata
@@ -359,6 +360,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
             #{formatted_after_field()}?: string;
             #{formatted_before_field()}?: string;
           }
+        | false // No pagination: always a plain list
         | undefined;
 
       // Metadata

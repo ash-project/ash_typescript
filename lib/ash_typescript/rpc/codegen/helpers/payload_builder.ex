@@ -144,7 +144,7 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.PayloadBuilder do
       if include_filtering_pagination and context.supports_pagination do
         payload_fields ++
           [
-            "...(config.#{formatted_page_field()} && { #{formatted_page_field()}: config.#{formatted_page_field()} })"
+            "...(config.#{formatted_page_field()} !== undefined && { #{formatted_page_field()}: config.#{formatted_page_field()} })"
           ]
       else
         payload_fields

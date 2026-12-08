@@ -123,6 +123,8 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
 
     if supports_offset or supports_keyset do
       optional_mark = if is_required, do: "", else: "?"
+      # `false` turns off pagination that isn't required: always a plain list.
+      page_false = if is_required, do: "", else: " | false"
       limit_required = if is_required and not has_default_limit, do: "", else: "?"
 
       cond do
@@ -130,21 +132,24 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
           generate_mixed_pagination_config_fields(
             limit_required,
             supports_countable,
-            optional_mark
+            optional_mark,
+            page_false
           )
 
         supports_offset ->
           generate_offset_pagination_config_fields(
             limit_required,
             supports_countable,
-            optional_mark
+            optional_mark,
+            page_false
           )
 
         supports_keyset ->
           generate_keyset_pagination_config_fields(
             limit_required,
             supports_countable,
-            optional_mark
+            optional_mark,
+            page_false
           )
       end
     else
@@ -416,7 +421,12 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
     end
   end
 
-  defp generate_offset_pagination_config_fields(limit_required, supports_countable, optional_mark) do
+  defp generate_offset_pagination_config_fields(
+         limit_required,
+         supports_countable,
+         optional_mark,
+         page_false
+       ) do
     fields = [
       "    #{formatted_limit_field()}#{limit_required}: number;",
       "    #{formatted_offset_field()}?: number;",
@@ -436,11 +446,16 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
     ] ++
       fields ++
       [
-        "  };"
+        "  }#{page_false};"
       ]
   end
 
-  defp generate_keyset_pagination_config_fields(limit_required, supports_countable, optional_mark) do
+  defp generate_keyset_pagination_config_fields(
+         limit_required,
+         supports_countable,
+         optional_mark,
+         page_false
+       ) do
     count_type = if supports_countable, do: "boolean", else: "never"
 
     fields = [
@@ -456,13 +471,18 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
     ] ++
       fields ++
       [
-        "  };"
+        "  }#{page_false};"
       ]
   end
 
   # The `never` keys keep a page from mixing offset and keyset params (a union
   # accepts a key of either branch otherwise); both branches take `count`.
-  defp generate_mixed_pagination_config_fields(limit_required, supports_countable, optional_mark) do
+  defp generate_mixed_pagination_config_fields(
+         limit_required,
+         supports_countable,
+         optional_mark,
+         page_false
+       ) do
     count_fields =
       if supports_countable, do: ["      #{formatted_count_field()}?: boolean;"], else: []
 
@@ -497,7 +517,7 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ConfigBuilder do
         "    }"
       ] ++
       [
-        "  );"
+        "  )#{page_false};"
       ]
   end
 end

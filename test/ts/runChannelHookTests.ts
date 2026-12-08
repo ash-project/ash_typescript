@@ -217,6 +217,18 @@ async function main() {
     assertEqual(channel.pushes[0]?.timeout, 5000, "timeout");
   });
 
+  await runTest("`page: false` is sent as is", async () => {
+    const channel = new FakeChannel();
+    listTodosChannel({
+      channel: channel as any,
+      fields: ["id"],
+      page: false,
+      resultHandler: () => {},
+    });
+    await settled();
+    assertEqual(channel.pushes[0]?.payload?.page, false, "page");
+  });
+
   if (failures > 0) {
     // An unhandled rejection exits node with a non-zero status
     throw new Error(`${failures} channel hook test(s) failed`);
