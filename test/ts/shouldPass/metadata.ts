@@ -123,6 +123,10 @@ if (createWithMetadata.success) {
   const metaNumber: number = createWithMetadata.metadata.someNumber;
   const metaBoolean: boolean | null | undefined =
     createWithMetadata.metadata.someBoolean;
+
+  // A nilable metadata field is always sent, as null when unset
+  const metaBooleanKey: { someBoolean: boolean | null } =
+    createWithMetadata.metadata;
 }
 
 // Test 6: Update action with metadata - must explicitly request metadata fields

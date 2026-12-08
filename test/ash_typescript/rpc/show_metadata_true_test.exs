@@ -95,7 +95,7 @@ defmodule AshTypescript.Rpc.ShowMetadataTrueTest do
 
                export type #{type_name}Metadata = {
                  someString: string;
-                 someNumber?: number;
+                 someNumber: number | null;
                };
                """
     end

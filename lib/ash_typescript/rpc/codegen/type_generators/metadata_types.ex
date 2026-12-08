@@ -54,11 +54,14 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes do
         Enum.map(metadata_fields_to_include, fn metadata_field ->
           ts_type = TypeMapper.map_plain_type(metadata_field.type, :output)
 
-          optional = Map.get(metadata_field, :allow_nil?, true)
+          # The runtime sends every requested metadata field, a nilable unset
+          # one as `null`, so the key is always present.
+          ts_type =
+            if Map.get(metadata_field, :allow_nil?, true), do: "#{ts_type} | null", else: ts_type
 
           formatted_name = ClientNames.metadata_field(wire, metadata_field.name)
 
-          "  #{formatted_name}#{if optional, do: "?", else: ""}: #{ts_type};"
+          "  #{formatted_name}: #{ts_type};"
         end)
 
       """

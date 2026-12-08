@@ -379,6 +379,98 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   # Expanded aggregate filter types
   # ──────────────────────────────────────────────────
 
+  describe "calculation arguments in filter types" do
+    setup do
+      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+      {:ok, ts_output: ts_output}
+    end
+
+    # The keys of `field` in `<resource>FilterInput`.
+    defp filter_block(ts_output, resource, field) do
+      [_, block] =
+        Regex.run(
+          ~r/export type #{resource}FilterInput = \{.*?\n  #{field}\?: \{\n(.*?)\n  \};/s,
+          ts_output
+        )
+
+      block
+    end
+
+    # The `__args` type of a calculation in `<resource>ResourceSchema`.
+    defp args_type(ts_output, resource, field) do
+      [_, schema] =
+        Regex.run(~r/export type #{resource}ResourceSchema = \{\n(.*?)\n\};/s, ts_output)
+
+      [_, args] =
+        Regex.run(
+          ~r/^  #{field}: \{ __type: "ComplexCalculation"; .*; __args: (.*); \};$/m,
+          schema
+        )
+
+      args
+    end
+
+    test "a calculation with a required argument takes its arguments under a required input key",
+         %{ts_output: ts_output} do
+      args = args_type(ts_output, "Task", "themeLabel")
+
+      assert args =~ "theme: "
+      assert filter_block(ts_output, "Task", "themeLabel") =~ "\n    input: #{args};"
+    end
+
+    test "a calculation whose arguments are all optional takes an optional input key",
+         %{ts_output: ts_output} do
+      args = args_type(ts_output, "Todo", "filteredData")
+
+      assert filter_block(ts_output, "Todo", "filteredData") =~ "\n    input?: #{args};"
+    end
+
+    test "a calculation without arguments has no input key", %{ts_output: ts_output} do
+      refute filter_block(ts_output, "Todo", "isOverdue") =~ "input"
+    end
+
+    test "the runtime needs the input key the types name" do
+      run = fn filter ->
+        AshRpc.run_action(
+          AshTypescript.RpcProfile,
+          AshTypescript.Test.TestHelpers.build_rpc_conn(),
+          %{"action" => "list_tasks", "fields" => ["id"], "filter" => filter}
+        )
+      end
+
+      assert %{"success" => true} =
+               run.(%{"themeLabel" => %{"eq" => "themed", "input" => %{"theme" => %{}}}})
+
+      assert %{"success" => false} = run.(%{"themeLabel" => %{"eq" => "themed"}})
+    end
+  end
+
+  describe "sort fields the runtime rejects" do
+    # Codegen lists the fields `AshRpc.Introspection.sortable_field?/3`
+    # accepts, the runtime's own rule. Ash still refuses a field whose type
+    # the data layer can't sort (`metadata`, an embedded resource on ETS),
+    # which the manifest doesn't record; this pins that one difference, so
+    # the test fails when it changes.
+    test "taskSortFields offers exactly these fields the runtime rejects" do
+      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+      [_, fields] = Regex.run(~r/export const taskSortFields = \[(.*)\] as const;/, ts_output)
+
+      rejected =
+        for [field] <- Regex.scan(~r/"(\w+)"/, fields, capture: :all_but_first),
+            not match?(
+              %{"success" => true},
+              AshRpc.run_action(
+                AshTypescript.RpcProfile,
+                AshTypescript.Test.TestHelpers.build_rpc_conn(),
+                %{"action" => "list_tasks", "fields" => ["id"], "sort" => field}
+              )
+            ),
+            do: field
+
+      assert rejected == ["metadata"]
+    end
+  end
+
   describe "aggregate filter types for all kinds" do
     test ":exists aggregate generates boolean filter (no isNil — :exists never nil)" do
       result = FilterTypes.generate_filter_type(AshTypescript.Test.Todo)

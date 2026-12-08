@@ -193,9 +193,9 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
       assert rpc =~
                """
                export type ReadTasksWithTypedMapMetadataMetadata = {
-                 auditEntries?: Array<{fieldName: string | null, oldValue: string | null}>;
-                 completionInfo?: {completedAt: string | null, completedBy: string | null};
-                 total?: Money;
+                 auditEntries: Array<{fieldName: string | null, oldValue: string | null}> | null;
+                 completionInfo: {completedAt: string | null, completedBy: string | null} | null;
+                 total: Money | null;
                };
                """
     end

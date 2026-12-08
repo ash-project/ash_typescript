@@ -8,7 +8,7 @@
 // union leaves out its members that are records, and a structured value has
 // no ordering operators.
 
-import { listTodos } from "../generated";
+import { listTasks, listTodos } from "../generated";
 
 // An embedded resource takes isNil only
 export const embeddedEq = await listTodos({
@@ -55,4 +55,11 @@ export const unionInternalName = await listTodos({
   fields: ["id"],
   // @ts-expect-error - priority_value is the internal member name
   filter: { content: { eq: { priority_value: 8 } } },
+});
+
+// A calculation with a required argument needs it under `input`
+export const calculationInputMissing = await listTasks({
+  fields: ["id"],
+  // @ts-expect-error - themeLabel's theme argument is required
+  filter: { themeLabel: { eq: "themed" } },
 });

@@ -609,7 +609,7 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
   # schema.
   def calculation_field_type(resource, %Ash.Info.Manifest.Field{} = field, return_type \\ nil) do
     return_type = spec_calculation_return_type(field, return_type)
-    args_type = spec_calculation_args_type(resource, field.name, field.arguments)
+    args_type = calculation_args_type(resource, field.name, field.arguments)
     "{ __type: \"ComplexCalculation\"; __returnType: #{return_type}; __args: #{args_type}; }"
   end
 
@@ -645,7 +645,10 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
     end
   end
 
-  defp spec_calculation_args_type(resource, calc, arguments) do
+  @doc false
+  # The object type of a calculation's arguments, as a selection's `args` and a
+  # filter's `input` take them.
+  def calculation_args_type(resource, calc, arguments) do
     args =
       arguments
       |> Enum.map_join("; ", fn arg ->

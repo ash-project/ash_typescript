@@ -36,7 +36,7 @@ defmodule AshTypescript.Codegen.FilterTypes do
   # `AshTypescript.Resource` extension).
 
   alias Ash.Info.Manifest.Type
-  alias AshTypescript.Codegen.{ClientNames, Helpers, TypeMapper}
+  alias AshTypescript.Codegen.{ClientNames, Helpers, ResourceSchemas, TypeMapper}
   alias AshTypescript.Rpc.Codegen.FunctionNames
 
   # The typed operators: canonical operator names (`%ApplicableOperator{}.name`,
@@ -201,7 +201,8 @@ defmodule AshTypescript.Codegen.FilterTypes do
         else: comparable_type(field.type, lookups)
 
     lines =
-      manifest_operations(field, base_type) ++ manifest_function_operations(field, base_type)
+      manifest_operations(field, base_type) ++
+        manifest_function_operations(field, base_type) ++ calculation_input(field, api_resource)
 
     formatted_name = ClientNames.resource_field(api_resource, field.name)
 
@@ -211,6 +212,22 @@ defmodule AshTypescript.Codegen.FilterTypes do
       };
     """
   end
+
+  # A calculation with arguments takes them under the `input` key, required
+  # when one of them is.
+  defp calculation_input(
+         %Ash.Info.Manifest.Field{kind: :calculation, arguments: [_ | _]} = field,
+         api_resource
+       ) do
+    optional = if Enum.any?(field.arguments, &required_argument?/1), do: "", else: "?"
+    args = ResourceSchemas.calculation_args_type(api_resource, field.name, field.arguments)
+
+    ["    #{filter_key(:input)}#{optional}: #{args};"]
+  end
+
+  defp calculation_input(_field, _api_resource), do: []
+
+  defp required_argument?(argument), do: not (argument.allow_nil? or argument.has_default?)
 
   # Translates the field's `%ApplicableOperator{}` records into TS lines,
   # gating `:is_nil` by `allow_nil?` so we don't expose a no-op operator on

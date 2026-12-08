@@ -7,7 +7,7 @@
 // RPC pipeline by test/ash_typescript/rpc/ts_runtime_validation_test.exs, so
 // every value the types accept, the runtime accepts too.
 
-import { listTodos } from "../generated";
+import { listTasks, listTodos } from "../generated";
 
 export const unionEq = await listTodos({
   fields: ["id", "title"],
@@ -57,4 +57,23 @@ export const combined = await listTodos({
       { options: { eq: { priority: 5 } } },
     ],
   },
+});
+
+// A calculation with arguments takes them under `input`, required when one
+// of them is
+export const calculationInputRequired = await listTasks({
+  fields: ["id"],
+  filter: {
+    themeLabel: { eq: "themed", input: { theme: { color: "#336699", code: "code-a1" } } },
+  },
+});
+
+export const calculationInputOptional = await listTodos({
+  fields: ["id"],
+  filter: { filteredData: { eq: "filtered" } },
+});
+
+export const calculationInputOptionalGiven = await listTodos({
+  fields: ["id"],
+  filter: { filteredData: { eq: "filtered", input: { afterDate: null } } },
 });

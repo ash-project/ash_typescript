@@ -77,7 +77,10 @@ defmodule AshTypescript.Codegen.PlainPositionTypesTest do
     end
 
     test "a value that reaches a non-embedded resource only has isNil", %{content: content} do
-      assert filter_field(content, "TodoFilterInput", "self") == "\n    isNil?: boolean;"
+      # `self` also takes its (optional) calculation arguments under `input`.
+      assert filter_field(content, "TodoFilterInput", "self") ==
+               "\n    isNil?: boolean;\n    input?: { prefix?: string | null; count?: number | null; " <>
+                 "enabled?: boolean | null; data?: Record<string, any> | null };"
     end
   end
 
