@@ -1056,7 +1056,10 @@ config :ash_typescript,
   ]
 ```
 
-The types, RPC and routes files each import them:
+The types, RPC and routes files each import them. The RPC file imports them
+as values; the types and routes files use them in types only, so they import
+them as types, which TypeScript erases (`import type * as CustomTypes from
+"./customTypes";`):
 
 ```typescript
 import * as CustomTypes from "./customTypes";

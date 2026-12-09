@@ -63,14 +63,22 @@ defmodule AshTypescript.Codegen.ImportResolver do
 
     * `target_output_file` - The output file that will contain the import statements
     * `imports` - List of import config maps with `:import_name` and `:file` keys
+    * `opts` - `type_only: true` writes `import type * as`, for a file that uses
+      the modules in types only. TypeScript erases such an import, so the file
+      never loads the module at runtime, even under `verbatimModuleSyntax`.
 
   ## Examples
 
       iex> resolve_custom_imports("assets/js/ash_rpc.ts", [%{import_name: "Hooks", file: "assets/js/hooks.ts"}])
       "import * as Hooks from \\"./hooks\\";"
+
+      iex> resolve_custom_imports("assets/js/ash_types.ts", [%{import_name: "CustomTypes", file: "assets/js/types.ts"}], type_only: true)
+      "import type * as CustomTypes from \\"./types\\";"
   """
-  @spec resolve_custom_imports(String.t(), list(map())) :: String.t()
-  def resolve_custom_imports(target_output_file, imports) do
+  @spec resolve_custom_imports(String.t(), list(map()), keyword()) :: String.t()
+  def resolve_custom_imports(target_output_file, imports, opts \\ []) do
+    statement = if Keyword.get(opts, :type_only, false), do: "import type", else: "import"
+
     imports
     |> Enum.map(fn import_config ->
       import_name = Map.get(import_config, :import_name)
@@ -78,7 +86,7 @@ defmodule AshTypescript.Codegen.ImportResolver do
 
       if import_name && file_path do
         resolved = resolve_import_path(target_output_file, file_path)
-        "import * as #{import_name} from \"#{resolved}\";"
+        "#{statement} * as #{import_name} from \"#{resolved}\";"
       else
         ""
       end

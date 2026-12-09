@@ -165,7 +165,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `generate_validation_functions` | `boolean` | `false` | Whether to generate form validation functions |
 | `generate_phx_channel_rpc_actions` | `boolean` | `false` | Whether to generate Phoenix channel-based RPC functions |
 | `phoenix_import_path` | `string` | `"phoenix"` | Import path for Phoenix library |
-| `import_into_generated` | `list(map)` | `[]` | Imports (`%{import_name: "RpcHooks", file: "assets/js/rpcHooks.ts"}`, `file` relative to the project root) added as `import * as` lines to the types, RPC and routes files, for hook modules and custom types |
+| `import_into_generated` | `list(map)` | `[]` | Imports (`%{import_name: "RpcHooks", file: "assets/js/rpcHooks.ts"}`, `file` relative to the project root) added to the RPC file as `import * as` lines, and to the types and routes files as `import type * as` lines (they use them in types only), for hook modules and custom types |
 | `zod_import_into_generated` | `list` | `[]` | Extra imports for the generated Zod schema file |
 | `valibot_import_into_generated` | `list` | `[]` | Extra imports for the generated Valibot schema file |
 | `untyped_map_type` | `string` | `"Record<string, any>"` | TypeScript type for untyped maps |

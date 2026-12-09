@@ -415,7 +415,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * typed-controller: of a route mounted under several scopes, each scope's `as:` name is its prefix even when the names end alike (`adminLoginPath` and `superadminLoginPath` for `as: :admin` and `as: :superadmin`); before, the prefixes were found by comparing helper names character by character, which gave `loginPath` and `superLoginPath`
 
-* typed-controller: the routes file imports the `import_into_generated` modules (deduplicated by `import_name` with `typed_controller_import_into_generated`, whose entry wins) in `:full` and `:paths_only` mode, so a route whose types use an imported custom type compiles; before, it never imported `import_into_generated`, and under `:paths_only` imported nothing. An `import_name` equal to a name the routes file declares now fails codegen ("… imports names that it also imports from … or declares")
+* typed-controller: the routes file imports the `import_into_generated` modules (deduplicated by `import_name` with `typed_controller_import_into_generated`, whose entry wins) in `:full` and `:paths_only` mode, as types only (`import type * as`, which TypeScript erases, so the routes file never loads them at runtime and can't form an import cycle through them), so a route whose types use an imported custom type compiles; before, it never imported `import_into_generated`, and under `:paths_only` imported nothing. An `import_name` equal to a name the routes file declares now fails codegen ("… imports names that it also imports from … or declares")
 
 ## [v0.19.3](https://github.com/ash-project/ash_typescript/compare/v0.19.2...v0.19.3) (2026-10-24)
 

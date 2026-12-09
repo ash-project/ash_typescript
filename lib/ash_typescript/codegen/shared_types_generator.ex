@@ -134,13 +134,16 @@ defmodule AshTypescript.Codegen.SharedTypesGenerator do
     end
   end
 
+  # The shared types file uses `import_into_generated` modules in types only,
+  # so `import type`: it never loads them at runtime (see
+  # `ImportResolver.resolve_custom_imports/3`).
   defp generate_custom_imports(target_output_file) do
     case Application.get_env(:ash_typescript, :import_into_generated) do
       nil ->
         ""
 
       imports ->
-        ImportResolver.resolve_custom_imports(target_output_file, imports)
+        ImportResolver.resolve_custom_imports(target_output_file, imports, type_only: true)
     end
   end
 end

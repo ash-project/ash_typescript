@@ -73,4 +73,19 @@ defmodule AshTypescript.Codegen.ImportResolverTest do
              ) == "../ash_rpc"
     end
   end
+
+  describe "resolve_custom_imports/3" do
+    @hooks [%{import_name: "Hooks", file: "assets/js/hooks.ts"}]
+
+    test "imports each module as a namespace value by default" do
+      assert ImportResolver.resolve_custom_imports("assets/js/ash_rpc.ts", @hooks) ==
+               ~s{import * as Hooks from "./hooks";}
+    end
+
+    test "type_only: true imports it as types, which TypeScript erases" do
+      assert ImportResolver.resolve_custom_imports("assets/js/ash_routes.ts", @hooks,
+               type_only: true
+             ) == ~s{import type * as Hooks from "./hooks";}
+    end
+  end
 end

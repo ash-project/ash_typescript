@@ -1020,6 +1020,13 @@ import * as RouteHooks from "./routeHooks";
 import * as Analytics from "./analytics";
 ```
 
+The routes file uses the `import_into_generated` modules in types only, so it
+imports them as types (`import type * as CustomTypes from "./customTypes";`).
+TypeScript erases those imports, so the routes file never loads those modules
+at runtime: a hooks module that imports code which imports the routes file
+makes no import cycle. Modules the routes file calls (hooks, a base URL) go in
+`typed_controller_import_into_generated`.
+
 ## Validation Schema Generation (Zod & Valibot)
 
 When `generate_zod_schemas: true` is configured, every route with non-path arguments — mutations and GET routes alike — also generates a Zod validation schema:

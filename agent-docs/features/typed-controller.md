@@ -641,7 +641,7 @@ This is useful when mutations are handled via a different client library or dire
 
 The `TypescriptStatic` module generates boilerplate TypeScript code included once at the top of the routes file:
 
-1. **Import statements** — no Zod import (route schemas live in `ash_zod.ts`). The custom imports are built by `TypescriptStatic.generate_imports/1` and emitted in both `:full` and `:paths_only` mode: `import_into_generated` and `typed_controller_import_into_generated`, deduplicated by `import_name` (the typed-controller entry wins). The rest of this list is `:full` only
+1. **Import statements** — no Zod import (route schemas live in `ash_zod.ts`). The custom imports are built by `TypescriptStatic.generate_imports/1` and emitted in both `:full` and `:paths_only` mode: `import_into_generated` (as `import type * as`: route types use them in types only, and a type import can't form a runtime cycle, such as RPC hooks importing code that imports the routes file) and `typed_controller_import_into_generated` (as `import * as`), deduplicated by `import_name` (the typed-controller entry wins, as a value import). The rest of this list is `:full` only
 2. **Hook context type** — `TypedControllerHookContext` type alias (if hooks are enabled)
 3. **`TypedControllerConfig` interface** — Configuration object for requests (headers, fetchOptions, customFetch, hookCtx)
 4. **`executeTypedControllerRequest` helper** — Centralizes request execution with hook integration (before/after hooks, custom fetch, header merging)

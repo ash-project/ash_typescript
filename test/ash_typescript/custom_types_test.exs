@@ -132,6 +132,14 @@ defmodule AshTypescript.CustomTypesTest do
       {:ok, result} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
       assert result =~ "import * as CustomTypes from \"./customTypes\";"
     end
+
+    test "the shared types file imports them as types only" do
+      {:ok, files} = AshTypescript.Test.CodegenTestHelper.generate_files()
+      types = AshTypescript.Test.CodegenTestHelper.types_content(files)
+
+      assert types =~ ~s{import type * as CustomTypes from "./customTypes";}
+      refute types =~ ~s{import * as CustomTypes}
+    end
   end
 
   describe "RPC integration with custom types" do

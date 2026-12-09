@@ -77,19 +77,32 @@ defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
   `typed_controller_import_into_generated` (hooks, route-only modules), one
   import per `import_name`, the typed controller entry winning. `""` when there
   are none.
+
+  The routes file uses `import_into_generated` modules in types only, so they
+  are imported with `import type`, which TypeScript erases: the routes file
+  never loads them at runtime. A module such as the RPC hooks, which imports
+  code that imports the routes file, would otherwise make an import cycle.
+  `typed_controller_import_into_generated` modules are imported as values.
   """
   def generate_imports(output_file) do
     typed_controller_imports = AshTypescript.typed_controller_import_into_generated()
     names = MapSet.new(typed_controller_imports, & &1[:import_name])
 
-    imports =
+    type_imports =
       Enum.reject(
         Application.get_env(:ash_typescript, :import_into_generated, []),
         &MapSet.member?(names, &1[:import_name])
-      ) ++
-        typed_controller_imports
+      )
 
-    case ImportResolver.resolve_custom_imports(output_file, imports) do
+    lines =
+      [
+        ImportResolver.resolve_custom_imports(output_file, type_imports, type_only: true),
+        ImportResolver.resolve_custom_imports(output_file, typed_controller_imports)
+      ]
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join("\n")
+
+    case lines do
       "" -> ""
       lines -> lines <> "\n"
     end

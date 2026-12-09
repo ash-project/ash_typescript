@@ -235,7 +235,9 @@ defmodule AshTypescript.TypedController.CodegenTest do
   end
 
   describe "custom imports" do
-    @custom_types_import ~s{import * as CustomTypes from "./customTypes";}
+    # Route types use import_into_generated modules in types only: imported as
+    # types, so the routes file never loads them at runtime.
+    @custom_types_import ~s{import type * as CustomTypes from "./customTypes";}
     @route_hooks_import ~s{import * as RouteHooks from "./routeHooks";}
 
     defp routes_file(env) do
@@ -261,6 +263,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
       typescript = routes_file([])
 
       assert typescript =~ @custom_types_import
+      refute typescript =~ ~s{import * as CustomTypes}
       assert typescript =~ @route_hooks_import
 
       assert typescript =~
@@ -305,7 +308,7 @@ defmodule AshTypescript.TypedController.CodegenTest do
         )
 
       assert typescript =~ ~s{import * as CustomTypes from "./routeTypes";}
-      refute typescript =~ @custom_types_import
+      refute typescript =~ ~s{import type * as CustomTypes}
     end
   end
 
