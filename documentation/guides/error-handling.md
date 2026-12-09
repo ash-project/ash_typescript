@@ -461,8 +461,9 @@ errors and exceptions (`forbidden`, `not_found`, ...). The default is
 `AshRpc.DefaultErrorHandler`, which returns errors unchanged. They don't see
 the errors the runtime reports while parsing the request (`action_not_found`,
 `unknown_input`, field-selection errors, `load_denied`, ...), nor an exception
-that escapes the action and is caught by the runtime (logged, and returned as a
-generic error). Errors found inside a `filter` or `sort` value do reach them,
+that escapes the action and is caught by the runtime (returned as a generic
+error, and logged, or reraised by `AshRpc.Plug` after it responds; see
+[Rescuing exceptions](../reference/configuration.md#rescuing-exceptions)). Errors found inside a `filter` or `sort` value do reach them,
 because they become Ash errors on the query. Redacting in a handler therefore
 covers the action's own errors and those of `filter` and `sort`, not the
 request-parsing errors.

@@ -137,9 +137,15 @@ too skips the macro and calls `AshRpc.Channel.run/3` and
 
 Both return the same client-formatted maps as before. The second argument can
 also be a socket or an `%AshRpc.Context{}` (for LiveViews and background jobs).
-An exception raised while handling a request no longer propagates to the
-caller: it is logged and returned as a generic failure response
-(`unknown_error` for a plain exception). See
+An exception raised while handling a request becomes a generic failure
+response (`unknown_error` for a plain exception). `AshRpc.Plug` sends that
+response and then reraises the exception, so `Plug.ErrorHandler`, Phoenix
+and error trackers such as `Sentry.PlugCapture` still see it. Called directly
+(and from a channel), `run_action` and `validate_action` log it with its
+stacktrace and return the response instead of raising, so code that rescued
+their exceptions gets the response. To have the exception propagate from all
+of them, as before, set `rescue_exceptions?: false` on the manifest module.
+See
 [Calling the Runtime from Elixir](../getting-started/installation.md#calling-the-runtime-from-elixir).
 
 ### Typed queries
@@ -622,8 +628,9 @@ in both (Ash's own errors and exceptions), so a handler may see types it never
 saw before (`forbidden`, `not_found`, ...). Check that your handler handles
 them. They still don't see the errors the runtime reports while parsing the
 request (`action_not_found`, `unknown_input`, field-selection errors, ...), nor
-an exception that escapes the action and is caught by the runtime (logged, and
-returned as a generic error). See
+an exception that escapes the action and is caught by the runtime (returned as
+a generic error, and logged, or reraised by `AshRpc.Plug` after it responds).
+See
 [Custom Error Handlers](../guides/error-handling.md#custom-error-handlers).
 
 ### Validation no longer uses AshPhoenix

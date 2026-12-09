@@ -39,7 +39,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
   * a domain's `error_handler` / `show_raised_errors?` now apply to the errors of building and running the action (Ash's own errors and exceptions) in both `validate_action` and `run_action`, including execution errors in `run_action` that previously skipped them. A handler may now receive error types it never saw before. Request errors the runtime reports while parsing the request (`action_not_found`, `unknown_input`, field-selection errors, …) and exceptions that escape the action still don't pass through them
 
-  * exceptions raised while handling a request no longer propagate to the caller. They are logged with their stacktrace and returned as a generic failure response (`unknown_error` for a plain exception)
+  * an exception raised while handling a request becomes a generic failure response (`unknown_error` for a plain exception). `AshRpc.Plug` sends that response and then reraises the exception, so `Plug.ErrorHandler`, Phoenix and error trackers such as `Sentry.PlugCapture` still see it; channels and direct `AshRpc.run_action/4` / `validate_action/4` calls log it with its stacktrace and return the response instead of raising. `use AshTypescript.Manifest, rescue_exceptions?: false` rescues nothing: the exception propagates from all of them, as before
 
   * removed public functions:
 

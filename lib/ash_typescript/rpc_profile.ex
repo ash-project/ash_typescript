@@ -8,7 +8,9 @@ defmodule AshTypescript.RpcProfile do
   `AshRpc.validate_action/4`, `AshRpc.Plug` and `AshRpc.Channel`.
 
   Error handling comes from each domain's `typescript_rpc` section
-  (`error_handler`, `show_raised_errors?`); policy breakdowns from
+  (`error_handler`, `show_raised_errors?`), and whether exceptions are
+  rescued from the configured manifest module's `rescue_exceptions?` option
+  (default `true`); policy breakdowns from
   `config :ash_typescript, policies: [show_policy_breakdowns?: true]`.
   Request errors a stale client can cause point at regenerating the
   TypeScript file (`stale_client_hint/0`), and `action_not_found` points at
@@ -38,6 +40,19 @@ defmodule AshTypescript.RpcProfile do
 
   def show_raised_errors?(domain),
     do: AshTypescript.Rpc.Info.typescript_rpc_show_raised_errors?(domain)
+
+  @doc """
+  The configured manifest module's `rescue_exceptions?` option
+  (`use AshTypescript.Manifest, rescue_exceptions?: false`), `true` by default.
+  """
+  @impl AshRpc.Profile
+  def rescue_exceptions?,
+    do:
+      Spark.Dsl.Extension.get_persisted(
+        AshTypescript.manifest_module(),
+        :rescue_exceptions?,
+        true
+      )
 
   @impl AshRpc.Profile
   def show_policy_breakdowns? do

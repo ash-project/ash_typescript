@@ -77,6 +77,12 @@ defmodule AshTypescript.Manifest do
         default: [],
         doc:
           "Typed channel modules (`use AshTypescript.TypedChannel`) whose declared events the manifest stores. The only source of typed channels."
+      ],
+      rescue_exceptions?: [
+        type: :boolean,
+        default: true,
+        doc:
+          "Whether an exception raised while handling an RPC request becomes a failure response (`unknown_error` unless it's an Ash error). When `true`, `AshRpc.Plug` sends that response and then reraises the exception, so `Plug.ErrorHandler`, Phoenix and error trackers such as `Sentry.PlugCapture` still see it; `AshRpc.Channel` and direct `AshRpc.run_action/4` calls log it and return the response. When `false`, it propagates from all of them. Read by `AshTypescript.RpcProfile` (`c:AshRpc.Profile.rescue_exceptions?/0`)."
       ]
     ]
 
@@ -90,6 +96,7 @@ defmodule AshTypescript.Manifest do
       @persist {:domains, unquote(opts[:domains])}
       @persist {:typed_controllers, unquote(typed_controllers)}
       @persist {:typed_channels, unquote(typed_channels)}
+      @persist {:rescue_exceptions?, unquote(Keyword.get(opts, :rescue_exceptions?, true))}
       # AshTypescript.RpcMappingSource reads these while the manifest compiles;
       # tracking them recompiles the manifest when the config changes.
       _ = Application.compile_env(:ash_typescript, :output_field_formatter, :camel_case)

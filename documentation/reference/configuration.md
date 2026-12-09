@@ -267,6 +267,35 @@ end
 - Codegen generates nothing for a typed controller or channel that isn't listed, and warns about it (see [Unlisted Typed Module Warning](#unlisted-typed-module-warning)). At runtime, an unlisted typed controller answers every request with a 500, and an unlisted typed channel pushes its payloads unformatted and logs a warning.
 - `config :ash_typescript, typed_controllers: ...` and `typed_channels: ...` aren't read. Compiling the manifest warns while either key is set.
 
+### Rescuing exceptions
+
+An exception raised while handling an RPC request (a bug in a change, a
+failing call to another service) becomes a generic failure response
+(`unknown_error` unless it's an Ash error), so the client always gets the
+usual JSON. What happens to the exception itself depends on the transport:
+
+- `AshRpc.Plug` sends the response, then reraises the exception with its
+  stacktrace. `Plug.ErrorHandler`, Phoenix's error rendering and error
+  trackers that wrap the endpoint (such as `Sentry.PlugCapture`) see it as
+  they would any other exception, and send no second response.
+- `AshRpc.Channel` and direct `AshRpc.run_action/4` / `validate_action/4`
+  calls log it with its stacktrace and return the response, so a channel
+  keeps running.
+
+To rescue nothing, so the exception propagates from all of them before any
+response is sent (a channel process then crashes), set `rescue_exceptions?`
+to `false` on the manifest module:
+
+```elixir
+defmodule MyApp.AshTypescriptManifest do
+  use AshTypescript.Manifest, otp_app: :my_app, rescue_exceptions?: false
+end
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `rescue_exceptions?` | `boolean` | `true` | Whether an exception raised while handling a request becomes a failure response (`AshTypescript.RpcProfile.rescue_exceptions?/0`) |
+
 ### Custom types
 
 Custom types AshTypescript can't type by itself are declared in the manifest module's `custom_types` section: a `scalar` maps a single-value type to TypeScript and validation schemas (`ts_type`, `zod` and `valibot` replace the generated ones), a `map` declares the fields of a map-like type. `ts_alias` exports a type's TypeScript under that name, and a `map` entry without fields opts an `Ash.Type.NewType` with fields (an `Ash.TypedStruct`, …) into an alias. See [Custom Types](../advanced/custom-types.md) and the [Manifest DSL reference](../dsls/DSL-AshTypescript.Manifest.md).

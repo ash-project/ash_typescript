@@ -248,7 +248,11 @@ source, the request params (as the client sends them) and options, and return
 the client-formatted response map: `%{"success" => true, "data" => ...}` or
 `%{"success" => false, "errors" => [...]}`. They never return tuples, and an
 exception raised while handling the request is logged and returned as a
-generic failure response (`unknown_error` for a plain exception).
+generic failure response (`unknown_error` for a plain exception). `AshRpc.Plug`
+sends that response and then reraises the exception, so your error reporting
+sees it. With `rescue_exceptions?: false` on the manifest module, the exception
+propagates instead (see
+[Rescuing exceptions](../reference/configuration.md#rescuing-exceptions)).
 
 The source supplies the actor, tenant and Ash context:
 

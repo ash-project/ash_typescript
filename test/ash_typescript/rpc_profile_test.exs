@@ -40,6 +40,21 @@ defmodule AshTypescript.RpcProfileTest do
     refute RpcProfile.show_policy_breakdowns?()
   end
 
+  defmodule NonRescuingManifest do
+    use AshTypescript.Manifest,
+      otp_app: :ash_typescript,
+      domains: [],
+      rescue_exceptions?: false
+  end
+
+  test "rescue_exceptions?/0 reads the configured manifest module's option, true by default" do
+    assert RpcProfile.rescue_exceptions?() == true
+
+    AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:manifest])
+    Application.put_env(:ash_typescript, :manifest, NonRescuingManifest)
+    assert RpcProfile.rescue_exceptions?() == false
+  end
+
   test "stale_client_hint/0 points at the generated TypeScript file" do
     assert RpcProfile.stale_client_hint() =~ "generated typescript file"
 
