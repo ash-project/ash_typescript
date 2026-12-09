@@ -16,6 +16,10 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyCustomTypeNames do
   #   * an alias equal to a map-like alias plus `Input` (`ShadeInput` next to
   #     `Shade`). Whether `ShadeInput` is emitted depends on rendering, which
   #     this verifier doesn't do, so every `<alias>Input` is reserved;
+  #   * an alias equal to a map-like alias plus `TypedMapSchema`, the schema
+  #     alias (`MoneyTypedMapSchema` next to `Money`). It is emitted only with
+  #     RPC output, but reserved either way. A schema alias itself can't take
+  #     one of the generated names below: none ends in `TypedMapSchema`;
   #   * an alias equal to a name derived from a resource in the manifest
   #     (`XResourceSchema`, `XAttributesOnlySchema`, `XInputSchema`,
   #     `XFilterInput`, `XFilterField`, `XSortField`, where `X` is the
@@ -84,7 +88,8 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyCustomTypeNames do
 
     collisions =
       same_alias(aliases) ++
-        input_names(aliases) ++
+        derived_alias_names(aliases, "Input", "input alias name") ++
+        derived_alias_names(aliases, "TypedMapSchema", "schema alias name") ++
         resource_names(aliases, manifest) ++
         generated_names(aliases, reserved)
 
@@ -119,13 +124,14 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyCustomTypeNames do
     end)
   end
 
-  # Only map-like aliases have an input alias.
-  defp input_names(aliases) do
+  # An alias equal to another type's derived alias name (`suffix` appended to
+  # its alias). Only map-like aliases have derived aliases.
+  defp derived_alias_names(aliases, suffix, description) do
     for {name, module, kind} <- aliases,
         {other_name, other, :map} <- aliases,
-        other != module and other_name <> "Input" == name do
-      "`#{name}` is the TypeScript alias of #{inspect(module)} and the input alias " <>
-        "name of #{inspect(other)}: #{rename_one_of([{module, kind}, {other, :map}])}."
+        other != module and other_name <> suffix == name do
+      "`#{name}` is the TypeScript alias of #{inspect(module)} and the #{description} " <>
+        "of #{inspect(other)}: #{rename_one_of([{module, kind}, {other, :map}])}."
     end
   end
 

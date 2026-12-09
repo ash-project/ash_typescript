@@ -158,7 +158,16 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
     alias_owners = alias_owners(ScalarAliases.aliases(alias_roots), alias_definitions)
 
-    validate_alias_import_names!(alias_owners)
+    # `{name, module}` for every schema alias (`MoneyTypedMapSchema`); they are
+    # emitted with RPC output only. A list, so a name two types share keeps
+    # both owners.
+    schema_aliases =
+      for definition <- alias_definitions,
+          rpc_output_file,
+          name = CustomTypeAliases.schema_name(definition),
+          do: {name, definition.module}
+
+    validate_alias_import_names!(alias_owners, schema_aliases)
 
     schema_formatters =
       for {formatter, true} <- [
@@ -168,7 +177,13 @@ defmodule AshTypescript.Codegen.Orchestrator do
           do: formatter
 
     Enum.each(schema_formatters, &validate_schema_import_names!/1)
-    name_hints = custom_type_name_hints(alias_owners, schema_formatters)
+
+    Enum.each(
+      schema_formatters,
+      &validate_schema_alias_names!(&1, schema_aliases, types_output_file)
+    )
+
+    name_hints = custom_type_name_hints(alias_owners, schema_aliases, schema_formatters)
 
     emit_unlisted_typed_modules_warning(otp_app)
 
@@ -670,14 +685,55 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
   # An alias equal to an `import_name` clashes with the `import * as` of the
   # files that config imports into.
-  defp validate_alias_import_names!(alias_owners) do
+  defp validate_alias_import_names!(alias_owners, schema_aliases) do
     errors =
       for key <- [:import_into_generated, :typed_controller_import_into_generated],
           name <- import_names(Application.get_env(:ash_typescript, key, [])),
-          {^name, module, kind} <- alias_owners do
+          error <- alias_import_name_errors(name, key, alias_owners, schema_aliases),
+          do: error
+
+    throw_errors!(errors)
+  end
+
+  defp alias_import_name_errors(name, key, alias_owners, schema_aliases) do
+    alias_errors =
+      for {^name, module, kind} <- alias_owners do
         "The TypeScript alias `#{name}` of the type #{inspect(module)} is an " <>
           "`import_name` in the `#{inspect(key)}` config: rename it " <>
           "#{CustomTypes.rename_hint(kind)}, or change the `import_name`."
+      end
+
+    schema_errors =
+      for {^name, module} <- schema_aliases do
+        "The TypeScript schema alias `#{name}` of the type #{inspect(module)} is an " <>
+          "`import_name` in the `#{inspect(key)}` config: rename its alias " <>
+          "#{CustomTypes.rename_hint(:map)}, or change the `import_name`."
+      end
+
+    alias_errors ++ schema_errors
+  end
+
+  # A named zod/valibot schema (alias plus `*_schema_suffix`) equal to a schema
+  # alias (alias plus `TypedMapSchema`, in the types file): the const and the
+  # type would share a name. Its own (the suffix `"TypedMapSchema"`), or another
+  # type's (the suffix `"Schema"` with the aliases `GeoPoint` and
+  # `GeoPointTypedMap`).
+  # The key comes from the schema formatter's library name, not request input.
+  # sobelow_skip ["DOS.BinToAtom"]
+  defp validate_schema_alias_names!(formatter, schema_aliases, types_output_file) do
+    key = :"#{formatter.library()}_schema_suffix"
+
+    errors =
+      for {name, module} <- SchemaCore.custom_type_schema_names(formatter),
+          {^name, alias_module} <- schema_aliases do
+        owner =
+          if alias_module == module,
+            do: "its TypeScript schema alias",
+            else: "the TypeScript schema alias of the type #{inspect(alias_module)}"
+
+        "The #{formatter.library_name()} schema `#{name}` of the type #{inspect(module)} " <>
+          "has the name of #{owner} in #{types_output_file}: change the `#{inspect(key)}` " <>
+          "config, or rename the alias #{CustomTypes.rename_hint(:map)}."
       end
 
     throw_errors!(errors)
@@ -726,12 +782,19 @@ defmodule AshTypescript.Codegen.Orchestrator do
   # Generated name => the hints naming the type it belongs to and how
   # to rename its alias: aliases, and the named schemas (named after the
   # alias) of the enabled schema libraries.
-  defp custom_type_name_hints(alias_owners, schema_formatters) do
+  defp custom_type_name_hints(alias_owners, schema_aliases, schema_formatters) do
     alias_hints =
       for {name, module, kind} <- alias_owners do
         {name,
          "`#{name}` is the TypeScript alias of the type #{inspect(module)}: " <>
            "rename it #{CustomTypes.rename_hint(kind)}.\n"}
+      end
+
+    schema_alias_hints =
+      for {name, module} <- schema_aliases do
+        {name,
+         "`#{name}` is the TypeScript schema alias of the type #{inspect(module)}: " <>
+           "rename its alias #{CustomTypes.rename_hint(:map)}.\n"}
       end
 
     schema_hints =
@@ -743,7 +806,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
            "#{CustomTypes.rename_hint(:map)}.\n"}
       end
 
-    Enum.group_by(alias_hints ++ schema_hints, &elem(&1, 0), &elem(&1, 1))
+    Enum.group_by(alias_hints ++ schema_alias_hints ++ schema_hints, &elem(&1, 0), &elem(&1, 1))
   end
 
   defp hints_for(names, name_hints),

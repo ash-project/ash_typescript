@@ -405,6 +405,17 @@ defmodule AshTypescript.Manifest.CustomTypeNameCollisionsTest do
       assert message =~ @fix
     end
 
+    test "an alias equal to another's TypedMapSchema name" do
+      message =
+        collision_error!(SchemaName, %{T.Shade => "Shade", T.ShadeInput => "ShadeTypedMapSchema"})
+
+      assert message =~
+               "`ShadeTypedMapSchema` is the TypeScript alias of #{inspect(T.ShadeInput)} and the " <>
+                 "schema alias name of #{inspect(T.Shade)}: rename one of them #{@rename}."
+
+      assert message =~ @fix
+    end
+
     test "an alias equal to a resource-derived name" do
       message =
         collision_error!(ResourceName, %{
@@ -498,7 +509,11 @@ defmodule AshTypescript.Manifest.CustomTypeNameCollisionsTest do
 
       aliases =
         Enum.flat_map(CustomTypeAliases.definitions(), fn definition ->
-          [CustomTypeAliases.plain_name(definition), CustomTypeAliases.input_name(definition)]
+          [
+            CustomTypeAliases.plain_name(definition),
+            CustomTypeAliases.input_name(definition),
+            CustomTypeAliases.schema_name(definition)
+          ]
         end) ++ scalar_aliases
 
       resource_derived =
@@ -576,6 +591,18 @@ defmodule AshTypescript.Manifest.CustomTypeNameCollisionsTest do
                  "#{inspect(T.ScalarA)} #{@scalar_rename}, or #{inspect(T.Tint)} #{@rename}."
     end
 
+    test "a scalar name equal to a map alias's TypedMapSchema name" do
+      assert {:error, message} =
+               verify(
+                 scalar_holder_manifest!(ScalarTintSchema, %{T.ScalarA => "TintTypedMapSchema"})
+               )
+
+      assert message =~
+               "`TintTypedMapSchema` is the TypeScript alias of #{inspect(T.ScalarA)} and the " <>
+                 "schema alias name of #{inspect(T.Tint)}: rename one of them: " <>
+                 "#{inspect(T.ScalarA)} #{@scalar_rename}, or #{inspect(T.Tint)} #{@rename}."
+    end
+
     test "callback names are checked" do
       assert {:error, message} =
                verify(scalar_manifest!(ScalarCallbacks, T.CallbackHolderDomain, nil))
@@ -622,9 +649,12 @@ defmodule AshTypescript.Manifest.CustomTypeNameCollisionsTest do
 
     # Codegen with the `*_schema_suffix` config `key` set to `suffix`: a named
     # schema is its alias plus the suffix.
-    defp generate_with_suffix(key, suffix, names) do
+    defp generate_with_suffix(key, suffix, names), do: generate_with_env(key, suffix, names)
+
+    # Codegen with the config `key` set to `value`.
+    defp generate_with_env(key, value, names) do
       previous = Application.fetch_env(:ash_typescript, key)
-      Application.put_env(:ash_typescript, key, suffix)
+      Application.put_env(:ash_typescript, key, value)
 
       try do
         generate_with_money_names(names)
@@ -696,6 +726,19 @@ defmodule AshTypescript.Manifest.CustomTypeNameCollisionsTest do
       assert message =~
                "The TypeScript alias `RouteHooks` of the type AshMoney.Types.Money " <>
                  "is an `import_name` in the `:typed_controller_import_into_generated` config"
+    end
+
+    test "a schema alias equal to an import_name" do
+      imports =
+        Application.get_env(:ash_typescript, :import_into_generated, []) ++
+          [%{import_name: "MoneyTypedMapSchema", file: "./test/ts/customTypes.ts"}]
+
+      assert {:error, message} = generate_with_env(:import_into_generated, imports, %{})
+
+      assert message =~
+               "The TypeScript schema alias `MoneyTypedMapSchema` of the type " <>
+                 "AshMoney.Types.Money is an `import_name` in the `:import_into_generated` " <>
+                 "config: rename its alias #{@rename}, or change the `import_name`."
     end
 
     @doc false
@@ -790,6 +833,38 @@ defmodule AshTypescript.Manifest.CustomTypeNameCollisionsTest do
       assert message =~
                "`v` is the Valibot schema of the type AshMoney.Types.Money, named " <>
                  "after its alias: rename the alias #{@rename}."
+    end
+
+    test "a schema alias exported twice names both types" do
+      # Money aliased like GeoPoint: both aliases are exported twice.
+      assert {:error, message} = generate_with_money_names(%{typescript: "GeoPoint"})
+
+      assert message =~ "Duplicate exported type names in #{AshTypescript.types_output_file()}"
+      assert message =~ "  - GeoPointTypedMapSchema"
+
+      for module <- ["AshMoney.Types.Money", "AshTypescript.Test.GeoPoint"] do
+        assert message =~
+                 "`GeoPointTypedMapSchema` is the TypeScript schema alias of the type " <>
+                   "#{module}: rename its alias #{@rename}."
+      end
+    end
+
+    test "a zod schema named like a schema alias" do
+      assert {:error, message} = generate_with_suffix(:zod_schema_suffix, "TypedMapSchema", %{})
+
+      assert message =~
+               "The Zod schema `MoneyTypedMapSchema` of the type AshMoney.Types.Money has the " <>
+                 "name of its TypeScript schema alias in #{AshTypescript.types_output_file()}: " <>
+                 "change the `:zod_schema_suffix` config, or rename the alias #{@rename}."
+    end
+
+    test "a valibot schema named like a schema alias" do
+      assert {:error, message} =
+               generate_with_suffix(:valibot_schema_suffix, "TypedMapSchema", %{})
+
+      assert message =~
+               "The Valibot schema `MoneyTypedMapSchema` of the type AshMoney.Types.Money has the " <>
+                 "name of its TypeScript schema alias"
     end
 
     test "the test app generates without backstop errors" do
