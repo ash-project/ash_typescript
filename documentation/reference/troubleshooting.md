@@ -328,7 +328,7 @@ See [Custom Types](../advanced/custom-types.md).
 
 #### Error: "Types with colliding TypeScript names found"
 
-**Cause:** A map-like custom type's generated alias (its `ts_alias`, its `typescript_type_alias/0`, or its joined module name), or a scalar's alias name (a string `ts_alias` on its `scalar` entry, or its `typescript_type_alias/0`), equals another type's alias, a map-like alias followed by `Input`, a name generated for a resource (`XResourceSchema`, `XFilterInput`, …), a primitive alias (`UUID`, `Decimal`, …) or a utility type (`InferResult`, …). Each collision is listed. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
+**Cause:** A map-like custom type's generated alias (its `ts_alias`, its `typescript_type_alias/0`, or its joined module name), or a scalar's alias name (a string `ts_alias` on its `scalar` entry, or its `typescript_type_alias/0`), equals another type's alias, a map-like alias followed by `Input` or `TypedMapSchema`, a name generated for a resource (`XResourceSchema`, `XFilterInput`, …), a primitive alias (`UUID`, `Decimal`, …) or a utility type (`InferResult`, …). Each collision is listed. The manifest verifier reports it as a warning when the manifest compiles (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 **Solution:** Rename one of the types as each listed line says: set `ts_alias "…"` on its `map` or `scalar` entry in the manifest's `custom_types` section, or define `typescript_type_alias/0` on the type when no entry sets `ts_alias`. See [Naming the Type](../advanced/custom-types.md#naming-the-type) and [Name Collisions](../advanced/custom-types.md#name-collisions).
 
@@ -397,7 +397,7 @@ Only aliases the manifest uses are checked: an entry for a type no action, route
 
 #### Codegen error: "Duplicate exported type names", "... imports types from ... that it also declares", "... imports names that it also imports from ... or declares", or an alias / schema that "is an `import_name`"
 
-**Cause:** A custom type's alias equals another export of the types file (a typed channel payload type), a name the RPC, routes or typed channels file declares itself (an action's `XInput`), a name a generated file imports itself (`Channel` from phoenix in the RPC file, `z` / `v` in the schema files, an `import * as` module), or an `import_name` of `import_into_generated` / `typed_controller_import_into_generated`; or its named schema (the alias plus the schema suffix) equals such an imported name or an `import_name` of `zod_import_into_generated` / `valibot_import_into_generated`. The routes file imports both `import_into_generated` and `typed_controller_import_into_generated`, so an `import_name` of either that equals a name the routes file declares (a route function or input type) or imports from the types file fails it too. Codegen stops before writing any file. The import check covers every generated name, so a typed channel module named `Channel` fails it too when channel RPC actions are generated.
+**Cause:** A custom type's alias, or its schema alias (`<Name>TypedMapSchema`, generated with RPC output), equals another export of the types file (a typed channel payload type, another type's alias or schema alias), a name the RPC, routes or typed channels file declares itself (an action's `XInput`), a name a generated file imports itself (`Channel` from phoenix in the RPC file, `z` / `v` in the schema files, an `import * as` module), or an `import_name` of `import_into_generated` / `typed_controller_import_into_generated`; or its named schema (the alias plus the schema suffix) equals such an imported name or an `import_name` of `zod_import_into_generated` / `valibot_import_into_generated`. The routes file imports both `import_into_generated` and `typed_controller_import_into_generated`, so an `import_name` of either that equals a name the routes file declares (a route function or input type) or imports from the types file fails it too. Codegen stops before writing any file. The import check covers every generated name, so a typed channel module named `Channel` fails it too when channel RPC actions are generated.
 
 **Solution:** The message names the type: rename its alias (and with it its schemas) with `ts_alias "…"` on its `map` or `scalar` entry (or `typescript_type_alias/0` on the type, when no entry sets `ts_alias`), or change the `import_name`.
 
@@ -426,6 +426,12 @@ Only aliases the manifest uses are checked: an entry for a type no action, route
 **Cause:** A custom type's named schema (its alias plus the schema suffix, `MoneyZodSchema`) equals another schema in the file: a resource's (an alias `User` next to the resource `User`), an action's or a route's.
 
 **Solution:** Rename the custom type's alias, which names its schemas: `ts_alias "…"` on its `map` entry (or `typescript_type_alias/0` on the type, when no entry sets `ts_alias`).
+
+#### Codegen error: "The Zod schema `X` of the type … has the name of … TypeScript schema alias" (or Valibot)
+
+**Cause:** A custom type's named zod/valibot schema (its alias plus `zod_schema_suffix` / `valibot_schema_suffix`) equals a schema alias in the types file (an alias plus `TypedMapSchema`): its own, with the suffix `"TypedMapSchema"`, or another type's, such as the suffix `"Schema"` with the aliases `GeoPoint` and `GeoPointTypedMap`. The schema const and the type would share a name. Codegen stops before writing any file.
+
+**Solution:** Choose another schema suffix (the defaults are `ZodSchema` and `ValibotSchema`), or rename one of the aliases: `ts_alias "…"` on its `map` entry (or `typescript_type_alias/0` on the type, when no entry sets `ts_alias`).
 
 #### A custom type generates `z.any()` / `v.any()`
 

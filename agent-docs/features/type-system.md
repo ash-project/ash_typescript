@@ -112,8 +112,8 @@ is collected where it renders the use (`scalar X, :uuid` declares `UUID`).
 - Scalar custom types → Type name from `typescript_type/0` callback (or the
   scalar's alias when it has one, see the scalar names below)
 - Declared (map-like) custom types and aliased field-bearing NewTypes → their
-  alias (`Money`, `TaskStats`) at input and plain positions, the inline
-  `TypedMap` form at schema positions (see
+  alias (`Money`, `TaskStats`) at input and plain positions, their schema
+  alias (`MoneyTypedMapSchema`, the `TypedMap` form) at schema positions (see
   [Declared Custom Type Aliases](#declared-custom-type-aliases))
 
 ### Third-Party Types
@@ -127,7 +127,7 @@ declared only when used):
 
 | Module | Entry | TypeScript |
 |--------|-------|------------|
-| `AshMoney.Types.Money` | `map` (`currency`, `amount`) | `export type Money = {currency: string, amount: Decimal};`, referenced at plain positions; a `TypedMap` at schema positions |
+| `AshMoney.Types.Money` | `map` (`currency`, `amount`) | `export type Money = {currency: string, amount: Decimal};`, referenced at plain positions; `MoneyTypedMapSchema` (a `TypedMap`) at schema positions |
 | `AshPostgres.Ltree` | `scalar` with MFA `ts_type` and `ts_alias` | `AshPostgresLtreeArray = string[]` when `escape?: true`, else `AshPostgresLtreeFlexible = string \| string[]` |
 | `AshDoubleEntry.ULID` | `scalar` over `:string`, `ts_alias "ULID"` | `ULID = string` |
 
@@ -152,7 +152,7 @@ the like, are mapped directly); other libraries' types take a manifest entry.
 - `lib/ash_typescript/codegen/resource_schemas.ex` - Resource schema generation + `classify_by_type/1`
 - `lib/ash_typescript/codegen/type_mapper.ex` - TypeScript type mapping, `unknown_module_mapping/1`
 - `lib/ash_typescript/codegen/type_aliases.ex` - Ash type alias generation (`fixed_alias_names/0`)
-- `lib/ash_typescript/codegen/custom_type_aliases.ex` - Aliases of declared custom types (`Money`, `ThemeInput`)
+- `lib/ash_typescript/codegen/custom_type_aliases.ex` - Aliases of declared custom types (`Money`, `ThemeInput`, `MoneyTypedMapSchema`)
 - `lib/ash_typescript/codegen/type_discovery.ex` - RPC config discovery & warnings
 - `lib/ash_typescript/codegen/utility_types.ex` - TypeScript utility types (`generate_utility_types/0`)
 - `lib/ash_typescript/codegen/shared_types_generator.ex` - Assembles `ash_types.ts`
@@ -335,8 +335,9 @@ name scalar aliases with `CustomTypes.rename_hint(:scalar)`.
 Codegen reads map-like aliases only
 through `CustomTypeAliases.plain_name/1` (any definition with
 `type_alias_names`), so an aliased NewType renders exactly like a declared
-custom type: its alias and `Input` alias in the declared block, references at
-input and plain positions, named zod/valibot schemas, the recursion check.
+custom type: its alias, `Input` and `TypedMapSchema` aliases in the declared block,
+references at input, plain and schema positions, named zod/valibot schemas,
+the recursion check.
 NewTypes that don't opt in stay inline everywhere. `TypeMapper.expand_plain/1`
 maps a NewType's scalar members with their `scalar` entry's constraints
 (`custom_fields?` is `custom_type?(definition)`), as its inline rendering does.
@@ -378,15 +379,24 @@ RPC branch is unchanged (`no_rpc_types_file_test.exs`).
 
 `AshTypescript.Codegen.CustomTypeAliases` renders the block appended to the
 type aliases (`// Declared custom types`, sorted by name): the plain alias
-(`TypeMapper.expand_plain/1`, every key present) and, when
-`TypeMapper.expand_input/1` differs, `<Name>Input` (`input_name/1`). Nested
-aliased types reference their aliases (their input aliases inside an `Input`
-alias). A definition whose fields reach a non-embedded resource
+(`TypeMapper.expand_plain/1`, every key present), when
+`TypeMapper.expand_input/1` differs `<Name>Input` (`input_name/1`), and, with
+RPC output (`generate/2` with `schemas?: true`, passed by
+`TypeAliases.generate_ash_type_aliases/4`; the standalone types file has no
+schema positions), `<Name>TypedMapSchema` (`schema_name/1`, body
+`TypeMapper.expand_schema/1`: the inline `TypedMap` form, markers included,
+resources as `XResourceSchema`). Nested aliased types reference their aliases
+of the same kind (their input aliases inside an `Input` alias, their schema
+aliases inside a `TypedMapSchema` alias), so no body names its own alias; recursive
+ones are rejected before rendering. A definition whose fields reach a non-embedded resource
 (`CustomTypeAliases.reaches_resource?/1`, through arrays, unions, typed
 containers and named types; embedded resources end the walk) gets only its
-plain alias: `input_name/1` and `SchemaCore.custom_type_schema_name/2` return
-`nil`, so its input and schema uses stay inline (that resource has no
-`InputSchema` and no zod/valibot schema). Before any alias or schema is
+plain alias: `input_name/1`, `schema_name/1` and
+`SchemaCore.custom_type_schema_name/2` return `nil`, so its input, schema and
+zod/valibot schema uses stay inline (that resource has no `InputSchema` and no
+zod/valibot schema, and its `XResourceSchema` exists only when an RPC action
+reaches it, while a type used only in metadata can reach one outside every
+action; the inline form appears only where the resource schema exists). Before any alias or schema is
 rendered, the orchestrator calls `CustomTypeAliases.check_recursive_types!/0`,
 which throws "These aliased types contain themselves" for an aliased
 definition reaching itself (resources end the walk): expanding it would not
@@ -398,7 +408,7 @@ terminate (`input_name/1` hung before this check). References:
 | Route results, channel payloads | `map_route_result_type/1` / `map_channel_payload_type/1` → `plain_name/1` |
 | Filter operator values (`filter_types.ex`) | Keys: each operator's, function's and connective's client name in ash_rpc's `:filter_ops` vocabulary (`ClientNames.vocabulary!/2`). Values: `map_plain_type(t, :input)`: ash_rpc formats them as input (client keys, `unknown_input` for others), so the input alias / input schema, unions as `{ member: input }` (members that are records left out). Which operators a field gets is ash_rpc's runtime rule, `AshRpc.Introspection.filter_operator_allowed?/3` (`filter_value_kind/2`): a value that is or reaches a resource or embedded resource keeps `isNil` only, a structured value that isn't a declared custom type has no ordering operators. ash_rpc casts structured values to the field's type, since Ash's `==`/`has` don't (ash_rpc's `filter_input_test.exs` and `structured_filter_test.exs`; `test/ts/shouldPass/structuredFilters.ts`, run against the runtime by `test/ash_typescript/rpc/ts_runtime_validation_test.exs`, and `test/ts/shouldFail/structuredFilters.ts`, whose values `test/ash_typescript/rpc/structured_filter_rejections_test.exs` checks the runtime rejects) |
 | Action metadata (`metadata_types.ex`) | `map_plain_type(t, :output)`: typed containers plain, aliased types the alias, resources as plain objects of their public attributes, unions as `{ member: value }` objects |
-| Resource schemas, field selection, generic action results | inline `TypedMap` (unchanged) |
+| Resource schemas, field selection, generic action results | `map_type/3` `:output` → `schema_name/1`; array fields `TypeMapper.array_field_type/1` (`MoneyTypedMapSchema & { __array: true }`), union members through `map_type/3`, generic action returns `result_types.ex` `return_schema/1`. A `build_map_type/2` `select` subset stays inline |
 
 An embedded-resource field renders as a plain object of the resource's public
 attributes in a plain alias
@@ -412,7 +422,9 @@ fails `--warnings-as-errors`, and codegen re-runs it and fails) an alias shared
 by two types (map-like aliases and scalar string names: a string `ts_alias`,
 the callback; MFA names are left to codegen),
 an alias equal to a map-like alias plus `Input` (every `<alias>Input` is reserved:
-whether it is emitted needs rendering), a resource-derived name
+whether it is emitted needs rendering) or plus `TypedMapSchema` (reserved too:
+emitted with RPC output only; a schema alias can't equal a resource-derived or
+fixed name, none ends in `TypedMapSchema`), a resource-derived name
 (`X` + `ResourceSchema`, `AttributesOnlySchema`, `InputSchema`, `FilterInput`,
 `FilterField`, `SortField`, embedded resources included), or one of the 43
 fixed names (`reserved_names/0`: the 18 `TypeAliases.fixed_alias_names/0` plus
@@ -424,8 +436,11 @@ declares locally, a name it imports from elsewhere (its own `import` lines:
 phoenix `Channel`, zod `z`, valibot `v`, `import * as` modules) that it also
 imports from the types file or declares (a schema `z` needs an empty
 `zod_schema_suffix`), an alias equal to an `import_into_generated` /
-`typed_controller_import_into_generated` `import_name`, and a schema name equal
-to a `*_import_into_generated` one. Every fix hint is
+`typed_controller_import_into_generated` `import_name` (schema aliases
+included), a schema name equal to a `*_import_into_generated` one, and a named
+zod/valibot schema equal to a schema alias, its own (`*_schema_suffix
+"TypedMapSchema"`) or another type's (suffix `"Schema"`, aliases `GeoPoint` and
+`GeoPointTypedMap`; `validate_schema_alias_names!/3`). Every fix hint is
 `CustomTypes.rename_hint/1` for the type's kind (`:map` or `:scalar`: rename the
 alias with `ts_alias` on its `map` / `scalar` entry, or `typescript_type_alias/0`);
 each verifier line ends in its type's hint (a line naming a map-like and a scalar

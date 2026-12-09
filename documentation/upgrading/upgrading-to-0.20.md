@@ -979,8 +979,9 @@ member types more precise than the generated ones, see
 ### Declared custom types are exported
 
 Every map-like custom type with declared fields is exported from the types
-file as an alias (plus `<Name>Input` when its input shape differs), and gets a
-named zod/valibot schema. The alias is its `map` entry's `ts_alias`, else its
+file as an alias (plus `<Name>Input` when its input shape differs, and, with
+RPC output, `<Name>TypedMapSchema`, the result schema result types reference), and
+gets a named zod/valibot schema. The alias is its `map` entry's `ts_alias`, else its
 `typescript_type_alias/0`, else the joined module name (`MyApp.ColorPalette`
 becomes `MyAppColorPalette`). See
 [Naming the Type](../advanced/custom-types.md#naming-the-type) and
@@ -993,6 +994,10 @@ becomes `MyAppColorPalette`). See
   type's `map` entry, or `typescript_type_alias/0` on the type. A collision
   with a generated name warns when the manifest compiles and fails codegen
   (see [Name Collisions](../advanced/custom-types.md#name-collisions)).
+  `<alias>Input` and `<alias>TypedMapSchema` are taken too.
+- Hand-written types that copied a type's result shape (with `__type` and
+  `__primitiveFields`) can use `<Name>TypedMapSchema` instead (a type whose
+  fields reach a non-embedded resource has none).
 - Filter values, identity and `getBy` values and action metadata of typed maps
   no longer carry `__type` / `__primitiveFields`.
 

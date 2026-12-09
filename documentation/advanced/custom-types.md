@@ -329,8 +329,10 @@ one is exported from the shared types file (`ash_types.ts`) as an alias (see
 // ash_types.ts
 // Declared custom types
 export type Money = {currency: string, amount: Decimal};
+export type MoneyTypedMapSchema = {currency: string, amount: Decimal, __type: "TypedMap", __primitiveFields: "currency" | "amount"};
 export type Theme = {color: `#${string}`, accent: `#${string}` | null, code: `code-${string}`};
 export type ThemeInput = {color: `#${string}`, accent?: `#${string}` | null | undefined, code: `code-${string}`};
+export type ThemeTypedMapSchema = {color: `#${string}`, accent: `#${string}` | null, code: `code-${string}`, __type: "TypedMap", __primitiveFields: "color" | "accent" | "code"};
 ```
 
 The alias has every key, with nullable fields typed `T | null`: the shape the
@@ -338,11 +340,21 @@ server sends. When the type's input shape differs (nullable fields are
 optional in inputs), a second alias, `<Name>Input`, is generated too. Money
 has no nullable fields, so one alias serves both.
 
+A third alias, `<Name>TypedMapSchema`, is the type's result schema: its
+fields plus the `__type` and `__primitiveFields` markers that field selection
+reads. It is named after its `__type: "TypedMap"`, as a resource's
+`XResourceSchema` is after `__type: "Resource"`. Result types reference it (see below). It is only
+generated with RPC output (`output_file`): without it nothing renders a
+result schema.
+
 A type whose fields reach a resource that isn't embedded (a `:struct` field
 `instance_of` one, directly or through arrays, unions, typed maps and other
-declared types) gets only its alias: no `<Name>Input` and no named schemas.
-Such a resource has neither an input schema nor a zod/valibot schema, so the
-type's input and schema uses stay inline.
+declared types) gets only its plain alias: no `<Name>Input`, no
+`<Name>TypedMapSchema` and no named schemas. Such a resource has neither an
+input schema nor a zod/valibot schema, and its `XResourceSchema` is only
+generated when an RPC action reaches it, so the type's input, result and
+zod/valibot schema uses stay inline. Types reaching only embedded resources
+get every alias.
 
 Positions that carry plain data reference the aliases:
 
@@ -354,17 +366,26 @@ Positions that carry plain data reference the aliases:
 | Action metadata | the alias |
 | Fields of another declared type | the alias (`LineItem = {…, price: Money, …}`); inside an `Input` alias, the nested type's input alias |
 
-Result types keep the inline field-selection form, since clients select the
-type's sub-fields there:
+Result types, where clients select the type's sub-fields, reference the
+schema alias: resource schema fields, array fields (with the `__array` marker
+field selection reads), union members, and the results and field selections
+of generic actions that return the type or an array of it:
 
 ```typescript
 // result (field selection)
-colorPalette: {primary: string, secondary: string, accent: string | null,
-  __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"} | null;
+colorPalette: SomeLibColorPaletteTypedMapSchema | null;
+palettes: SomeLibColorPaletteTypedMapSchema & { __array: true } | null;
+
+// generic action returning the type
+export type GetPaletteFields = UnifiedFieldSelection<SomeLibColorPaletteTypedMapSchema>[];
 
 // input
 colorPalette?: SomeLibColorPaletteInput | null | undefined;
 ```
+
+The schema alias is the same type as the inline shape result types had before
+it existed, so field selection and the inferred results are unchanged. Use it
+in hand-written types that need the schema form instead of copying the shape.
 
 A result with every field selected is assignable to the alias:
 
@@ -563,8 +584,8 @@ key (`Address = {street: string, city: string, zip: string | null}`), an
 `<Name>Input` alias is generated when its input shape differs
 (`AddressInput = {street: string, city: string, zip?: string | null | undefined}`), the
 positions in [Generated TypeScript](#generated-typescript) reference them, and
-it gets named zod and valibot schemas (`AddressZodSchema`). Result types keep
-the field-selection form. Its keys are its client names, so
+it gets named zod and valibot schemas (`AddressZodSchema`). Result types
+reference its `<Name>TypedMapSchema` alias (`AddressTypedMapSchema`). Its keys are its client names, so
 `typescript_field_names/0` renames them in the aliases and schemas too.
 
 A field-bearing NewType's TypeScript comes from its fields (a union NewType's
@@ -695,7 +716,8 @@ found", listing every collision, when an alias equals:
 
 - another type's alias (`Billing.Money` and `Shop.Money` both given
   `ts_alias "Money"`, or a scalar and a map-like type with one name), or a
-  map-like alias followed by `Input` (`ShadeInput` next to `Shade`);
+  map-like alias followed by `Input` or `TypedMapSchema` (`ShadeInput` or
+  `ShadeTypedMapSchema` next to `Shade`);
 - a name generated for a resource or embedded resource `X`: `XResourceSchema`,
   `XAttributesOnlySchema`, `XInputSchema`, `XFilterInput`, `XFilterField` or
   `XSortField`;
@@ -726,7 +748,12 @@ Codegen checks what the manifest can't see, and fails before writing any file:
   `zod_import_into_generated` / `valibot_import_into_generated`;
 - "Duplicate Zod schema names detected" (or Valibot): a named schema equal to
   another schema of the file, such as an alias `User` whose `UserZodSchema` is
-  also the schema of the resource `User`.
+  also the schema of the resource `User`;
+- "The Zod schema `MoneyTypedMapSchema` of the type … has the name of its TypeScript
+  schema alias" (or Valibot): a named schema equal to a `<Name>TypedMapSchema`
+  alias, its own (`zod_schema_suffix: "TypedMapSchema"`) or another type's
+  (`zod_schema_suffix: "Schema"` with the aliases `GeoPoint` and
+  `GeoPointTypedMap`). Choose another suffix, or rename one of the aliases.
 
 Each message names the type and its fix: rename its alias with
 `ts_alias "…"` on its `map` (or `scalar`) entry, or `typescript_type_alias/0`
@@ -751,7 +778,7 @@ box, as entries of the same shape as `custom_types` (the core types, such as
 
 | Type module | Entry | Generated TypeScript |
 |-------------|-------|---------------------|
-| `AshMoney.Types.Money` | `map` of `currency` (string) and `amount` (decimal), both non-null | the alias `Money = {currency: string, amount: Decimal}` and the schemas `MoneyZodSchema` / `MoneyValibotSchema`; results select `{ price: ["currency", "amount"] }` |
+| `AshMoney.Types.Money` | `map` of `currency` (string) and `amount` (decimal), both non-null | the aliases `Money = {currency: string, amount: Decimal}` and `MoneyTypedMapSchema` (results) and the schemas `MoneyZodSchema` / `MoneyValibotSchema`; results select `{ price: ["currency", "amount"] }` |
 | `AshDoubleEntry.ULID` | `scalar` over `:string` | the alias `ULID = string` |
 | `AshPostgres.Ltree` | `scalar` with MFAs, by the `escape?` constraint | the alias `AshPostgresLtreeArray = string[]` (`escape?: true`) or `AshPostgresLtreeFlexible = string \| string[]` |
 
