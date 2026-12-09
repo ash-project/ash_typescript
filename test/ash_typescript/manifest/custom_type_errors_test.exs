@@ -7,7 +7,8 @@ defmodule AshTypescript.Manifest.CustomTypeErrorsTest do
   # types that no RPC action reaches and that declare no fields, and map-like
   # or declared custom types that declare a TypeScript type
   # (`typescript_type/0` or a `scalar` entry). Map-like uses on the wire
-  # are rejected earlier, by ash_rpc's decorator.
+  # are rejected earlier, by ash_rpc's decorator. Resources without the
+  # `AshTypescript.Resource` extension are checked too.
   use ExUnit.Case, async: false
 
   alias AshTypescript.CustomTypes.Scalar
@@ -64,10 +65,34 @@ defmodule AshTypescript.Manifest.CustomTypeErrorsTest do
       attribute :scalar_blob, T.ScalarBlob, public?: true
     end
 
+    relationships do
+      has_many :entries, T.Entry, public?: true
+    end
+
     actions do
       action :get_named, T.NamedComposite do
         run fn _input, _context -> {:ok, %{label: "a"}} end
       end
+    end
+  end
+
+  # Without the extension: in the manifest only because Holder reaches it.
+  defmodule Entry do
+    @moduledoc false
+    use Ash.Resource, domain: nil, data_layer: Ash.DataLayer.Ets
+
+    attributes do
+      uuid_primary_key :id
+      attribute :amount, AshMoney.Types.Money, public?: true
+      attribute :undeclared_blob, T.UndeclaredBlob, public?: true
+    end
+
+    relationships do
+      belongs_to :holder, T.Holder, public?: true
+    end
+
+    actions do
+      defaults [:read]
     end
   end
 
@@ -83,6 +108,7 @@ defmodule AshTypescript.Manifest.CustomTypeErrorsTest do
 
     resources do
       resource T.Holder
+      resource T.Entry
     end
   end
 
@@ -137,8 +163,12 @@ defmodule AshTypescript.Manifest.CustomTypeErrorsTest do
 
       assert undeclared =~
                "  • #{inspect(T.UndeclaredBlob)}\n" <>
+                 "      - resource #{inspect(T.Entry)}, field :undeclared_blob\n" <>
                  "      - resource #{inspect(T.Holder)}, field :undeclared_blob"
 
+      # A declared type on a resource without the extension is a reference to
+      # its definition, like everywhere else.
+      refute message =~ inspect(AshMoney.Types.Money)
       refute undeclared =~ inspect(T.NamedBlob)
       refute undeclared =~ inspect(T.ScalarBlob)
 
