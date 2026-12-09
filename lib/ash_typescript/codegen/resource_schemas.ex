@@ -585,12 +585,8 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
   def typed_field_type(%Ash.Info.Manifest.Field{} = field, inner_ts_type) do
     final_type =
       case field.type do
-        %Ash.Info.Manifest.Type{kind: :array} ->
-          inner_content = String.slice(inner_ts_type, 1..-2//1)
-          "{ __array: true; #{inner_content} }"
-
-        _ ->
-          inner_ts_type
+        %Ash.Info.Manifest.Type{kind: :array} -> TypeMapper.array_field_type(inner_ts_type)
+        _ -> inner_ts_type
       end
 
     if field.allow_nil?, do: "#{final_type} | null", else: final_type

@@ -6,9 +6,9 @@ defmodule AshTypescript.Codegen.NamedNewTypesTest do
   # Field-bearing NewTypes that opt into an alias (a field-less `map` entry,
   # `typescript_type_alias/0`) render like declared custom types: an alias
   # (plus an `Input` alias when the input rendering differs) in the declared
-  # block, referenced at input and plain positions, and named zod/valibot
-  # schemas. Schema positions stay inline, and NewTypes that don't opt in are
-  # inlined everywhere. The app fixtures are `TaskStats` (callback) and
+  # block, referenced at input and plain positions, a `TypedMapSchema` alias
+  # referenced at schema positions, and named zod/valibot schemas. NewTypes
+  # that don't opt in are inlined everywhere. The app fixtures are `TaskStats` (callback) and
   # `TodoTimestamp` (field-less entry); nesting, the plain rendering of
   # scalar members, recursion and resources use the fixtures below.
   use ExUnit.Case, async: false
@@ -306,21 +306,22 @@ defmodule AshTypescript.Codegen.NamedNewTypesTest do
                "    eq?: AshTypescriptTestTodoTimestampInput;\n"
     end
 
-    test "schema positions stay inline", %{types: types, rpc: rpc} do
-      [_, task_schema] = String.split(types, "export type TaskResourceSchema = {\n", parts: 2)
-      stats = task_schema |> lines() |> Enum.find(&String.starts_with?(&1, "  stats: "))
-      assert stats =~ ~s(__type: "TypedMap")
+    test "schema positions reference the schema alias", %{types: types, rpc: rpc} do
+      assert ~s(export type TaskStatsTypedMapSchema = {totalCount: number | null, completed: boolean | null, isUrgent: boolean | null, averageDuration: number | null, __type: "TypedMap", __primitiveFields: "totalCount" | "completed" | "isUrgent" | "averageDuration"};) in lines(
+               types
+             )
 
-      fields =
-        rpc |> lines() |> Enum.find(&String.starts_with?(&1, "export type GetTaskStatsFields = "))
+      [_, task_schema] = String.split(types, "export type TaskResourceSchema = {\n", parts: 2)
+      assert "  stats: TaskStatsTypedMapSchema | null;" in lines(task_schema)
+
+      assert "export type GetTaskStatsFields = UnifiedFieldSelection<TaskStatsTypedMapSchema>[];" in lines(
+               rpc
+             )
 
       [_, result] = String.split(rpc, "export type InferGetTaskStatsResult<", parts: 2)
-      result = result |> String.split("\n\n") |> hd()
 
-      for body <- [fields, result] do
-        assert body =~ ~s(__type: "TypedMap")
-        refute body =~ ~r/\bTaskStats(Input)?\b/
-      end
+      assert result |> String.split("\n\n") |> hd() =~
+               "> = InferResult<TaskStatsTypedMapSchema, Fields>;"
     end
   end
 

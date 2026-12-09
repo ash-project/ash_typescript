@@ -198,6 +198,8 @@ defmodule AshTypescript.Codegen.NoRpcTypesFileTest do
       assert types =~ ~r/^export type TaskStats = \{/m
       refute exported?(types, "UUID")
       refute exported?(types, "GeoPoint")
+      # Nothing renders a result schema without RPC output.
+      refute exported?(types, "TaskStatsTypedMapSchema")
 
       assert routes =~
                ~r/^import type \{ [^}]*\bCustomIdentifier\b[^}]*\} from "\.\/ash_types";$/m

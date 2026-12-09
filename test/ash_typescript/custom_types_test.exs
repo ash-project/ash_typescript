@@ -87,7 +87,7 @@ defmodule AshTypescript.CustomTypesTest do
       assert result == "Array<CustomTypes.PriorityScore>"
     end
 
-    test "complex custom type with map storage generates a typed map from its fields" do
+    test "complex custom type with map storage references its schema alias, a typed map of its fields" do
       field =
         AshTypescript.resource_lookup()
         |> Map.fetch!(AshTypescript.Test.Todo)
@@ -96,7 +96,11 @@ defmodule AshTypescript.CustomTypesTest do
 
       assert %Ash.Info.Manifest.Type{kind: :type_ref, module: ColorPalette} = field.type
 
-      assert Codegen.get_ts_type(field) ==
+      assert Codegen.get_ts_type(field) == "ColorPaletteTypedMapSchema"
+
+      assert ColorPalette
+             |> AshTypescript.TypeSystem.Introspection.named_type_definition()
+             |> AshTypescript.Codegen.TypeMapper.expand_schema() ==
                ~s({primary: string, secondary: string, accent: string, __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"})
     end
 
@@ -124,8 +128,7 @@ defmodule AshTypescript.CustomTypesTest do
           AshTypescript.Test.Todo
         ])
 
-      assert schema =~
-               ~s(colorPalette: {primary: string, secondary: string, accent: string, __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"} | null)
+      assert schema =~ "colorPalette: ColorPaletteTypedMapSchema | null"
     end
 
     test "full TypeScript generation includes import statements" do

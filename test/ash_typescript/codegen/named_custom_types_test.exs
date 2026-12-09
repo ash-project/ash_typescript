@@ -8,7 +8,8 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
   # positions. Plain positions (filter values, metadata, identity and getBy
   # values) carry no field-selection markers and reference the aliases too.
   # Schema positions (resource schemas, field selection, generic action
-  # results) stay inline.
+  # results) reference a third alias, `<Name>TypedMapSchema`, which carries the
+  # markers; a partial selection of the fields stays inline.
   use ExUnit.Case, async: false
 
   import AshTypescript.Test.CodegenTestHelper, only: [rpc_content: 1, types_content: 1]
@@ -248,24 +249,121 @@ defmodule AshTypescript.Codegen.NamedCustomTypesTest do
     Map.put(lookup, Task, %{task | fields: fields})
   end
 
-  describe "schema positions stay inline" do
-    test "resource schemas", %{types: types} do
-      assert types =~
-               ~s(  price: {currency: string, amount: Decimal, __type: "TypedMap", __primitiveFields: "currency" | "amount"} | null;)
+  @money_schema ~s({currency: string, amount: Decimal, __type: "TypedMap", __primitiveFields: "currency" | "amount"})
 
-      assert types =~
-               ~s(  theme: {color: `#${string}`, accent: `#${string}` | null, score: CustomTypes.PriorityScore | null, code: ExternalCode, codes: Array<ExternalCode> | null, __type: "TypedMap", __primitiveFields: "color" | "accent" | "score" | "code" | "codes"} | null;)
+  describe "schema aliases" do
+    test "each aliased type gets a schema alias with the field-selection markers", %{
+      types: types
+    } do
+      expected = [
+        "export type MoneyTypedMapSchema = #{@money_schema};",
+        ~s(export type GeoPointTypedMapSchema = {lat: number, lng: number, __type: "TypedMap", __primitiveFields: "lat" | "lng"};),
+        ~s(export type ThemeTypedMapSchema = {color: `#${string}`, accent: `#${string}` | null, score: CustomTypes.PriorityScore | null, code: ExternalCode, codes: Array<ExternalCode> | null, __type: "TypedMap", __primitiveFields: "color" | "accent" | "score" | "code" | "codes"};)
+      ]
+
+      for line <- expected, do: assert(line in lines(types), "missing line: #{line}")
+    end
+
+    test "a nested aliased type references its own schema alias", %{types: types} do
+      assert ~s(export type LineItemTypedMapSchema = {label: string, price: MoneyTypedMapSchema, meta: { __type: "Relationship"; __resource: TaskMetadataResourceSchema | null; }, __type: "TypedMap", __primitiveFields: "label"};) in lines(
+               types
+             )
+    end
+
+    test "a type reaching a non-embedded resource gets no schema alias", %{types: types} do
+      refute types =~ "AshTypescriptTestTodoRefTypedMapSchema"
+    end
+
+    test "a NewType over :map gets no schema alias", %{types: types} do
+      refute types =~ "ThemeMapTypedMapSchema"
+    end
+
+    test "each schema alias follows its plain and input aliases", %{types: types} do
+      indexes =
+        Enum.map(
+          [
+            "export type Money = ",
+            "export type MoneyTypedMapSchema = ",
+            "export type Theme = ",
+            "export type ThemeInput = ",
+            "export type ThemeTypedMapSchema = "
+          ],
+          &index!(types, &1)
+        )
+
+      assert indexes == Enum.sort(indexes)
+    end
+
+    test "codegen without resource schemas emits none" do
+      aliases = AshTypescript.Codegen.TypeAliases.generate_aliases_for_roots([], [money()])
+
+      assert "export type Money = {currency: string, amount: Decimal};" in lines(aliases)
+      refute aliases =~ "MoneyTypedMapSchema"
+    end
+  end
+
+  describe "schema positions reference the schema alias" do
+    test "resource schema fields", %{types: types} do
+      task = schema_block(types, "TaskResourceSchema")
+
+      assert task =~ "  price: MoneyTypedMapSchema | null;\n"
+      assert task =~ "  geoPoint: GeoPointTypedMapSchema | null;\n"
+      assert task =~ "  theme: ThemeTypedMapSchema | null;\n"
+      refute task =~ "currency: string"
+
+      assert schema_block(types, "TaskAttributesOnlySchema") =~
+               "  price: MoneyTypedMapSchema | null;\n"
+    end
+
+    test "array fields keep the __array marker", %{types: types} do
+      assert schema_block(types, "TaskResourceSchema") =~
+               "  prices: MoneyTypedMapSchema & { __array: true } | null;\n"
+    end
+
+    test "union members", %{types: types} do
+      assert schema_block(types, "TaskResourceSchema") =~
+               ~s(  priceOrLabel: { __type: "Union"; __primitiveFields: "label"; money?: MoneyTypedMapSchema; label?: string; } | null;\n)
     end
 
     test "a generic action's result and field selection", %{rpc: rpc} do
-      fields = line_starting(rpc, "export type EchoLineItemFields = ")
-      result = rpc |> String.split("export type InferEchoLineItemResult<") |> Enum.at(1)
-      result = result |> String.split("\n\n") |> hd()
+      assert line_starting(rpc, "export type EchoLineItemFields = ") ==
+               "export type EchoLineItemFields = UnifiedFieldSelection<LineItemTypedMapSchema>[];"
 
-      for body <- [fields, result] do
-        assert body =~ ~s(__type: "TypedMap")
-        refute body =~ ~r/\b(LineItem|Money)\b/
-      end
+      assert rpc =~ "> = InferResult<LineItemTypedMapSchema, Fields>;"
+
+      assert line_starting(rpc, "export type EchoPricesFields = ") ==
+               "export type EchoPricesFields = UnifiedFieldSelection<MoneyTypedMapSchema>[];"
+
+      assert rpc =~ "> = Array<InferResult<MoneyTypedMapSchema, Fields>>;"
     end
+
+    test "a type reaching a non-embedded resource stays inline", %{rpc: rpc} do
+      assert line_starting(rpc, "export type GetTodoRefFields = ") =~
+               ~s(UnifiedFieldSelection<{todo: { __type: "Relationship"; __resource: TodoResourceSchema)
+    end
+
+    test "the RPC file imports the schema aliases it uses", %{rpc: rpc} do
+      import_line = line_starting(rpc, "import type {")
+      assert import_line =~ ~r/\bLineItemTypedMapSchema\b/
+      assert import_line =~ ~r/\bMoneyTypedMapSchema\b/
+    end
+
+    test "a partial selection stays inline" do
+      assert AshTypescript.Codegen.TypeMapper.build_map_type(money(), ["currency"]) ==
+               ~s({currency: string, __type: "TypedMap", __primitiveFields: "currency"})
+    end
+  end
+
+  defp money do
+    Enum.find(
+      AshTypescript.manifest().types,
+      &(&1.module == AshMoney.Types.Money)
+    )
+  end
+
+  # The body of the `name` object type, up to its closing brace.
+  defp schema_block(types, name) do
+    [_, after_type] = String.split(types, "export type #{name} = {\n", parts: 2)
+    after_type |> String.split("\n};", parts: 2) |> hd() |> Kernel.<>("\n")
   end
 end

@@ -41,7 +41,9 @@ defmodule AshTypescript.Codegen.TypeAliases do
   roots too, and their aliases follow the primitive aliases. The primitive
   block holds the fixed aliases (`UUID`, `Decimal`, …) and the aliases of
   the scalars used under the roots (`AshTypescript.Codegen.ScalarAliases`),
-  sorted. `opts` add roots, see `roots/4`.
+  sorted. `opts` add roots, see `roots/4`. This is the alias block of the
+  shared types file with RPC output, so the aliased definitions get their
+  schema aliases too (`CustomTypeAliases.generate/2`).
   """
   def generate_ash_type_aliases(resources, resource_lookup \\ nil, extra_types \\ [], opts \\ [])
 
@@ -53,7 +55,7 @@ defmodule AshTypescript.Codegen.TypeAliases do
       when is_map(resource_lookup) do
     resources
     |> roots(resource_lookup, extra_types, opts)
-    |> generate_aliases_for_roots(CustomTypeAliases.definitions())
+    |> generate_aliases_for_roots(CustomTypeAliases.definitions(), schemas?: true)
   end
 
   @doc """
@@ -61,10 +63,11 @@ defmodule AshTypescript.Codegen.TypeAliases do
   (`AshTypescript.Codegen.CustomTypeAliases`) reach: the primitive block
   (the fixed aliases and the scalar aliases used under `roots` and
   `definitions`, sorted), then the aliases of `definitions`. `""` when both
-  are empty.
+  are empty. `schemas?: true` adds the definitions' schema aliases
+  (`CustomTypeAliases.generate/2`).
   """
-  @spec generate_aliases_for_roots([Type.t()], [Type.t()]) :: String.t()
-  def generate_aliases_for_roots(roots, definitions) do
+  @spec generate_aliases_for_roots([Type.t()], [Type.t()], keyword()) :: String.t()
+  def generate_aliases_for_roots(roots, definitions, opts \\ []) do
     roots = Enum.uniq(roots ++ definitions)
 
     primitive_aliases =
@@ -75,7 +78,7 @@ defmodule AshTypescript.Codegen.TypeAliases do
       |> Enum.sort()
       |> Enum.join("\n")
 
-    [primitive_aliases, CustomTypeAliases.generate(definitions)]
+    [primitive_aliases, CustomTypeAliases.generate(definitions, opts)]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
   end

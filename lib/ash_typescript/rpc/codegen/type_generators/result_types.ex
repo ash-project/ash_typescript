@@ -15,6 +15,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
   import AshTypescript.Codegen
 
   alias AshTypescript.Codegen.ClientNames
+  alias AshTypescript.Codegen.CustomTypeAliases
   alias AshTypescript.Manifest.LoadPaths
   alias AshTypescript.Rpc.Codegen.FunctionNames
   alias AshTypescript.Rpc.Codegen.Helpers.{ActionIntrospection, EntrypointOptions}
@@ -204,7 +205,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             """)
 
           {:ok, type, _fields} when type in [:typed_map, :array_of_typed_map] ->
-            typed_map_schema = action.returns |> return_container() |> build_map_type()
+            typed_map_schema = return_schema(action.returns)
 
             if type == :array_of_typed_map do
               """
@@ -225,7 +226,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             end
 
           {:ok, :typed_struct, _} ->
-            typed_map_schema = action.returns |> return_container() |> build_map_type()
+            typed_map_schema = return_schema(action.returns)
 
             """
             export type #{fields_type_name} = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
@@ -236,7 +237,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             """
 
           {:ok, :array_of_typed_struct, _} ->
-            typed_map_schema = action.returns |> return_container() |> build_map_type()
+            typed_map_schema = return_schema(action.returns)
 
             """
             export type #{fields_type_name} = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
@@ -284,6 +285,13 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
       {true, true} -> "UnifiedFieldSelection<#{schema_ref}>"
       {f, s} -> "UnifiedFieldSelection<#{schema_ref}, #{f}, #{s}>"
     end
+  end
+
+  # The schema of the typed container an action returns (an array's item type):
+  # an aliased type's schema alias, else its inline schema.
+  defp return_schema(type) do
+    container = return_container(type)
+    CustomTypeAliases.schema_name(container) || build_map_type(container)
   end
 
   # The decorated typed container an action returns (an array's item type), with

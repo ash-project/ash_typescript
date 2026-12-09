@@ -77,6 +77,22 @@ defmodule AshTypescript.Test.Task do
       public? true
     end
 
+    # A declared custom type as an array item and as a union member.
+    attribute :prices, {:array, AshMoney.Types.Money} do
+      allow_nil? true
+      public? true
+    end
+
+    attribute :price_or_label, :union do
+      allow_nil? true
+      public? true
+
+      constraints types: [
+                    money: [type: AshMoney.Types.Money],
+                    label: [type: :string]
+                  ]
+    end
+
     # Scalar members with their own TypeScript mapping, in a declared custom
     # type and in a NewType over :map with fields.
     attribute :theme, AshTypescript.Test.Theme do
@@ -437,6 +453,12 @@ defmodule AshTypescript.Test.Task do
       argument :line_item, AshTypescript.Test.LineItem, allow_nil?: false, public?: true
 
       run fn input, _context -> {:ok, input.arguments.line_item} end
+    end
+
+    action :echo_prices, {:array, AshMoney.Types.Money} do
+      argument :prices, {:array, AshMoney.Types.Money}, allow_nil?: false, public?: true
+
+      run fn input, _context -> {:ok, input.arguments.prices} end
     end
 
     # Recursive embedded resources (self and mutual) as inputs, and a

@@ -182,11 +182,9 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
     test "results", %{entry: entry} do
       with_entries(:declared, &Map.put(&1, ExternalCode, entry), fn ->
         theme =
-          TypeMapper.map_type(
-            %Type{kind: :type_ref, module: AshTypescript.Test.Theme},
-            [],
-            :output
-          )
+          AshTypescript.Test.Theme
+          |> AshTypescript.TypeSystem.Introspection.named_type_definition()
+          |> TypeMapper.expand_schema()
 
         theme_map =
           TypeMapper.map_type(
@@ -241,8 +239,12 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
     @theme_result ~s({color: `#${string}`, accent: `#${string}` | null, score: CustomTypes.PriorityScore | null, code: ExternalCode, codes: Array<ExternalCode> | null, __type: "TypedMap", __primitiveFields: "color" | "accent" | "score" | "code" | "codes"} | null;)
     @theme_input ~s({color: `#${string}`, accent?: `#${string}` | null | undefined, score?: CustomTypes.PriorityScore | null | undefined, code: ExternalCode, codes?: Array<ExternalCode> | null | undefined} | null | undefined;)
 
-    test "in a declared custom type's result TypedMap", %{content: content} do
-      assert content =~ "theme: " <> @theme_result
+    test "in a declared custom type's schema alias", %{content: content} do
+      assert content =~ "theme: ThemeTypedMapSchema | null;"
+
+      assert content =~
+               "export type ThemeTypedMapSchema = " <>
+                 String.replace_suffix(@theme_result, " | null;", ";")
     end
 
     test "in a NewType over :map's result TypedMap", %{content: content} do
@@ -285,9 +287,13 @@ defmodule AshTypescript.Codegen.CustomTypeCodegenTest do
   end
 
   describe "the built-in Money entry (Task.price)" do
-    test "the resource schema types it as a typed map of its fields", %{content: content} do
+    test "the resource schema references its schema alias, a typed map of its fields", %{
+      content: content
+    } do
+      assert content =~ "price: MoneyTypedMapSchema | null;"
+
       assert content =~
-               ~s(price: {currency: string, amount: Decimal, __type: "TypedMap", __primitiveFields: "currency" | "amount"} | null;)
+               ~s(export type MoneyTypedMapSchema = {currency: string, amount: Decimal, __type: "TypedMap", __primitiveFields: "currency" | "amount"};)
     end
 
     test "the input type references its alias", %{content: content} do

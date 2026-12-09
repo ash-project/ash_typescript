@@ -38,6 +38,7 @@ import "./shouldFail/arrayUnionHas";
 import "./shouldFail/unexposedRelationships";
 import "./shouldFail/customTypes";
 import "./shouldFail/typeAliases";
+import "./shouldFail/schemaAliases";
 import "./shouldFail/structuredFilters";
 import "./shouldFail/errorPath";
 

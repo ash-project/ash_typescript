@@ -202,14 +202,17 @@ defmodule AshTypescript.Codegen.TypeMapper do
     case type_info.kind do
       :type_ref ->
         # Resolve the named type module to its full definition and re-dispatch.
-        # An input position references an aliased type's input alias;
-        # output (schema) positions keep the inline form.
+        # An aliased type is referenced by its input alias at input positions
+        # and by its schema alias at output (schema) positions.
         full_type = Introspection.named_type_definition(type_info.module)
 
-        case direction == :input && CustomTypeAliases.input_name(full_type) do
-          name when is_binary(name) -> name
-          _ -> map_type(full_type, [], direction)
-        end
+        alias_name =
+          case direction do
+            :input -> CustomTypeAliases.input_name(full_type)
+            :output -> CustomTypeAliases.schema_name(full_type)
+          end
+
+        alias_name || map_type(full_type, [], direction)
 
       :array ->
         inner_ts = map_type_info(type_info.item_type, direction, custom_fields?)
@@ -603,6 +606,27 @@ defmodule AshTypescript.Codegen.TypeMapper do
   @spec expand_input(Type.t()) :: String.t()
   def expand_input(%Type{} = definition), do: build_field_input_type(definition)
 
+  @doc """
+  An aliased type's schema rendering, from its own fields: the body of its
+  `TypedMapSchema` alias, the inline form its schema positions had before the alias.
+  Fields carry the `__type`/`__primitiveFields` markers, nested aliased types
+  reference their schema aliases and resources their `XResourceSchema`.
+  """
+  @spec expand_schema(Type.t()) :: String.t()
+  def expand_schema(%Type{} = definition), do: map_type(definition, [], :output)
+
+  @doc """
+  A schema field holding an array of typed maps, structs or unions whose item
+  type is `item_ts_type`: the item type marked with `__array`, inside an
+  inline object type, or intersected with an alias name
+  (`MoneyTypedMapSchema & { __array: true }`), which is the same type.
+  """
+  @spec array_field_type(String.t()) :: String.t()
+  def array_field_type("{" <> _ = item_ts_type),
+    do: "{ __array: true; #{String.slice(item_ts_type, 1..-2//1)} }"
+
+  def array_field_type(item_ts_type), do: "#{item_ts_type} & { __array: true }"
+
   # `custom_fields?` as in `map_type_info/3`: true for a member of a declared
   # custom type's definition. `seen` holds the resources being expanded, so a
   # recursive embedded resource stops at an untyped map instead of looping. It
@@ -783,8 +807,8 @@ defmodule AshTypescript.Codegen.TypeMapper do
       nil ->
         case typed_map_array_item(type) do
           %Type{} = item ->
-            inner_content = item |> map_type([], :output) |> String.slice(1..-2//1)
-            {field_name, "{ __array: true; #{inner_content} }", allow_nil || false}
+            item_ts_type = map_type(item, [], :output)
+            {field_name, array_field_type(item_ts_type), allow_nil || false}
 
           nil ->
             {field_name, map_type_info(type, :output, custom_fields?), allow_nil || false}
@@ -793,15 +817,17 @@ defmodule AshTypescript.Codegen.TypeMapper do
   end
 
   # An array of typed maps uses the `{ __array: true; ...TypedMap }` encoding
-  # resource schemas use for such attributes: ComplexFieldSelection and
-  # InferFieldValue select into that shape, while a bare `Array<{...}>` matches
-  # none of their branches and the member could not be selected at all.
+  # resource schemas use for such attributes (`array_field_type/1`):
+  # ComplexFieldSelection and InferFieldValue select into that shape, while a
+  # bare `Array<{...}>` matches none of their branches and the member could not
+  # be selected at all. The item is returned unresolved, so an aliased item
+  # renders as its schema alias.
   defp typed_map_array_item(%Type{kind: :type_ref} = ref),
     do: ref |> ClientNames.resolve_type!() |> typed_map_array_item()
 
   defp typed_map_array_item(%Type{kind: :array, item_type: %Type{} = item}) do
     case ClientNames.resolve_type!(item) do
-      %Type{kind: :map, fields: [_ | _]} = typed_map -> typed_map
+      %Type{kind: :map, fields: [_ | _]} -> item
       _ -> nil
     end
   end
