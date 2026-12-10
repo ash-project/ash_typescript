@@ -36,7 +36,8 @@ defmodule AshTypescript.AgentDocsPathsTest do
           repo_path?(path),
           not glob?(path),
           path not in @allowed_missing,
-          not File.exists?(Path.join(@root, path)) do
+          not File.exists?(Path.join(@root, path)),
+          not generated?(path) do
         "#{file}:#{line_no}: #{path}"
       end
 
@@ -72,6 +73,13 @@ defmodule AshTypescript.AgentDocsPathsTest do
              "Paths into dependency files (use module names and `mix usage_rules.docs`)",
              violations
            )
+  end
+
+  # Generated output (`test/ts/generated.ts`, …) is gitignored and only exists after
+  # `mix test.codegen` / `mix test.agreement`, so a clean checkout (CI) has none of it.
+  defp generated?(path) do
+    {_, status} = System.cmd("git", ["check-ignore", "-q", path], cd: @root)
+    status == 0
   end
 
   defp doc_files do
