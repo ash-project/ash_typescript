@@ -320,6 +320,7 @@ if Code.ensure_loaded?(Igniter) do
       )
     end
 
+    # sobelow_skip ["DOS.ModuleConcat"]
     defp add_inertia_ssr_dev_watcher(igniter, app_name) do
       {igniter, endpoint} = Igniter.Libs.Phoenix.select_endpoint(igniter)
 

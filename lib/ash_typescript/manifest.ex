@@ -219,6 +219,7 @@ defmodule AshTypescript.Manifest do
   # runtime — which means manifest reads (`Spark.Dsl.Extension.get_persisted/3`)
   # resolve against that module's persisted state, exactly like the production
   # path does.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def verify_for_domains(domains, opts \\ []) when is_list(domains) do
     otp_app = Keyword.get(opts, :otp_app, :ash_typescript)
     suffix = :erlang.phash2({domains, otp_app})

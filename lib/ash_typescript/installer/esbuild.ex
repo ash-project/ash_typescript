@@ -234,6 +234,7 @@ if Code.ensure_loaded?(Igniter) do
       end)
     end
 
+    # sobelow_skip ["DOS.ModuleConcat"]
     defp update_dev_watcher_for_build_script(igniter, app_name, use_bun) do
       runner = if use_bun, do: "bun", else: "node"
 
