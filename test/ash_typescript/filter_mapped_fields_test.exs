@@ -174,13 +174,15 @@ defmodule AshTypescript.FilterMappedFieldsTest do
         result
         |> String.split("metadata?: {")
         |> Enum.at(1)
-        |> String.split("};")
+        |> String.split("\n  };")
         |> Enum.at(0)
 
-      # Embedded resource should have basic operations
-      assert metadata_section =~ "eq?: TaskMetadataResourceSchema"
-      assert metadata_section =~ "notEq?: TaskMetadataResourceSchema"
-      assert metadata_section =~ "in?: Array<TaskMetadataResourceSchema>"
+      # An embedded resource value can only be checked for nil: one sent over
+      # the wire never equals a stored one
+      assert metadata_section =~ "isNil?: boolean;"
+      refute metadata_section =~ "eq?:"
+      refute metadata_section =~ "in?:"
+      refute metadata_section =~ "greaterThan"
     end
   end
 

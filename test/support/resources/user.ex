@@ -15,7 +15,7 @@ defmodule AshTypescript.Test.User do
   typescript do
     type_name "User"
     field_names address_line_1: "addressLine1", is_active?: "isActive"
-    argument_names read_with_invalid_arg: [is_active?: "isActive"]
+    argument_names read_with_invalid_arg: [is_active?: "onlyActive"]
   end
 
   ets do

@@ -3,47 +3,60 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
-  @moduledoc """
-  Validates the structural consistency of `typescript_rpc` configuration against
-  the generated manifest.
+  @moduledoc false
+  # Validates the structural consistency of `typescript_rpc` configuration against
+  # the generated manifest.
+  #
+  # Checks per RPC action:
+  #
+  #   * The referenced action exists on the resource.
+  #   * The action is `public?: true`, and any `read_action` override is an
+  #     existing `public?` read action.
+  #   * `:get?` and `:get_by` options are coherent (read-only, mutually exclusive,
+  #     `get_by` references real attributes).
+  #   * `:allowed_loads` / `:denied_loads` are mutually exclusive, and every path
+  #     they name is a load path (`AshTypescript.Manifest.LoadPaths`) from the
+  #     resource the action's records are of (a generic action's returned
+  #     resource; one returning no records takes neither).
+  #   * Each public relationship's destination has a public read action.
+  #
+  # `check_show_metadata/1` (`show_metadata` names only declared metadata
+  # fields) runs earlier, from `DecorateManifest`.
+  #
+  # Also rejects a resource with rpc actions or typed queries that lacks the
+  # `AshTypescript.Resource` extension, and a typed query whose action is
+  # missing or not `public?`.
+  #
+  # Also enforces cross-domain uniqueness of typed query names (a duplicate RPC
+  # action name fails earlier, in ash_rpc's decorator).
+  # The names generated for RPC actions and typed queries, and every client name,
+  # are checked when the manifest compiles (`AshTypescript.Manifest.NameCheck`).
+  #
+  # Reads `rpc_configs` (raw per-resource RPC config including typed_queries) from
+  # the manifest module's persisted state so resources that are reachability roots
+  # without rpc_actions still get their typed_queries validated.
 
-  Checks per RPC action:
-
-    * The referenced action exists on the resource.
-    * The action (and any `read_action` override) is `public?: true`.
-    * `:get?` and `:get_by` options are coherent (read-only, mutually exclusive,
-      `get_by` references real attributes).
-    * `:allowed_loads` / `:denied_loads` are mutually exclusive.
-    * RPC action / typed query / argument names are TypeScript-safe.
-    * Each public relationship's destination has a public read action.
-
-  Also enforces cross-domain uniqueness of RPC action names and typed query names.
-
-  Reads `rpc_configs` (raw per-resource RPC config including typed_queries) from
-  the manifest module's persisted state so resources that are reachability roots
-  without rpc_actions still get their typed_queries validated.
-  """
   use Spark.Dsl.Verifier
-  import AshTypescript.NameValidation, only: [invalid_name?: 1, make_name_better: 1]
+
+  alias Ash.Info.Manifest
+  alias AshTypescript.Manifest.LoadPaths
   alias Spark.Dsl.Verifier
 
   @impl true
   def verify(dsl) do
-    manifest = Verifier.get_persisted(dsl, :manifest)
-    resource_lookup = Verifier.get_persisted(dsl, :resource_lookup)
-    rpc_configs = Verifier.get_persisted(dsl, :rpc_configs) || []
-    do_verify(manifest, resource_lookup, rpc_configs)
+    do_verify(
+      Verifier.get_persisted(dsl, :rpc_configs) || [],
+      {Verifier.get_persisted(dsl, :resource_lookup), Verifier.get_persisted(dsl, :type_lookup),
+       Verifier.get_persisted(dsl, :action_lookup)}
+    )
   end
 
-  defp do_verify(nil, _resource_lookup, _rpc_configs), do: :ok
-
-  defp do_verify(%Ash.Info.Manifest{} = _manifest, _resource_lookup, rpc_configs) do
+  defp do_verify(rpc_configs, lookups) do
     with :ok <- verify_unique_names_across_domains(rpc_configs),
          :ok <- verify_typescript_resources(rpc_configs),
-         :ok <- verify_rpc_actions(rpc_configs),
-         :ok <- verify_typed_queries(rpc_configs),
-         :ok <- verify_relationship_read_actions(rpc_configs) do
-      verify_names(rpc_configs)
+         :ok <- verify_rpc_actions(rpc_configs, lookups),
+         :ok <- verify_typed_queries(rpc_configs) do
+      verify_relationship_read_actions(rpc_configs)
     end
   end
 
@@ -52,39 +65,21 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
   # ─────────────────────────────────────────────────────────────────
 
   defp verify_unique_names_across_domains(rpc_configs) do
-    {rpc_action_names, typed_query_names} =
-      Enum.reduce(rpc_configs, {[], []}, fn {_domain, resource_config}, {actions, queries} ->
-        actions = actions ++ Enum.map(resource_config.rpc_actions, & &1.name)
-        queries = queries ++ Enum.map(resource_config.typed_queries, & &1.name)
-        {actions, queries}
+    # Duplicate rpc_action names never get here: ash_rpc's decorator raises on
+    # a duplicate wire entrypoint name while the manifest is built.
+    typed_query_names =
+      Enum.flat_map(rpc_configs, fn {_domain, resource_config} ->
+        Enum.map(resource_config.typed_queries, & &1.name)
       end)
 
-    duplicate_actions = duplicates(rpc_action_names)
-    duplicate_queries = duplicates(typed_query_names)
-
-    case {duplicate_actions, duplicate_queries} do
-      {[], []} ->
+    case duplicates(typed_query_names) do
+      [] ->
         :ok
 
-      {[], _} ->
+      duplicate_queries ->
         {:error,
          Spark.Error.DslError.exception(
            message: "Duplicate RPC typed queries found: #{inspect(duplicate_queries)}"
-         )}
-
-      {_, []} ->
-        {:error,
-         Spark.Error.DslError.exception(
-           message: "Duplicate RPC actions found: #{inspect(duplicate_actions)}"
-         )}
-
-      {_, _} ->
-        {:error,
-         Spark.Error.DslError.exception(
-           message: """
-           Duplicate RPC typed queries found: #{inspect(duplicate_queries)}
-           Duplicate RPC actions found: #{inspect(duplicate_actions)}
-           """
          )}
     end
   end
@@ -139,37 +134,55 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
   # Per-RPC-action validation: exists, public, options coherent
   # ─────────────────────────────────────────────────────────────────
 
-  defp verify_rpc_actions(rpc_configs) do
+  defp verify_rpc_actions(rpc_configs, lookups) do
     rpc_configs
     |> Enum.flat_map(fn {_domain, resource_config} ->
       resource = resource_config.resource
       Enum.map(resource_config.rpc_actions, &{resource, &1})
     end)
     |> Enum.reduce_while(:ok, fn {resource, rpc_action}, acc ->
-      case verify_single_rpc_action(resource, rpc_action) do
+      case verify_single_rpc_action(lookups, resource, rpc_action) do
         :ok -> {:cont, acc}
         error -> {:halt, error}
       end
     end)
   end
 
-  defp verify_single_rpc_action(resource, rpc_action) do
+  defp verify_single_rpc_action(lookups, resource, rpc_action) do
     case Ash.Resource.Info.action(resource, rpc_action.action) do
       nil ->
         {:error,
          Spark.Error.DslError.exception(
            message:
-             "RPC action #{rpc_action.name} references action #{rpc_action.action}, which does not exist on resource #{resource}"
+             "RPC action #{rpc_action.name} references action #{rpc_action.action}, which does not exist on resource #{inspect(resource)}"
          )}
 
       action ->
         with :ok <- verify_action_public(resource, rpc_action, action),
-             :ok <- verify_read_action_public(resource, rpc_action),
-             :ok <- verify_get_options(resource, rpc_action, action),
-             :ok <- verify_show_metadata(resource, rpc_action, action) do
-          verify_load_restrictions(resource, rpc_action)
+             :ok <- verify_read_action(resource, rpc_action, action),
+             :ok <- verify_get_options(resource, rpc_action, action) do
+          verify_load_restrictions(lookups, resource, rpc_action)
         end
     end
+  end
+
+  @doc false
+  # `show_metadata` names only metadata fields the action declares. Run by
+  # `DecorateManifest` before ash_rpc decorates the manifest: ash_rpc raises
+  # on the same mistake, naming the option by its wire name
+  # (`exposed_metadata_fields`). An action that doesn't exist is reported here.
+  @spec check_show_metadata(list()) :: :ok | {:error, Spark.Error.DslError.t()}
+  def check_show_metadata(rpc_configs) do
+    Enum.find_value(rpc_configs, :ok, fn {_domain, resource_config} ->
+      resource = resource_config.resource
+
+      Enum.find_value(resource_config.rpc_actions, fn rpc_action ->
+        case Ash.Resource.Info.action(resource, rpc_action.action) do
+          nil -> nil
+          action -> with :ok <- verify_show_metadata(resource, rpc_action, action), do: nil
+        end
+      end)
+    end)
   end
 
   defp verify_show_metadata(resource, rpc_action, action) do
@@ -207,26 +220,56 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
     end
   end
 
-  defp verify_read_action_public(resource, rpc_action) do
+  # `read_action:` finds the record an update or destroy changes; on any other
+  # action it does nothing.
+  defp verify_read_action(resource, rpc_action, action) do
     case Map.get(rpc_action, :read_action) do
       nil ->
         :ok
 
-      read_action_name ->
-        read_action = Ash.Resource.Info.action(resource, read_action_name)
+      _read_action_name when action.type not in [:update, :destroy] ->
+        dsl_error(
+          "RPC action #{rpc_action.name} sets read_action, but its action #{action.name} on " <>
+            "#{inspect(resource)} is #{action_kind(action.type)} action. " <>
+            "read_action only applies to update and destroy actions: remove it."
+        )
 
-        if read_action && !Map.get(read_action, :public?, true) do
-          {:error,
-           Spark.Error.DslError.exception(
-             message:
-               "RPC action #{rpc_action.name} references read_action #{read_action_name} on #{inspect(resource)}, which is not `public?`. " <>
-                 "Only `public?` actions can be used with AshTypescript RPC."
-           )}
-        else
-          :ok
-        end
+      read_action_name ->
+        resource
+        |> Ash.Resource.Info.action(read_action_name)
+        |> check_read_action(resource, rpc_action, read_action_name)
     end
   end
+
+  defp check_read_action(nil, resource, rpc_action, name),
+    do:
+      dsl_error(
+        "RPC action #{rpc_action.name} references read_action #{name}, which does not exist on resource #{inspect(resource)}"
+      )
+
+  defp check_read_action(%{type: type}, resource, rpc_action, name) when type != :read,
+    do:
+      dsl_error(
+        "RPC action #{rpc_action.name} references read_action #{name} on #{inspect(resource)}, which is #{action_kind(type)} action. " <>
+          "A read_action must be a read action."
+      )
+
+  defp check_read_action(read_action, resource, rpc_action, name) do
+    if Map.get(read_action, :public?, true) do
+      :ok
+    else
+      dsl_error(
+        "RPC action #{rpc_action.name} references read_action #{name} on #{inspect(resource)}, which is not `public?`. " <>
+          "Only `public?` actions can be used with AshTypescript RPC."
+      )
+    end
+  end
+
+  defp action_kind(:action), do: "a generic"
+  defp action_kind(:update), do: "an update"
+  defp action_kind(type), do: "a #{type}"
+
+  defp dsl_error(message), do: {:error, Spark.Error.DslError.exception(message: message)}
 
   defp verify_get_options(resource, rpc_action, action) do
     get? = Map.get(rpc_action, :get?, false)
@@ -251,7 +294,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
         {:error,
          Spark.Error.DslError.exception(
            message:
-             "RPC action #{rpc_action.name}: get? and get_by options are mutually exclusive. Use get? to fetch by primary key, or get_by to fetch by specific fields."
+             "RPC action #{rpc_action.name}: get? and get_by options are mutually exclusive. Use get? for an action that returns at most one record, or get_by to look a record up by specific fields."
          )}
 
       get_by != [] ->
@@ -279,7 +322,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
     end
   end
 
-  defp verify_load_restrictions(resource, rpc_action) do
+  defp verify_load_restrictions(lookups, resource, rpc_action) do
     allowed_loads = Map.get(rpc_action, :allowed_loads)
     denied_loads = Map.get(rpc_action, :denied_loads)
 
@@ -292,26 +335,45 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
          )}
 
       not is_nil(allowed_loads) ->
-        verify_load_paths(resource, rpc_action, :allowed_loads, allowed_loads)
+        verify_load_root(lookups, resource, rpc_action, :allowed_loads, allowed_loads)
 
       not is_nil(denied_loads) ->
-        verify_load_paths(resource, rpc_action, :denied_loads, denied_loads)
+        verify_load_root(lookups, resource, rpc_action, :denied_loads, denied_loads)
 
       true ->
         :ok
     end
   end
 
-  defp verify_load_paths(resource, rpc_action, option, loads) do
-    case collect_invalid_load_paths(resource, List.wrap(loads), []) do
+  # The paths start at the resource the action's records are of: for a generic
+  # action, the resource it returns.
+  defp verify_load_root(lookups, resource, rpc_action, option, loads) do
+    {_resource_lookup, type_lookup, action_lookup} = lookups
+    action = Manifest.get_action(action_lookup, resource, rpc_action.action)
+
+    case LoadPaths.selection_root_resource(type_lookup, resource, action) do
+      {:ok, root} ->
+        verify_load_paths(lookups, root, rpc_action, option, loads)
+
+      :none ->
+        {:error,
+         Spark.Error.DslError.exception(
+           message: """
+           RPC action #{rpc_action.name}: #{option} restricts the loads of the records an action returns, but the generic action #{inspect(rpc_action.action)} of #{inspect(resource)} returns no records.
+
+           Remove #{option}, or return a resource (or an array of one) from the action.
+           """
+         )}
+    end
+  end
+
+  defp verify_load_paths({resource_lookup, type_lookup, _}, resource, rpc_action, option, loads) do
+    case LoadPaths.invalid_paths(resource_lookup, type_lookup, resource, loads) do
       [] ->
         :ok
 
       invalid ->
-        paths =
-          Enum.map_join(invalid, "\n", fn {path, res} ->
-            "  - #{Enum.join(path, ".")} (no loadable public field #{inspect(List.last(path))} on #{inspect(res)})"
-          end)
+        paths = Enum.map_join(invalid, "\n", &describe_invalid_path/1)
 
         {:error,
          Spark.Error.DslError.exception(
@@ -320,93 +382,38 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
 
            #{paths}
 
-           Each entry must be a public relationship, calculation, aggregate, or
-           embedded-resource attribute reachable from #{inspect(resource)}.
+           Each entry must be a public relationship, calculation, aggregate,
+           embedded-resource or union attribute reachable from #{inspect(resource)}.
+           Only relationships, fields holding an embedded resource (attributes,
+           calculations and aggregates), calculations returning a resource and
+           unions have entries under them; a union's entries are its member
+           names, and only members holding a resource have entries under them.
            """
          )}
     end
   end
 
-  # Walks an allowed_loads/denied_loads list (atoms and `{field, nested}`
-  # keywords), validating each name against the loadable public fields of the
-  # resource at that level. Descends into relationship destinations, embedded
-  # attributes, and instance-of-resource calculations; when the next resource
-  # cannot be determined (e.g. a plain-map calculation), deeper entries are
-  # skipped rather than flagged — this verifier only rejects names that are
-  # definitely not loadable.
-  defp collect_invalid_load_paths(resource, loads, path) do
-    Enum.flat_map(loads, fn
-      field when is_atom(field) ->
-        check_load_field(resource, field, path, [])
+  defp describe_invalid_path({path, resource, :unknown}),
+    do:
+      "  - #{Enum.join(path, ".")} (no loadable public field #{inspect(List.last(path))} " <>
+        "on #{inspect(resource)})"
 
-      {field, nested} when is_atom(field) and is_list(nested) ->
-        check_load_field(resource, field, path, nested)
+  defp describe_invalid_path({path, resource, :leaf}),
+    do:
+      "  - #{Enum.join(path, ".")} (#{inspect(List.last(path))} on #{inspect(resource)} " <>
+        "has no fields to load under it)"
 
-      _other ->
-        []
-    end)
-  end
+  defp describe_invalid_path({path, resource, :unknown_member}),
+    do:
+      "  - #{Enum.join(path, ".")} (no member #{inspect(List.last(path))} in the union " <>
+        "#{inspect(union_name(path))} on #{inspect(resource)})"
 
-  defp check_load_field(resource, field, path, nested) do
-    full_path = path ++ [field]
+  defp describe_invalid_path({path, resource, :scalar_member}),
+    do:
+      "  - #{Enum.join(path, ".")} (the member #{inspect(List.last(path))} of the union " <>
+        "#{inspect(union_name(path))} on #{inspect(resource)} has no fields to load under it)"
 
-    case load_destination(resource, field) do
-      :invalid -> [{full_path, resource}]
-      {:ok, nil} -> []
-      {:ok, destination} -> collect_invalid_load_paths(destination, nested, full_path)
-    end
-  end
-
-  # Returns {:ok, destination_resource} when the field is loadable and nesting
-  # can be validated against a known resource, {:ok, nil} when the field is
-  # loadable but the nested resource can't be determined, or :invalid.
-  defp load_destination(resource, field) do
-    cond do
-      relationship = Ash.Resource.Info.public_relationship(resource, field) ->
-        {:ok, relationship.destination}
-
-      calculation = Ash.Resource.Info.public_calculation(resource, field) ->
-        {:ok, instance_of_resource(calculation.type, calculation.constraints)}
-
-      Ash.Resource.Info.public_aggregate(resource, field) ->
-        {:ok, nil}
-
-      attribute = Ash.Resource.Info.public_attribute(resource, field) ->
-        case instance_of_resource(attribute.type, attribute.constraints) do
-          nil -> :invalid
-          destination -> {:ok, destination}
-        end
-
-      true ->
-        :invalid
-    end
-  end
-
-  defp instance_of_resource({:array, type}, constraints) do
-    instance_of_resource(type, Keyword.get(constraints, :items, []))
-  end
-
-  defp instance_of_resource(type, constraints) do
-    cond do
-      not is_atom(type) ->
-        nil
-
-      Code.ensure_loaded?(type) and Ash.Type.embedded_type?(type) ->
-        if Ash.Resource.Info.resource?(type), do: type, else: nil
-
-      type == Ash.Type.Struct ->
-        with instance when is_atom(instance) and not is_nil(instance) <-
-               Keyword.get(constraints, :instance_of),
-             true <- Code.ensure_loaded?(instance) and Ash.Resource.Info.resource?(instance) do
-          instance
-        else
-          _ -> nil
-        end
-
-      true ->
-        nil
-    end
-  end
+  defp union_name(path), do: Enum.at(path, -2)
 
   # ─────────────────────────────────────────────────────────────────
   # Per-typed-query validation
@@ -423,7 +430,7 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
              {:error,
               Spark.Error.DslError.exception(
                 message:
-                  "Typed query #{typed_query.name} references action #{typed_query.action}, which does not exist on resource #{resource}"
+                  "Typed query #{typed_query.name} references action #{typed_query.action}, which does not exist on resource #{inspect(resource)}"
               )}}
 
           action ->
@@ -491,172 +498,5 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyRpc do
     else
       Ash.Resource.Info.primary_action(relationship.destination, :read)
     end
-  end
-
-  # ─────────────────────────────────────────────────────────────────
-  # Name validation (rpc_action names, typed_query names, argument
-  # / accept-attribute mapped names)
-  # ─────────────────────────────────────────────────────────────────
-
-  defp verify_names(rpc_configs) do
-    errors =
-      Enum.reduce(rpc_configs, [], fn {_domain, resource_config}, acc ->
-        acc
-        |> collect_invalid_rpc_action_names(resource_config.rpc_actions)
-        |> collect_invalid_typed_query_names(resource_config.typed_queries)
-        |> collect_invalid_action_arguments(resource_config)
-      end)
-
-    case errors do
-      [] -> :ok
-      _ -> format_name_validation_errors(Enum.reverse(errors))
-    end
-  end
-
-  defp collect_invalid_rpc_action_names(errors, rpc_actions) do
-    invalid =
-      rpc_actions
-      |> Enum.filter(&invalid_name?(&1.name))
-      |> Enum.map(fn action -> {action.name, make_name_better(action.name)} end)
-
-    if invalid == [], do: errors, else: [{:invalid_rpc_action_names, invalid} | errors]
-  end
-
-  defp collect_invalid_typed_query_names(errors, typed_queries) do
-    invalid =
-      typed_queries
-      |> Enum.filter(&invalid_name?(&1.name))
-      |> Enum.map(fn query -> {query.name, make_name_better(query.name)} end)
-
-    if invalid == [], do: errors, else: [{:invalid_typed_query_names, invalid} | errors]
-  end
-
-  defp collect_invalid_action_arguments(errors, %{resource: resource} = resource_config) do
-    invalid_args = collect_rpc_action_argument_errors(resource, resource_config.rpc_actions)
-    invalid_tq_args = collect_typed_query_argument_errors(resource, resource_config.typed_queries)
-
-    case invalid_args ++ invalid_tq_args do
-      [] -> errors
-      list -> [{:invalid_action_arguments, list} | errors]
-    end
-  end
-
-  defp collect_rpc_action_argument_errors(resource, rpc_actions) do
-    Enum.flat_map(rpc_actions, fn rpc_action ->
-      case Ash.Resource.Info.action(resource, rpc_action.action) do
-        nil ->
-          []
-
-        action ->
-          argument_errors =
-            action.arguments
-            |> Enum.filter(fn arg ->
-              arg.public? and
-                invalid_name?(
-                  AshTypescript.Resource.Info.get_mapped_argument_name(
-                    resource,
-                    rpc_action.action,
-                    arg.name
-                  )
-                )
-            end)
-            |> Enum.map(fn arg ->
-              {rpc_action.name, rpc_action.action, :argument, arg.name,
-               make_name_better(arg.name)}
-            end)
-
-          accept_errors =
-            case Map.get(action, :accept) do
-              nil ->
-                []
-
-              accept_list ->
-                accept_list
-                |> Enum.filter(fn attr_name ->
-                  mapped = AshTypescript.Resource.Info.get_mapped_field_name(resource, attr_name)
-                  invalid_name?(mapped)
-                end)
-                |> Enum.map(fn attr_name ->
-                  {rpc_action.name, rpc_action.action, :accepted_attribute, attr_name,
-                   make_name_better(attr_name)}
-                end)
-            end
-
-          argument_errors ++ accept_errors
-      end
-    end)
-  end
-
-  defp collect_typed_query_argument_errors(resource, typed_queries) do
-    Enum.flat_map(typed_queries, fn typed_query ->
-      case Ash.Resource.Info.action(resource, typed_query.action) do
-        nil ->
-          []
-
-        action ->
-          action.arguments
-          |> Enum.filter(fn arg ->
-            arg.public? and
-              if AshTypescript.Resource.Info.typescript_resource?(resource) do
-                invalid_name?(
-                  AshTypescript.Resource.Info.get_mapped_argument_name(
-                    resource,
-                    typed_query.action,
-                    arg.name
-                  )
-                )
-              else
-                invalid_name?(arg.name)
-              end
-          end)
-          |> Enum.map(fn arg ->
-            {typed_query.name, typed_query.action, :argument, arg.name,
-             make_name_better(arg.name)}
-          end)
-      end
-    end)
-  end
-
-  defp format_name_validation_errors(errors) do
-    message_parts = Enum.map_join(errors, "\n\n", &format_error_part/1)
-
-    {:error,
-     Spark.Error.DslError.exception(
-       message: """
-       Invalid names found that contain question marks, or numbers preceded by underscores.
-       These patterns are not allowed in TypeScript generation.
-
-       #{message_parts}
-
-       Names should use standard camelCase or snake_case patterns without numbered suffixes.
-       """
-     )}
-  end
-
-  defp format_error_part({:invalid_rpc_action_names, actions}) do
-    suggestions =
-      Enum.map_join(actions, "\n", fn {current, suggested} ->
-        "  - #{current} → #{suggested}"
-      end)
-
-    "Invalid RPC action names:\n#{suggestions}"
-  end
-
-  defp format_error_part({:invalid_typed_query_names, queries}) do
-    suggestions =
-      Enum.map_join(queries, "\n", fn {current, suggested} ->
-        "  - #{current} → #{suggested}"
-      end)
-
-    "Invalid typed query names:\n#{suggestions}"
-  end
-
-  defp format_error_part({:invalid_action_arguments, arguments}) do
-    suggestions =
-      Enum.map_join(arguments, "\n", fn {rpc_name, action_name, type, current, suggested} ->
-        "  - #{rpc_name} (action #{action_name}) #{type} #{current} → #{suggested}"
-      end)
-
-    "Invalid action argument names:\n#{suggestions}"
   end
 end

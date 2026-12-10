@@ -67,18 +67,15 @@ end
 ```
 
 ```typescript
-// Generated TypeScript
-export type DashboardTodo = {
-  id: string;
-  title: string;
-  priority: "low" | "medium" | "high";
-  user: { name: string };
-};
+// Generated TypeScript: a list read's result type is the array of records
+// (a get-style action gives the record type)
+export type DashboardTodo = Array<InferResult<TodoResourceSchema, ["id", "title", "priority", { user: ["name"] }]>>;
 
-// (satisfies the fields type of the RPC action the typed query runs, e.g. ListTodosFields)
+// (checked against the resource's own field selection, with filters and sorts
+// allowed, not against an rpc_action's Fields type, which may restrict loads)
 export const dashboardTodoFields = [
   "id", "title", "priority", { user: ["name"] }
-] satisfies ListTodosFields;
+] satisfies UnifiedFieldSelection<TodoResourceSchema>[];
 ```
 
 ## Complete Inertia Example
@@ -132,11 +129,10 @@ defmodule MyAppWeb.TodoController do
   def index(conn, _params) do
     # Use typed query - returns plain maps safe for JSON
     todos =
-      case AshTypescript.Rpc.run_typed_query(
-             :my_app,              # OTP app name (atom)
+      case AshTypescript.run_typed_query(
              :dashboard_todo,      # Typed query name
-             %{},                  # Arguments (if any)
-             conn                  # Connection (for actor/authorization)
+             %{},                  # Params: :input, :page, :filter, :sort (required, may be empty)
+             conn                  # Connection (for actor/tenant/authorization)
            ) do
         %{"success" => true, "data" => data} -> data
         _ -> []
@@ -154,6 +150,21 @@ end
 - Pattern match on `%{"success" => true, "data" => data}`
 - NOT `{:ok, data}` (common mistake!)
 
+`AshTypescript.run_typed_query/4` (`name, params, conn, opts \\ []`) takes:
+
+- `name`: the typed query's name, as an atom.
+- `params`: a map with any of `:input`, `:page`, `:filter` and `:sort`. It is
+  required; pass `%{}` when there are none. The query's `fields` are always
+  the configured ones.
+- `conn`: a `Plug.Conn`, a `Phoenix.Socket` or an `AshRpc.Context`, the source
+  of the actor, tenant and context.
+- `opts`: `manifest:` runs against the given manifest instead of the
+  configured one.
+
+Typed queries only run server-side. A typed query isn't an RPC action, so a
+client request can't name it. A name that isn't a typed query returns a
+failure response with a `typed_query_not_found` error.
+
 ### Step 3: Use Generated Types in Your Page
 
 **Svelte example:**
@@ -163,7 +174,7 @@ end
   import type { DashboardTodo } from '$js/ash_rpc';
 
   interface Props {
-    todos: DashboardTodo[];  // ✅ Type-safe!
+    todos: DashboardTodo;  // ✅ Type-safe!
   }
 
   let { todos }: Props = $props();
@@ -173,8 +184,8 @@ end
   {#each todos as todo (todo.id)}
     <li>
       {todo.title}              <!-- ✅ Autocomplete works -->
-      {todo.user.name}          <!-- ✅ Type-safe nested access -->
-      {todo.priority}           <!-- ✅ TypeScript knows it's "low" | "medium" | "high" -->
+      {todo.user?.name}         <!-- ✅ Type-safe nested access (a belongs_to is nullable unless allow_nil? false) -->
+      {todo.priority}           <!-- ✅ TypeScript knows it's "low" | "medium" | "high" | null -->
     </li>
   {/each}
 </ul>
@@ -186,7 +197,7 @@ end
 import type { DashboardTodo } from '../ash_rpc';
 
 interface Props {
-  todos: DashboardTodo[];
+  todos: DashboardTodo;
 }
 
 export default function TodoList({ todos }: Props) {
@@ -195,8 +206,8 @@ export default function TodoList({ todos }: Props) {
       {todos.map(todo => (
         <li key={todo.id}>
           {todo.title}           {/* ✅ Autocomplete works */}
-          {todo.user.name}       {/* ✅ Type-safe nested access */}
-          {todo.priority}        {/* ✅ TypeScript knows it's "low" | "medium" | "high" */}
+          {todo.user?.name}      {/* ✅ Type-safe nested access (a belongs_to is nullable unless allow_nil? false) */}
+          {todo.priority}        {/* ✅ TypeScript knows it's "low" | "medium" | "high" | null */}
         </li>
       ))}
     </ul>
@@ -213,7 +224,7 @@ The generated fields constant allows client-side re-fetching with the same shape
   import { listTodos, dashboardTodoFields, type DashboardTodo } from '$js/ash_rpc';
 
   interface Props {
-    todos: DashboardTodo[];
+    todos: DashboardTodo;
   }
 
   let { todos: initialTodos }: Props = $props();
@@ -241,38 +252,125 @@ The generated fields constant allows client-side re-fetching with the same shape
 </ul>
 ```
 
+## Selecting Fields
+
+`fields` takes every selection an RPC call's `fields` takes, and is checked
+against the resource when the manifest compiles. A has_many or many_to_many
+relationship can take the same query options as in TypeScript (see
+[Relationship Query Options](field-selection.md#relationship-query-options)),
+in keyword or map form:
+
+```elixir
+typed_query :todos_with_recent_comments, :read do
+  fields [
+    :id,
+    comments: %{
+      filter: %{author_name: %{in: ["Ann", "Bob"]}},
+      sort: [:inserted_at],
+      limit: 3,
+      fields: [:id, :content]
+    }
+  ]
+end
+```
+
+The fields constant writes the options in the client's form, so the result type
+infers them (a `page` option makes the relationship a page, as in an RPC call):
+
+```typescript
+export const todosWithRecentComments = ["id", { comments: { filter: { authorName: { in: ["Ann", "Bob"] } }, sort: ["insertedAt"], limit: 3, fields: ["id", "content"] } }] satisfies UnifiedFieldSelection<TodoResourceSchema>[];
+```
+
+Atoms are the Elixir names. Strings are client names, as a client sends them
+(`"isActive"`, `"authorName"`, `%{"comments" => %{"limit" => 3, "fields" => ["id"]}}`
+under `:camel_case`), so they only hold under the `output_field_formatter`
+they were written for; a sort direction (`"-insertedAt"`) is only available as
+a string. Structured filter values are written as the runtime takes them (a
+union value wrapped in its member, `%{content: %{eq: %{priority_value: 8}}}`; a
+typed map, keyword or tuple as a map of its fields) and rendered in the input
+shape the generated filter types take, with client names. Filters and sorts are
+checked when the manifest compiles as the runtime checks them: an unknown field,
+a value an operator can't take or a sort that isn't a list of names is reported
+with a line naming the relationship ("Invalid filter for relationship
+'comments' at path []: No such field bogus for resource MyApp.Comment"), as a
+warning when the manifest compiles (an error under
+`mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with
+it. That includes a value the field's type can't cast (a tuple or list for a string
+field: "Invalid filter value at [:filter, :author_name, :eq]:
+{:invalid_filter_value, \"A value of the field's type\"}") and a filter that is
+a boolean ("Invalid filter value at [:filter]: :invalid_filter_statement").
+A filter written as a list is the `and` of its statements, as the runtime reads
+it (`filter: [title: [eq: "x"], completed: false]` becomes
+`{ and: [{ title: { eq: "x" } }, { completed: { eq: false } }] }`), operators may
+be a keyword list, and a tuple field's value may be an Elixir tuple of its
+elements (`coordinates: %{eq: {1.5, 2.5}}` becomes
+`{ latitude: 1.5, longitude: 2.5 }`), and a calculation's arguments go under
+`input`, keyed by internal or client names
+(`filtered_data: %{eq: "x", input: %{user_id: nil}}` becomes
+`filteredData: { eq: "x", input: { userId: null } }`). A keyword field's value
+given as a keyword list (`options: %{eq: [priority: 1]}`; write it as a map) has
+no form in the generated filter types, and codegen raises.
+
 ## Passing Arguments
 
-Use **atom keys** for arguments (you're in Elixir), wrapped in `:input`:
+Use **atom keys** for arguments (you're in Elixir), wrapped in `:input`. Atom
+keys are the Elixir names (`:user_id`); string keys are matched as the client
+names the generated TypeScript uses (`"userId"` under `:camel_case`).
+
+Typed queries take no `get_by` or `get?` option. To fetch one record, base the
+query on a read action with `get? true` that takes the lookup values as
+arguments: its result type is then the record instead of an array, and a miss
+is a `not_found` error (under the global `not_found_error?`, `true` by default).
+
+```elixir
+# On the resource
+read :get_by_id do
+  get? true
+  argument :id, :uuid, allow_nil?: false
+  filter expr(id == ^arg(:id))
+end
+
+# In the resource's block in the domain's typescript_rpc
+typed_query :todo_detail, :get_by_id do
+  ts_result_type_name "TodoDetail"
+  fields [:id, :title, :description, %{user: [:name]}]
+end
+```
 
 ```elixir
 def show(conn, %{"id" => id}) do
-  todo =
-    case AshTypescript.Rpc.run_typed_query(
-           :my_app,
-           :todo_detail,
-           %{input: %{id: id}},  # ✅ Atom keys, wrapped in :input
-           conn
-         ) do
-      %{"success" => true, "data" => data} -> data
-      _ -> nil
-    end
+  case AshTypescript.run_typed_query(
+         :todo_detail,
+         %{input: %{id: id}},  # ✅ Atom keys, wrapped in :input
+         conn
+       ) do
+    %{"success" => true, "data" => todo} ->
+      conn
+      |> assign_prop(:todo, todo)
+      |> render_inertia("TodoDetail")
 
-  if todo do
-    conn
-    |> assign_prop(:todo, todo)
-    |> render_inertia("TodoDetail")
-  else
-    conn
-    |> put_flash(:error, "Todo not found")
-    |> redirect(to: "/todos")
+    %{"success" => false} ->
+      conn
+      |> put_flash(:error, "Todo not found")
+      |> redirect(to: "/todos")
   end
 end
 ```
 
 ## Pagination
 
-Use maps (not keyword lists) for pagination:
+Use maps (not keyword lists) for pagination. With `:page`, `data` is a page map
+(`results`, `hasMore`, …) rather than a list. The generated result type follows
+the read's pagination:
+
+- **Required pagination** (`required?: true`): `data` is always a page, and the
+  result type is the page (offset, keyset, or either when the read supports
+  both; its `type` field tells them apart).
+- **Optional pagination**: the result type stays the plain array of records,
+  which is what you get without `:page`. The page type is exported next to it
+  as `<Name>PageResult`, the result type name without a trailing `Result`
+  (`TodoListResult` → `TodoListPageResult`); use it for the `data` of a call
+  with `:page`.
 
 ```elixir
 def index(conn, params) do
@@ -280,8 +378,7 @@ def index(conn, params) do
   page_opts = if params["after"], do: Map.put(page_opts, :after, params["after"]), else: page_opts
 
   todos =
-    case AshTypescript.Rpc.run_typed_query(
-           :my_app,
+    case AshTypescript.run_typed_query(
            :todo_list,
            %{page: page_opts},
            conn
@@ -298,9 +395,10 @@ end
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `ts_result_type_name` | Yes | Name for the generated TypeScript result type |
-| `ts_fields_const_name` | Yes | Name for the generated fields constant |
+| `ts_result_type_name` | No | Name for the generated TypeScript result type (default: the query name in PascalCase plus `Result`). It can't be a JavaScript reserved word or a predefined TypeScript type name (`string`, `any`, …) |
+| `ts_fields_const_name` | No | Name for the generated fields constant (default: the formatted query name). The constant's name can't be a JavaScript reserved word (`delete`, `new`, …), so a query named `:delete` needs another name or a `ts_fields_const_name` |
 | `fields` | Yes | Pre-configured field selection array |
+| `description` | No | JSDoc description for the generated result type and fields constant |
 
 ## Best Practices
 
@@ -325,7 +423,7 @@ When possible, design typed queries to fetch all needed data in a single call ra
 
 ```elixir
 # Good - single query with nested data
-typed_query :todo_detail, :read do
+typed_query :todo_detail, :get_by_id do
   fields [
     :id, :title, :description, :completed,
     %{user: [:name, :email], comments: [:id, :text, %{author: [:name]}]}
@@ -361,7 +459,7 @@ Always use the generated types—never duplicate:
   import type { DashboardTodo } from '$js/ash_rpc';
 
   interface Props {
-    todos: DashboardTodo[];
+    todos: DashboardTodo;
   }
 </script>
 ```
@@ -376,7 +474,7 @@ If you support client-side re-fetching, use the same fields constant:
 
   // Initial data from server (uses same typed query)
   interface Props {
-    todos: DashboardTodo[];
+    todos: DashboardTodo;
   }
 
   let { todos: initialTodos }: Props = $props();
@@ -411,13 +509,13 @@ end
 
 ```elixir
 # WRONG - Response is a map, not a tuple
-case AshTypescript.Rpc.run_typed_query(:my_app, :todos, %{}, conn) do
+case AshTypescript.run_typed_query(:todos, %{}, conn) do
   {:ok, data} -> data        # Will never match!
   {:error, _} -> []
 end
 
 # CORRECT
-case AshTypescript.Rpc.run_typed_query(:my_app, :todos, %{}, conn) do
+case AshTypescript.run_typed_query(:todos, %{}, conn) do
   %{"success" => true, "data" => data} -> data
   _ -> []
 end
@@ -427,10 +525,10 @@ end
 
 ```elixir
 # WRONG - String keys for input
-run_typed_query(:my_app, :todo_detail, %{"id" => id}, conn)
+AshTypescript.run_typed_query(:todo_detail, %{"id" => id}, conn)
 
 # CORRECT - Atom keys wrapped in :input
-run_typed_query(:my_app, :todo_detail, %{input: %{id: id}}, conn)
+AshTypescript.run_typed_query(:todo_detail, %{input: %{id: id}}, conn)
 ```
 
 ### Keyword Lists for Pagination

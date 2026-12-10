@@ -3,18 +3,16 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen do
-  @moduledoc """
-  Generates TypeScript code for interacting with Ash resources via Rpc.
-  """
-  alias AshTypescript.Codegen.SchemaCore
-  alias AshTypescript.Codegen.ValibotSchemaGenerator
-  alias AshTypescript.Codegen.ZodSchemaGenerator
+  @moduledoc false
+  # Generates TypeScript code for interacting with Ash resources via Rpc.
 
+  alias AshTypescript.Codegen.SchemaCore
+
+  alias AshTypescript.Rpc.Codegen.ActionExports
   alias AshTypescript.Rpc.Codegen.FunctionGenerators.ChannelRenderer
   alias AshTypescript.Rpc.Codegen.FunctionGenerators.HttpRenderer
   alias AshTypescript.Rpc.Codegen.FunctionGenerators.TypedQueries
-  alias AshTypescript.Rpc.Codegen.FunctionNames
-  alias AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection
+  alias AshTypescript.Rpc.Codegen.Helpers.EntrypointOptions
   alias AshTypescript.Rpc.Codegen.RpcConfigCollector
   alias AshTypescript.Rpc.Codegen.TypeGenerators.InputTypes
   alias AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes
@@ -23,7 +21,7 @@ defmodule AshTypescript.Rpc.Codegen do
   @doc """
   Formats an endpoint configuration for TypeScript code generation.
 
-  Delegates to `AshTypescript.Helpers.format_ts_value/1`.
+  Same as `AshTypescript.Helpers.format_ts_value/1`.
   """
   def format_endpoint_for_typescript(endpoint) when is_binary(endpoint) do
     "\"#{endpoint}\""
@@ -43,101 +41,9 @@ defmodule AshTypescript.Rpc.Codegen do
   defp collect_action_exports(actions) do
     actions
     |> Enum.flat_map(fn {resource, action, rpc_action, _domain, _res_config} ->
-      collect_exports_for_action(resource, action, rpc_action)
+      resource |> ActionExports.build(action, rpc_action) |> ActionExports.exports()
     end)
     |> Enum.uniq()
-  end
-
-  defp has_optional_pagination?(_resource, action, rpc_action) do
-    ash_get? = action.get? || false
-    rpc_get? = Map.get(rpc_action, :get?, false)
-    rpc_get_by = (Map.get(rpc_action, :get_by) || []) != []
-    is_get_action = ash_get? or rpc_get? or rpc_get_by
-
-    action.type == :read and
-      not is_get_action and
-      ActionIntrospection.action_supports_pagination?(action) and
-      not ActionIntrospection.action_requires_pagination?(action)
-  end
-
-  defp collect_exports_for_action(resource, action, rpc_action) do
-    rpc_action_name = to_string(rpc_action.name)
-    function_name = FunctionNames.execution(rpc_action_name)
-
-    exports = [{function_name, :value}]
-
-    has_input? = SchemaCore.action_has_schema?(action)
-
-    exports =
-      if has_input? do
-        exports ++ [{FunctionNames.input_type(rpc_action_name), :type}]
-      else
-        exports
-      end
-
-    # Classified as :zod_value so namespace files can re-export from ash_zod.ts
-    exports =
-      if AshTypescript.Rpc.generate_zod_schemas?() and has_input? do
-        zod_schema_name = SchemaCore.action_schema_name(ZodSchemaGenerator, rpc_action_name)
-        exports ++ [{zod_schema_name, :zod_value}]
-      else
-        exports
-      end
-
-    # Classified as :valibot_value so namespace files can re-export from ash_valibot.ts
-    exports =
-      if AshTypescript.Rpc.generate_valibot_schemas?() and has_input? do
-        valibot_schema_name =
-          SchemaCore.action_schema_name(ValibotSchemaGenerator, rpc_action_name)
-
-        exports ++ [{valibot_schema_name, :valibot_value}]
-      else
-        exports
-      end
-
-    exports =
-      if action.type == :read do
-        pascal_name = Macro.camelize(rpc_action_name)
-
-        base_read_exports = [
-          {"#{pascal_name}Fields", :type},
-          {"Infer#{pascal_name}Result", :type},
-          {"#{pascal_name}Result", :type}
-        ]
-
-        # Config type is only generated when the action has optional pagination
-        # (see type_builders.ex build_optional_pagination_config/2)
-        config_export =
-          if has_optional_pagination?(resource, action, rpc_action) do
-            [{"#{pascal_name}Config", :type}]
-          else
-            []
-          end
-
-        exports ++ base_read_exports ++ config_export
-      else
-        pascal_name = Macro.camelize(rpc_action_name)
-        exports ++ [{"#{pascal_name}Result", :type}]
-      end
-
-    exports =
-      if AshTypescript.Rpc.generate_validation_functions?() do
-        exports ++ [{FunctionNames.validation(rpc_action_name), :value}]
-      else
-        exports
-      end
-
-    if AshTypescript.Rpc.generate_phx_channel_rpc_actions?() do
-      exports = exports ++ [{FunctionNames.channel(rpc_action_name), :value}]
-
-      if AshTypescript.Rpc.generate_validation_functions?() do
-        exports ++ [{FunctionNames.validation_channel(rpc_action_name), :value}]
-      else
-        exports
-      end
-    else
-      exports
-    end
   end
 
   @doc """
@@ -150,21 +56,23 @@ defmodule AshTypescript.Rpc.Codegen do
   ## Parameters
 
     * `resources_and_actions` - List of `{resource, action, rpc_action}` tuples
-    * `opts` - Hook configuration options (endpoint overrides, lifecycle hooks)
+    * `opts` - Endpoint and lifecycle hook options; an unset key falls back to
+      its config key, and the endpoints then to `/rpc/run` and `/rpc/validate`
     * `codegen_opts` - Additional codegen options:
       * `:import_paths` - `%{types: path}` for import resolution
-      * `:otp_app` - The OTP application name
       * `:all_resources` - All resources for typed query generation
       * `:shared_type_names` - List of type names exported by ash_types.ts (for local import)
       * `:output_file` - Output file path
   """
   def generate_rpc_content(resources_and_actions, opts, codegen_opts) do
     endpoint_process =
-      Keyword.get(opts, :run_endpoint, "/rpc/run")
+      (Keyword.get(opts, :run_endpoint) || Application.get_env(:ash_typescript, :run_endpoint) ||
+         "/rpc/run")
       |> format_endpoint_for_typescript()
 
     endpoint_validate =
-      Keyword.get(opts, :validate_endpoint, "/rpc/validate")
+      (Keyword.get(opts, :validate_endpoint) ||
+         Application.get_env(:ash_typescript, :validate_endpoint) || "/rpc/validate")
       |> format_endpoint_for_typescript()
 
     hook_config = build_hook_config(opts)
@@ -205,7 +113,7 @@ defmodule AshTypescript.Rpc.Codegen do
     // Generated by AshTypescript - RPC Actions
     // Do not edit this file manually
 
-    #{TypescriptStatic.generate_imports(skip_zod: true, skip_valibot: true, output_file: Keyword.get(codegen_opts, :output_file))}
+    #{TypescriptStatic.generate_imports(Keyword.get(codegen_opts, :output_file))}
     #{shared_imports}
 
     #{body}
@@ -222,11 +130,10 @@ defmodule AshTypescript.Rpc.Codegen do
 
   defp generate_rpc_function_no_zod({resource, action, rpc_action}, namespace, resource_lookup) do
     rpc_action_name = to_string(rpc_action.name)
-    action = augment_action_with_rpc_settings(action, rpc_action, resource)
+    action = rpc_action |> EntrypointOptions.entrypoint!() |> EntrypointOptions.mark_get(action)
     render_opts = if namespace, do: [namespace: namespace], else: []
 
-    input_type =
-      InputTypes.generate_input_type(resource, action, rpc_action_name, resource_lookup)
+    input_type = InputTypes.generate_input_type(resource, action, rpc_action_name)
 
     result_type =
       ResultTypes.generate_result_type(
@@ -311,7 +218,7 @@ defmodule AshTypescript.Rpc.Codegen do
     resources_and_actions
     |> Enum.map(fn {resource, action, rpc_action} ->
       rpc_action_name = to_string(rpc_action.name)
-      action = augment_action_with_rpc_settings(action, rpc_action, resource)
+      action = rpc_action |> EntrypointOptions.entrypoint!() |> EntrypointOptions.mark_get(action)
       SchemaCore.generate_action_schema(formatter, resource, action, rpc_action_name)
     end)
     |> Enum.reject(&(&1 == ""))
@@ -326,8 +233,8 @@ defmodule AshTypescript.Rpc.Codegen do
         namespace,
         actions,
         main_file_path,
-        zod_file_path \\ nil,
-        valibot_file_path \\ nil
+        zod_file_path,
+        valibot_file_path
       ) do
     namespace_dir = AshTypescript.Rpc.namespace_output_dir() || Path.dirname(main_file_path)
     namespace_file = Path.join(namespace_dir, "#{namespace}.ts")
@@ -382,29 +289,5 @@ defmodule AshTypescript.Rpc.Codegen do
         Keyword.get(opts, :rpc_validation_channel_hook_context_type) ||
           AshTypescript.rpc_validation_channel_hook_context_type()
     }
-  end
-
-  # Augments the action with RPC-level settings (get?, get_by)
-  # This allows TypeScript generators to see the full picture of what the action does
-  #
-  # Note: get? and get_by no longer add arguments - they are handled separately:
-  # - get? just sets action.get? = true to indicate single-record return
-  # - get_by stores the fields for generating a separate getBy config field
-  defp augment_action_with_rpc_settings(action, rpc_action, _resource) do
-    rpc_get? = Map.get(rpc_action, :get?, false)
-    rpc_get_by = Map.get(rpc_action, :get_by) || []
-
-    cond do
-      rpc_get? ->
-        Map.put(action, :get?, true)
-
-      rpc_get_by != [] ->
-        action
-        |> Map.put(:get?, true)
-        |> Map.put(:rpc_get_by_fields, rpc_get_by)
-
-      true ->
-        action
-    end
   end
 end

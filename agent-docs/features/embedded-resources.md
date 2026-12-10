@@ -18,8 +18,9 @@ Embedded resources are discovered from the manifest, **not** by scanning attribu
 
 ```elixir
 # lib/ash_typescript/codegen/type_discovery.ex — find_embedded_resources/1
+# entries: [{rpc_resource, rpc_action_names}]
 {reachable_resources, _} =
-  Ash.Info.Manifest.Generator.Reachability.find_reachable(rpc_resources)
+  Ash.Info.Manifest.Generator.Reachability.find_reachable(entries)
 
 Enum.filter(reachable_resources, fn resource ->
   Ash.Resource.Info.resource?(resource) and Ash.Resource.Info.embedded?(resource)
@@ -27,7 +28,7 @@ end)
 ```
 
 Called from `Orchestrator.generate/2`. Reachability itself lives in ash core
-(`Ash.Info.Manifest.Generator.Reachability.find_reachable/2`), not in this repo.
+(`Ash.Info.Manifest.Generator.Reachability.find_reachable/2`, `find_reachable(resource_entries, opts \\ [])`), not in this repo.
 
 Ash 3.25.2+ carries embedded resources in `manifest.types` as `kind: :embedded_resource`
 entries (the `%Manifest.Resource{}` definition nested under `.resource`), **not** in
@@ -52,14 +53,11 @@ def classify_by_type(%Ash.Info.Manifest.Type{kind: :struct} = type_info) do
 end
 ```
 
-The runtime equivalent is `FieldSelector.classify_attribute_category_from_type/2`, which
-returns `:embedded_resource` for the same kinds.
-
 ### Integration Pattern
 
 Embedded resources are **not** merged into a relationship schema — no `*RelationshipSchema`
 type exists. Each embedded resource gets its own three schemas
-(`ResourceSchemas.generate_all_schemas_for_resource/4`; `InputSchema` is generated whenever
+(`ResourceSchemas.generate_all_schemas_for_resources/4`; `InputSchema` is generated whenever
 `api_resource.embedded?`):
 
 - `{Name}ResourceSchema`
@@ -80,21 +78,7 @@ Aggregates over embedded types reference `AttributesOnlySchema` instead of
 
 ## Field Selection Support
 
-Embedded resources use the same syntax as relationships:
-
-- Direct field selection: `{"metadata": ["category", "priorityScore"]}`
-- Argumentless calculations select as plain names: `{"metadata": ["displayCategory", "isOverdue"]}`
-- Calculations with arguments use the args/fields map:
-  `{"metadata": [{"adjustedPriority": {"args": {"urgencyMultiplier": 2}}}]}`
-- Nested selection: full relationship-like field selection capabilities
-
-Only `args` and `fields` are recognized as map keys (`FieldSelector.get_args_and_fields/1`);
-`{"someCalc": {}}` is **not** a valid selection form.
-
-At runtime the embedded attribute goes to `select` while its calculations go to `load` —
-see `test/ash_typescript/rpc/requested_fields_processor_embedded_test.exs`, which asserts
-`load == [{:metadata, [:display_category, :is_overdue]}]` for
-`%{metadata: [:category, :display_category, :is_overdue]}`.
+> **Runtime:** embedded resources are selected like relationships (`{"metadata": ["category"]}`).
 
 ## Embedded resources inside TypedMaps (0.18)
 
@@ -105,7 +89,7 @@ member holds an embedded resource — or an array of them — is **excluded from
 members cannot be string-selected and must use nested selection.
 
 Those members emit the same relationship wrapper resource schemas use
-(`TypeMapper.extract_field_info/1` + `resource_member/1`), so the
+(`TypeMapper.extract_field_info/2` + `resource_member/1`), so the
 `ComplexFieldSelection`/`InferFieldValue` machinery can resolve them via the shared
 `InferTypedMapMemberValue` helper in `codegen/utility_types.ex`:
 
@@ -115,17 +99,15 @@ metadataReport: {rows: { __type: "Relationship"; __array: true; __resource: Todo
 
 Selection: `{metadataReport: ["total", {rows: ["category", "priorityScore"]}]}`.
 
-This is a **type-level change only** — the runtime still accepts the plain string.
 Fixture: `Todo.metadata_report` calculation (`test/support/resources/todo.ex`). Pinned by
 `test/ts/shouldPass/typedMaps.ts` (nested selection) and
 `test/ts/shouldFail/invalidFields.ts` (string selection rejected).
 
 ## Implementation Architecture
 
-### Three-Stage Pipeline
+### Codegen Stages
 1. **Discovery**: `TypeDiscovery.find_embedded_resources/1` over the manifest's reachable resources
 2. **Schema Generation**: emit the embedded resource's own schemas + relationship metadata on the parent
-3. **Processing**: handle field selection and calculations like relationships
 
 ### Key Files
 - `lib/ash_typescript/codegen.ex` - Main entrypoint (delegator)
@@ -133,10 +115,7 @@ Fixture: `Todo.metadata_report` calculation (`test/support/resources/todo.ex`). 
 - `lib/ash_typescript/codegen/type_discovery.ex` - Embedded-resource discovery (`find_embedded_resources/1`)
 - `lib/ash_typescript/codegen/resource_schemas.ex` - Schema generation & field classification
 - `lib/ash_typescript/codegen/type_mapper.ex` - TypedMap member wrappers, `__primitiveFields`
-- `lib/ash_typescript/type_system/introspection.ex` - Type introspection (`is_embedded_resource?/1`)
-- `lib/ash_typescript/rpc/requested_fields_processor.ex` - Entry point (delegator)
-- `lib/ash_typescript/rpc/field_processing/field_selector.ex` - Field selection parsing and validation
-- `lib/ash_typescript/rpc/result_processor.ex` - Result processing
+- `AshRpc.Introspection.embedded_resource?/1` (ash_rpc) - Embedded-resource detection
 - `test/support/resources/embedded/` - Fixtures (`TodoMetadata`, `TaskMetadata`, `TodoContent.*`)
 
 ## Critical Implementation Details
@@ -144,12 +123,11 @@ Fixture: `Todo.metadata_report` calculation (`test/support/resources/todo.ex`). 
 ### Dual-Nature Processing
 Embedded resources have both attribute and relationship characteristics:
 - Declared as attributes, resolved through the manifest during schema generation
-- Relationship-like processing during runtime (attribute selected, calculations loaded)
 
 ### Detecting an embedded resource
 ```elixir
-# lib/ash_typescript/type_system/introspection.ex
-def is_embedded_resource?(module) when is_atom(module) do
+# AshRpc.Introspection (ash_rpc)
+def embedded_resource?(module) when is_atom(module) do
   Ash.Resource.Info.resource?(module) and Ash.Resource.Info.embedded?(module)
 end
 ```
@@ -176,5 +154,5 @@ Test embedded resource support at multiple levels:
 1. **Discovery**: verify embedded resources are found via reachability
 2. **Schema Generation**: check the parent emits `__type: "Relationship"` metadata and the
    embedded resource gets its own Resource/AttributesOnly/Input schemas
-3. **Field Selection**: test unified syntax works (select/load split)
+3. **Field Selection**: test embedded selection end to end through `AshRpc.run_action/4`
 4. **TypeScript Generation**: validate generated types are correct

@@ -9,6 +9,8 @@ SPDX-License-Identifier: MIT
 
 AshTypescript uses the standard Fetch API by default. You can customize requests using `fetchOptions` or replace the fetch implementation entirely with `customFetch`.
 
+Every function that makes an HTTP request accepts both: RPC action functions, `validate*` functions and typed controller route functions. Channel functions (`*Channel`) take neither.
+
 ## Using fetchOptions
 
 For simple customization like timeouts or cache control, use the `fetchOptions` parameter:
@@ -36,9 +38,17 @@ const todosPromise = listTodos({
 });
 
 controller.abort(); // Cancel the request
+
+try {
+  const result = await todosPromise;
+} catch (error) {
+  // AbortError (or TimeoutError for AbortSignal.timeout)
+}
 ```
 
-See the [MDN Fetch API documentation](https://developer.mozilla.org/en-US/docs/Web/API/fetch#options) for all available options.
+An aborted or timed-out request rejects with the fetch error (`AbortError`, `TimeoutError`) instead of resolving to `{ success: false, ... }`, so wrap the call in `try/catch`. For RPC and validation functions, only a received response with a non-2xx status becomes a `network_error` result. The `afterRequest` hook doesn't run for a rejected fetch.
+
+See the [MDN Fetch API documentation](https://developer.mozilla.org/en-US/docs/Web/API/fetch#options) for all available options. The generated function sets `method`, `headers` and `body` itself, so those keys in `fetchOptions` are ignored; pass headers with the `headers` option. The exception is a typed controller function that sends no body (a GET, or a route without arguments): it keeps a `body` from `fetchOptions` (and `fetch` rejects a GET request with a body), so leave `body` out.
 
 ## Custom Fetch Functions
 

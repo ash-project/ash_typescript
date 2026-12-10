@@ -11,8 +11,8 @@ This guide walks you through installing AshTypescript in your Phoenix applicatio
 
 ## Prerequisites
 
-- Elixir 1.15 or later
-- Phoenix application with Ash 3.27+
+- Elixir 1.18 or later
+- Phoenix application with Ash 3
 - Node.js 18+ (for TypeScript)
 
 ## Interactive Installation (Recommended)
@@ -26,18 +26,21 @@ mix igniter.install ash_typescript
 You'll be asked to choose:
 
 1. **Frontend framework** — React, Vue, Svelte, SolidJS, or none
-2. **Bundler** — esbuild (Phoenix default) or Vite
-3. **Package manager** — npm or Bun
-4. **Inertia.js** — optional SSR support (esbuild only)
+2. **Bundler** — esbuild (Phoenix default) or Vite (asked only for a framework, and only when `phoenix_vite` is already set up, i.e. `assets/vite.config.mjs` exists)
+3. **Package manager** — npm or Bun (asked only for a framework with esbuild)
+4. **Inertia.js** — optional SSR support (asked only for React, Vue or Svelte with esbuild)
 
-The installer sets up everything: dependencies, configuration, RPC controller, routes, framework entry points, and a landing page at `/ash-typescript`.
+To use Vite in a project without `phoenix_vite`, pass `--framework` and `--bundler vite` on the command line (see [Skipping Prompts](#skipping-prompts)): the installer adds the `phoenix_vite` dependency only when both are given there. Without them it uses esbuild without asking, and the closing notice says how to rerun with `--bundler vite`. `--bundler` without a framework stops the install with an error.
+
+The installer sets up everything: dependencies, configuration, RPC controller, routes, and, when you pick a framework, framework entry points and a landing page at `/ash-typescript`.
 
 > **API-only backend?** If your frontend lives in a separate project (e.g., a standalone Next.js or SvelteKit app) and you're only using Phoenix as an API, choose **"None"** when prompted for a framework. The installer will set up the RPC controller and routes without any frontend scaffolding. You can then point your external frontend at the generated TypeScript types — see [Frontend Frameworks](frontend-frameworks.md) for details on meta-framework setups.
 > The framework options are for when you want to serve your frontend pages from the same Phoenix project.
+> The installer mounts the RPC routes in `scope "/"`, which in a generated Phoenix app pipes through `:browser` and so checks the CSRF token. If your frontend doesn't send it (for example with token auth), move the routes under an `:api` scope, as in [Configuration Pattern](frontend-frameworks.md#configuration-pattern).
 
 ### Skipping Prompts
 
-If you already know what you want, pass the options directly:
+If you already know what you want, pass the options directly. Options you leave out are still asked for, unless you add `--yes`, which takes the defaults:
 
 ```bash
 # React + esbuild
@@ -61,9 +64,9 @@ mix igniter.install ash_typescript --yes
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `--framework` | `react`, `vue`, `svelte`, `solid` | prompted | Frontend framework |
-| `--bundler` | `esbuild`, `vite` | `esbuild` | Asset bundler |
-| `--bun` | flag | `false` | Use Bun instead of npm |
-| `--inertia` | flag | `false` | Add Inertia.js SSR (esbuild only) |
+| `--bundler` | `esbuild`, `vite` | prompted with a framework when `assets/vite.config.mjs` exists, else `esbuild` (also with `--yes`) | Asset bundler. Needs a framework (an error otherwise); `vite` adds `phoenix_vite` only together with `--framework` |
+| `--bun` | flag | prompted with a framework and esbuild (npm otherwise, and with `--yes`) | Use Bun instead of npm |
+| `--inertia` | flag | prompted where it applies (off with `--yes`) | Add Inertia.js SSR. Needs a framework other than `solid` and the esbuild bundler; with no framework, `--framework solid` or `--bundler vite` the installer reports an error |
 | `--yes` | flag | | Skip prompts, use defaults |
 
 ### What the Installer Creates
@@ -94,7 +97,7 @@ If you prefer manual setup, add to your `mix.exs`:
 ```elixir
 defp deps do
   [
-    {:ash_typescript, "~> 0.18"}
+    {:ash_typescript, "~> 0.20"}
   ]
 end
 ```
@@ -173,17 +176,20 @@ end
 defmodule MyAppWeb.AshTypescriptRpcController do
   use MyAppWeb, :controller
 
-  def run(conn, params) do
-    result = AshTypescript.Rpc.run_action(:my_app, conn, params)
-    json(conn, result)
-  end
+  def run(conn, _params), do: AshRpc.Plug.run(conn, AshTypescript.RpcProfile)
 
-  def validate(conn, params) do
-    result = AshTypescript.Rpc.validate_action(:my_app, conn, params)
-    json(conn, result)
-  end
+  def validate(conn, _params), do: AshRpc.Plug.validate(conn, AshTypescript.RpcProfile)
 end
 ```
+
+`AshRpc.Plug.run/2` and `AshRpc.Plug.validate/2` run the request against
+AshTypescript's RPC profile and send the JSON response themselves (always HTTP
+200 — success or failure is in the body). They read actor, tenant and context
+from the conn (`Ash.PlugHelpers`). If you need the response map instead — to
+post-process it or render it yourself — call
+`AshRpc.run_action(AshTypescript.RpcProfile, conn, params)` /
+`AshRpc.validate_action(AshTypescript.RpcProfile, conn, params)`. See
+[Calling the Runtime from Elixir](#calling-the-runtime-from-elixir).
 
 ### 4. Add Routes
 
@@ -213,11 +219,15 @@ end
 config :ash_typescript,
   manifest: MyApp.AshTypescriptManifest,
   output_file: "assets/js/ash_rpc.ts",
+  # The URLs the generated client posts to (client-side only: they don't mount routes)
   run_endpoint: "/rpc/run",
   validate_endpoint: "/rpc/validate",
-  input_field_formatter: :camel_case,
-  output_field_formatter: :camel_case
+  output_field_formatter: :camel_case,
+  # Generates the validate* functions (default false; the installer sets it)
+  generate_validation_functions: true
 ```
+
+The installer writes a few more keys, all set to their defaults. See [Configuration](../reference/configuration.md) for every option.
 
 ## Generate TypeScript Types
 
@@ -229,7 +239,42 @@ mix ash.codegen
 mix ash_typescript.codegen
 ```
 
-Types can also be regenerated automatically in development: add `AshPhoenix.Plug.CheckCodegenStatus` to your endpoint (it shows an error page when generated files are stale), and optionally set `config :ash_typescript, always_regenerate: true` in `config/dev.exs` to have it silently rewrite the files instead.
+Types can also be regenerated automatically in development: add `AshPhoenix.Plug.CheckCodegenStatus` (from the `ash_phoenix` package; AshTypescript doesn't depend on it, so add it to your deps) to your endpoint (it shows an error page when generated files are stale), and optionally set `config :ash_typescript, always_regenerate: true` in `config/dev.exs` to have it silently rewrite the files instead.
+
+## Calling the Runtime from Elixir
+
+`AshRpc.run_action/4` and `AshRpc.validate_action/4` take the profile, a
+source, the request params (as the client sends them) and options, and return
+the client-formatted response map: `%{"success" => true, "data" => ...}` or
+`%{"success" => false, "errors" => [...]}`. They never return tuples, and an
+exception raised while handling the request is logged and returned as a
+generic failure response (`unknown_error` for a plain exception).
+
+The source supplies the actor, tenant and Ash context:
+
+- a `%Plug.Conn{}` (read with `Ash.PlugHelpers`),
+- a `%Phoenix.Socket{}` (read from `socket.assigns[:ash_actor]`,
+  `[:ash_tenant]` and `[:ash_context]`),
+- an `%AshRpc.Context{actor: ..., tenant: ..., context: %{}}`, for calls with
+  no conn or socket, such as LiveViews or background jobs.
+
+A `tenant` param overrides the source's tenant.
+
+```elixir
+AshRpc.run_action(
+  AshTypescript.RpcProfile,
+  %AshRpc.Context{actor: current_user, tenant: org_id},
+  %{"action" => "list_todos", "fields" => ["id", "title"]}
+)
+```
+
+Options:
+
+- `manifest:` runs against the given `%Ash.Info.Manifest{}` instead of the
+  configured manifest module's (see
+  [Testing with another formatter](../advanced/field-name-mapping.md#testing-with-another-formatter)).
+- `entrypoint:` runs the given entrypoint and ignores the `action` param. Typed
+  queries use it (see [Typed Queries](../guides/typed-queries.md)).
 
 ## Verify Installation
 

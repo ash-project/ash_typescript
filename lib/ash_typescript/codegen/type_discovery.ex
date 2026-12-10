@@ -3,39 +3,31 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.TypeDiscovery do
-  @moduledoc """
-  Discovers RPC-configured resources and builds configuration warnings.
+  @moduledoc false
+  # Discovers RPC-configured resources and builds configuration warnings.
+  #
+  # Type discovery and reachability analysis are handled by `Ash.Info.Manifest.Generator.Reachability`.
+  # This module provides AshTypescript-specific functionality:
+  #
+  # - `get_rpc_resources/1` - Gets RPC-configured resources from the manifest's domains
+  # - `build_rpc_warnings/3` - Builds formatted warning message for misconfigured resources
+  # - `find_resources_missing_from_rpc_config/2` - Finds resources with extension but not configured
+  # - `build_unlisted_typed_modules_warning/3` - Builds the warning for typed controllers and
+  #   typed channels the manifest doesn't list (from the otp_app's modules)
+  #
+  # The resource functions take the manifest's domains (`Custom.domains/1`),
+  # never the otp_app's.
 
-  Type discovery and reachability analysis are handled by `Ash.Info.Manifest.Generator.Reachability`.
-  This module provides AshTypescript-specific functionality:
-
-  - `get_rpc_resources/1` - Gets RPC-configured resources from domains
-  - `build_rpc_warnings/3` - Builds formatted warning message for misconfigured resources
-  - `find_resources_missing_from_rpc_config/1` - Finds resources with extension but not configured
-  """
+  alias AshTypescript.Manifest.{Custom, TypeUses}
+  alias AshTypescript.TypedChannel.Info, as: ChannelInfo
+  alias AshTypescript.TypedController.Info, as: ControllerInfo
 
   @doc """
-  Gets all RPC resources configured in the given OTP application.
-
-  ## Parameters
-
-    * `otp_app` - The OTP application name
-
-  ## Returns
-
-  A list of unique resource modules that are configured as RPC resources in any domain.
+  Gets the resources listed in a `typescript_rpc` block of `domains`, each
+  once. Codegen passes the manifest's domains (`Custom.domains/1`), never the
+  otp_app's.
   """
-  def get_rpc_resources(otp_app) when is_atom(otp_app) do
-    otp_app
-    |> Ash.Info.domains()
-    |> get_rpc_resources_from_domains()
-  end
-
   def get_rpc_resources(domains) when is_list(domains) do
-    get_rpc_resources_from_domains(domains)
-  end
-
-  defp get_rpc_resources_from_domains(domains) do
     domains
     |> Enum.flat_map(fn domain ->
       rpc_config = AshTypescript.Rpc.Info.typescript_rpc(domain)
@@ -45,25 +37,17 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
   end
 
   @doc """
-  Finds resources with the AshTypescript.Resource extension that are not configured
-  in any typescript_rpc block.
-
-  ## Parameters
-
-    * `otp_app` - The OTP application name
-
-  ## Returns
-
-  A list of non-embedded resource modules with the extension but not configured for RPC.
+  Finds the non-embedded resources of `domains` that carry the
+  `AshTypescript.Resource` extension but are in no `typescript_rpc` block.
   """
-  def find_resources_missing_from_rpc_config(otp_app, resource_lookup \\ nil) do
-    rpc_resources = get_rpc_resources(otp_app)
+  def find_resources_missing_from_rpc_config(domains, resource_lookup \\ nil)
+      when is_list(domains) do
+    rpc_resources = get_rpc_resources(domains)
 
     resource_lookup = resource_lookup || AshTypescript.resource_lookup()
 
     all_resources_with_extension =
-      otp_app
-      |> Ash.Info.domains()
+      domains
       |> Enum.flat_map(&Ash.Domain.Info.resources/1)
       |> Enum.uniq()
       |> Enum.filter(fn resource ->
@@ -83,24 +67,17 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
   end
 
   @doc """
-  Discovers embedded resources from RPC resources by scanning reachable resources.
-
-  ## Parameters
-
-    * `otp_app` - The OTP application name
-
-  ## Returns
-
-  A list of embedded resource modules referenced by RPC resources.
+  The embedded resources reachable from the RPC resources and actions of
+  `domains`.
   """
-  def find_embedded_resources(otp_app) do
+  def find_embedded_resources(domains) when is_list(domains) do
     action_names_by_resource =
-      otp_app
+      domains
       |> AshTypescript.Rpc.Codegen.RpcConfigCollector.get_rpc_action_entrypoint_configs()
       |> Enum.group_by(& &1.resource, & &1.action)
 
     entries =
-      otp_app
+      domains
       |> get_rpc_resources()
       |> Enum.map(fn resource ->
         {resource, action_names_by_resource |> Map.get(resource, []) |> Enum.uniq()}
@@ -115,89 +92,99 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
   end
 
   @doc """
-  Finds all Ash resources used as struct arguments in RPC actions.
+  The Ash resources an entrypoint input of `manifest` (an argument or an
+  accepted attribute) takes as a struct value, at any depth of the input's
+  type: array items, map and struct fields, tuple elements, union members and
+  named types (NewTypes). Each gets an input schema.
 
-  Scans all RPC actions for arguments whose resolved type points to an
-  embedded resource or struct with instance_of pointing to an Ash resource.
-
-  ## Parameters
-
-    * `otp_app` - The OTP application name
-
-  ## Returns
-
-  A list of unique Ash resource modules used as struct arguments in RPC actions.
+  The walk is the one ash_rpc's decorator makes for the resources it gives
+  input names (`struct_input_resources`): it doesn't descend into the
+  attributes of a struct or embedded resource, so a struct resource held only
+  by another struct resource's attribute gets no names at runtime and no
+  input schema here (ash_rpc handoff X05).
   """
-  def find_struct_argument_resources(otp_app) do
-    otp_app
-    |> Ash.Info.domains()
-    |> Enum.flat_map(fn domain ->
-      AshTypescript.Rpc.Info.typescript_rpc(domain)
-      |> Enum.flat_map(fn %{resource: resource, rpc_actions: rpc_actions} ->
-        Enum.flat_map(rpc_actions, fn %{action: action_name} ->
-          action = Ash.Resource.Info.action(resource, action_name)
-          find_struct_resources_in_arguments(Enum.filter(action.arguments, & &1.public?))
-        end)
-      end)
-    end)
+  def find_struct_argument_resources(%Ash.Info.Manifest{} = manifest) do
+    positions = TypeUses.positions(manifest)
+
+    accepted =
+      for entrypoint <- manifest.entrypoints,
+          name <- TypeUses.accepted_attributes(entrypoint.resource, entrypoint.action.name),
+          into: MapSet.new(),
+          do: {entrypoint.resource, name}
+
+    definitions =
+      for {{:type, module}, _path, type} <- positions,
+          reduce: %{},
+          do: (acc -> Map.update(acc, module, [type], &[type | &1]))
+
+    inputs = for {owner, _path, type} <- positions, input?(owner, accepted), do: type
+
+    resources = collect_struct_resources(inputs, definitions, MapSet.new())
+
+    lookup = AshRpc.Manifest.resource_lookup(manifest)
+
+    resources
     |> Enum.uniq()
+    |> Enum.reject(&match?(%Ash.Info.Manifest.Resource{embedded?: true}, Map.get(lookup, &1)))
   end
 
-  defp find_struct_resources_in_arguments(arguments) when is_list(arguments) do
-    arguments
-    |> Enum.flat_map(fn arg ->
-      find_struct_resources_in_type(arg.type, arg.constraints || [])
-    end)
-  end
+  defp input?({:action_argument, _name, _action, _resource, _rpc_names}, _accepted), do: true
 
-  defp find_struct_resources_in_type(type, constraints) do
-    cond do
-      is_atom(type) and not is_nil(type) and Ash.Resource.Info.resource?(type) and
-          Ash.Resource.Info.embedded?(type) ->
-        [type]
+  defp input?({:field, :attribute, name, resource}, accepted),
+    do: MapSet.member?(accepted, {resource, name})
 
-      type == Ash.Type.Struct ->
-        instance_of = Keyword.get(constraints, :instance_of)
+  defp input?(_owner, _accepted), do: false
 
-        if instance_of && Spark.Dsl.is?(instance_of, Ash.Resource) do
-          [instance_of]
-        else
-          []
-        end
+  # The resources of `nodes` (each node with its nested ones, as positions
+  # list them), following named types into their definitions once.
+  defp collect_struct_resources(nodes, definitions, visited) do
+    {found, refs} = Enum.reduce(nodes, {[], []}, &struct_step/2)
 
-      match?({:array, _}, type) ->
-        {:array, inner_type} = type
-        items_constraints = Keyword.get(constraints, :items, [])
-        find_struct_resources_in_type(inner_type, items_constraints)
+    case refs |> Enum.uniq() |> Enum.reject(&MapSet.member?(visited, &1)) do
+      [] ->
+        found
 
-      true ->
-        []
+      modules ->
+        next = Enum.flat_map(modules, &Map.get(definitions, &1, []))
+        found ++ collect_struct_resources(next, definitions, Enum.into(modules, visited))
     end
   end
+
+  defp struct_step(
+         %Ash.Info.Manifest.Type{kind: :resource, resource_module: module},
+         {found, refs}
+       )
+       when is_atom(module) and not is_nil(module),
+       do: {[module | found], refs}
+
+  defp struct_step(%Ash.Info.Manifest.Type{kind: :type_ref, module: module}, {found, refs}),
+    do: {found, [module | refs]}
+
+  defp struct_step(_type, acc), do: acc
 
   @doc """
   Builds a formatted warning message for resources that may be misconfigured.
 
-  The 1-arity version generates its own spec for resource discovery.
-  The 3-arity version accepts pre-computed `resource_lookup` and `rpc_resources`
-  to avoid redundant spec generation.
+  `domains` are the manifest's (`Custom.domains/1`). The 1-arity version
+  reads the resource lookup of the configured manifest; the 3-arity version
+  accepts pre-computed `resource_lookup` and `rpc_resources`.
 
   Returns a formatted warning string, or nil if no warnings are needed.
   """
-  def build_rpc_warnings(otp_app) do
-    rpc_resources = get_rpc_resources(otp_app)
-    build_rpc_warnings(otp_app, AshTypescript.resource_lookup(), rpc_resources)
+  def build_rpc_warnings(domains) when is_list(domains) do
+    rpc_resources = get_rpc_resources(domains)
+    build_rpc_warnings(domains, AshTypescript.resource_lookup(), rpc_resources)
   end
 
-  def build_rpc_warnings(otp_app, resource_lookup, rpc_resources) do
+  def build_rpc_warnings(domains, resource_lookup, rpc_resources) when is_list(domains) do
     warnings = []
 
     warnings =
       if AshTypescript.warn_on_missing_rpc_config?() do
-        missing_resources = find_resources_missing_from_rpc_config(otp_app)
+        missing_resources = find_resources_missing_from_rpc_config(domains, resource_lookup)
 
         if missing_resources != [] do
-          [build_missing_config_warning(otp_app, missing_resources) | warnings]
+          [build_missing_config_warning(domains, missing_resources) | warnings]
         else
           warnings
         end
@@ -223,6 +210,64 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
       [] -> nil
       parts -> Enum.join(Enum.reverse(parts), "\n\n")
     end
+  end
+
+  @doc """
+  Builds the warning for typed controllers and typed channels that the manifest
+  doesn't list.
+
+  Reports every module in `modules` (defaults to `Application.spec(otp_app,
+  :modules)`) that uses `AshTypescript.TypedController` and declares routes,
+  but has no routes in the manifest, or uses `AshTypescript.TypedChannel`
+  and declares publications but isn't in the manifest's `typed_channels:`
+  list (`AshTypescript.Manifest.Custom.typed_channels/1`; a listed channel
+  none of whose events exists fails codegen instead). `source` is a
+  manifest module or `%Ash.Info.Manifest{}`; `nil` reads the configured
+  manifest and honours `AshTypescript.with_manifest/2`.
+
+  Returns a formatted warning string, or nil when every typed module is listed
+  or `warn_on_unlisted_typed_modules` is `false`.
+  """
+  @spec build_unlisted_typed_modules_warning(atom(), [module()] | nil, term()) ::
+          String.t() | nil
+  def build_unlisted_typed_modules_warning(otp_app, modules \\ nil, source \\ nil) do
+    if AshTypescript.warn_on_unlisted_typed_modules?() do
+      modules = modules || Application.spec(otp_app, :modules) || []
+
+      case find_unlisted_typed_modules(modules, source) do
+        {[], []} ->
+          nil
+
+        {controllers, channels} ->
+          build_unlisted_typed_modules_message(otp_app, controllers, channels)
+      end
+    end
+  end
+
+  # Returns `{unlisted_controllers, unlisted_channels}`, both sorted.
+  defp find_unlisted_typed_modules(modules, source) do
+    listed_controllers = source |> Custom.routes() |> MapSet.new(& &1.source_module)
+    listed_channels = source |> Custom.typed_channels() |> MapSet.new()
+
+    {unlisted(modules, &declares_routes?/1, listed_controllers),
+     unlisted(modules, &declares_publications?/1, listed_channels)}
+  end
+
+  defp unlisted(modules, typed?, listed) do
+    modules
+    |> Enum.filter(&(typed?.(&1) and not MapSet.member?(listed, &1)))
+    |> Enum.sort_by(&inspect/1)
+  end
+
+  # A typed module that declares nothing generates nothing, listed or not.
+  defp declares_routes?(module) do
+    Spark.Dsl.is?(module, AshTypescript.TypedController) and
+      ControllerInfo.typed_controller(module) != []
+  end
+
+  defp declares_publications?(module) do
+    Spark.Dsl.is?(module, AshTypescript.TypedChannel) and
+      Enum.any?(ChannelInfo.typed_channel(module), &(&1.publications != []))
   end
 
   # Derives non-RPC referenced resources from the spec, with one-hop
@@ -320,7 +365,7 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
   # Private: Warning message builders
   # ─────────────────────────────────────────────────────────────────
 
-  defp build_missing_config_warning(otp_app, missing_resources) do
+  defp build_missing_config_warning(domains, missing_resources) do
     lines = [
       "⚠️  Found resources with AshTypescript.Resource extension",
       "   but not listed in any domain's typescript_rpc block:",
@@ -338,19 +383,14 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
       ""
     ]
 
-    example_lines = build_example_config(otp_app, missing_resources)
+    example_lines = build_example_config(domains, missing_resources)
 
     (lines ++ resource_lines ++ explanation_lines ++ example_lines)
     |> Enum.join("\n")
   end
 
-  defp build_example_config(otp_app, missing_resources) do
-    example_domain =
-      otp_app
-      |> Ash.Info.domains()
-      |> List.first()
-
-    if example_domain do
+  defp build_example_config(domains, missing_resources) do
+    if example_domain = List.first(domains) do
       domain_name = inspect(example_domain)
       example_resource = missing_resources |> List.first() |> inspect()
 
@@ -397,5 +437,54 @@ defmodule AshTypescript.Codegen.TypeDiscovery do
 
     (lines ++ resource_lines ++ explanation_lines)
     |> Enum.join("\n")
+  end
+
+  defp build_unlisted_typed_modules_message(otp_app, controllers, channels) do
+    header = [
+      "⚠️  Found typed controllers or typed channels not listed in the manifest:",
+      ""
+    ]
+
+    module_lines =
+      Enum.map(controllers, &"   • #{inspect(&1)} (typed controller)") ++
+        Enum.map(channels, &"   • #{inspect(&1)} (typed channel)")
+
+    explanation_lines = [
+      "",
+      "   Codegen generates no TypeScript for these modules. At runtime an unlisted",
+      "   typed controller responds with a 500, and an unlisted typed channel pushes",
+      "   unformatted payloads. To fix this, add them to the manifest module's",
+      "   `typed_controllers:` / `typed_channels:` option and recompile:",
+      ""
+    ]
+
+    manifest_name =
+      case Application.get_env(:ash_typescript, :manifest) do
+        nil -> "MyApp.AshTypescriptManifest"
+        module -> inspect(module)
+      end
+
+    option_lines =
+      [typed_controllers: controllers, typed_channels: channels]
+      |> Enum.reject(fn {_key, modules} -> modules == [] end)
+      |> Enum.map(fn {key, modules} ->
+        "       #{key}: [#{Enum.map_join(modules, ", ", &inspect/1)}]"
+      end)
+
+    example_lines =
+      [
+        "   defmodule #{manifest_name} do",
+        "     use AshTypescript.Manifest,",
+        "       otp_app: #{inspect(otp_app)},"
+      ] ++
+        add_trailing_commas(option_lines) ++
+        ["   end"]
+
+    Enum.join(header ++ module_lines ++ explanation_lines ++ example_lines, "\n")
+  end
+
+  defp add_trailing_commas(lines) do
+    {last, rest} = List.pop_at(lines, -1)
+    Enum.map(rest, &(&1 <> ",")) ++ [last]
   end
 end

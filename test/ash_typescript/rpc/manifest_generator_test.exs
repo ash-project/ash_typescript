@@ -24,8 +24,7 @@ defmodule AshTypescript.Rpc.ManifestGeneratorTest do
       :generate_phx_channel_rpc_actions,
       :generate_validation_functions,
       :generate_zod_schemas,
-      :typed_controller_mode,
-      :typed_controllers
+      :typed_controller_mode
     ])
   end
 
@@ -109,11 +108,9 @@ defmodule AshTypescript.Rpc.ManifestGeneratorTest do
       {:ok, manifest: manifest}
     end
 
-    test "includes header with date", %{manifest: manifest} do
-      assert manifest =~ "# RPC Action Manifest"
-      assert manifest =~ "Generated:"
-      # Should have a date in ISO format
-      assert manifest =~ ~r/Generated: \d{4}-\d{2}-\d{2}/
+    test "includes the header without a date", %{manifest: manifest} do
+      assert manifest =~ ~r/\A# RPC Action Manifest\n\n## /
+      refute manifest =~ "Generated:"
     end
 
     test "includes namespace sections when namespaces are configured", %{manifest: manifest} do
@@ -124,6 +121,13 @@ defmodule AshTypescript.Rpc.ManifestGeneratorTest do
     test "includes resource subsections", %{manifest: manifest} do
       assert manifest =~ "### Todo"
       assert manifest =~ "### User"
+    end
+
+    test "a blank line between a resource's details and the next resource", %{
+      manifest: manifest
+    } do
+      assert manifest =~
+               "- **`updateArticleWithRequiredHeroImageAlt`**: Update an existing Article\n\n### Content\n"
     end
 
     test "ends with single newline", %{manifest: manifest} do
@@ -623,17 +627,13 @@ defmodule AshTypescript.Rpc.ManifestGeneratorTest do
   end
 
   describe "ManifestGenerator - no typed controllers" do
-    test "omits section when no typed controllers configured" do
-      original = Application.get_env(:ash_typescript, :typed_controllers)
+    test "omits section when the manifest has no typed controller routes" do
+      empty = AshTypescript.Test.InlineManifest.build!(typed_controllers: [], typed_channels: [])
 
-      try do
-        Application.put_env(:ash_typescript, :typed_controllers, [])
-        manifest = ManifestGenerator.generate_manifest()
+      manifest =
+        AshTypescript.with_manifest(empty, fn -> ManifestGenerator.generate_manifest() end)
 
-        refute manifest =~ "## Typed Controller Routes"
-      after
-        restore_config(:typed_controllers, original)
-      end
+      refute manifest =~ "## Typed Controller Routes"
     end
   end
 

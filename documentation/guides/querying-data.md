@@ -23,7 +23,7 @@ import { listTodos } from './ash_rpc';
 // First page
 const page1 = await listTodos({
   fields: ["id", "title", "completed"],
-  page: { offset: 0, limit: 20 }
+  page: { offset: 0, limit: 20, count: true }
 });
 
 if (page1.success) {
@@ -40,13 +40,15 @@ const page2 = await listTodos({
 ```
 
 **Response includes:**
+- `type`: `"offset"`
 - `results`: Array of items for the current page
-- `count`: Total number of items
+- `limit`, `offset`: the page's limit and offset
+- `count`: the total number of items, when the page asks for it (`count: true`) or the action's pagination is `countable: :by_default`; `null` otherwise. `count: true` on an action that isn't countable is an error.
 - `hasMore`: Boolean indicating if more results exist
 
 ### Keyset (Cursor-based) Pagination
 
-For better performance with large datasets:
+For better performance with large datasets. On an action that supports both offset and keyset, a page with only `limit` uses Ash's `default_page_type`, which is `:offset` unless you set `config :ash, default_page_type: :keyset`; once you pass `after` or `before`, the page is keyset. The generated types follow the same rule: codegen reads `default_page_type` when it runs and types a page with only `limit` as that page type, so set it in `config/config.exs`, not only in `config/runtime.exs`. The example below assumes `:keyset`:
 
 ```typescript
 // First page
@@ -55,7 +57,8 @@ const page1 = await listTodos({
   page: { limit: 20 }
 });
 
-if (page1.success && page1.data.hasMore) {
+// nextPage is a string | null (null on an empty page), so check it too
+if (page1.success && page1.data.hasMore && page1.data.nextPage) {
   // Next page using 'after' cursor
   const page2 = await listTodos({
     fields: ["id", "title", "completed"],
@@ -65,10 +68,26 @@ if (page1.success && page1.data.hasMore) {
 ```
 
 **Response includes:**
+- `type`: `"keyset"`
 - `results`: Array of items
-- `previousPage`: Cursor for backwards pagination
-- `nextPage`: Cursor for forwards pagination
+- `limit`: the page's limit
+- `after`, `before`: the cursors the page was requested with (`null` when not given)
+- `previousPage`: Cursor for backwards pagination (the first item's cursor; `null` on an empty page)
+- `nextPage`: Cursor for forwards pagination (the last item's cursor; `null` on an empty page)
+- `count`: as for offset pages
 - `hasMore`: Boolean indicating if more results exist
+
+When the generated types can't tell which page type a call gets (an action that supports both, with a page that doesn't decide it), the result is the union of the two shapes. Narrow it on `type`:
+
+```typescript
+if (result.success) {
+  if (result.data.type === "keyset") {
+    console.log(result.data.nextPage);
+  } else {
+    console.log(result.data.offset);
+  }
+}
+```
 
 ### When to Use Each Type
 
@@ -97,6 +116,27 @@ const paginatedResult = await listTodos({
 
 TypeScript automatically infers the correct return type.
 
+Pass `page: false` to turn pagination off: the result is always a plain array.
+
+```typescript
+const allTodos = await listTodos({
+  fields: ["id", "title"],
+  page: false
+  // Always returns a simple array
+});
+```
+
+When an action's pagination is required (`required?: true`), `page` is required and
+the result is always a paginated response. If the action also sets no
+`default_limit`, `page.limit` is required too. `page: false` is a type error there,
+and the server rejects it with `pagination_required`.
+
+The generated types assume a read without `page` returns an array. A read whose
+pagination sets `paginate_by_default? true` returns a page instead, and the types
+can't tell, because Ash's manifest doesn't record that option yet. Send `page`
+explicitly (a page object, or `false`) and the result always has the shape the
+types give it.
+
 ## Sorting
 
 Sort results using typed sort strings with direction prefixes. AshTypescript generates per-resource sort field types, so your IDE autocompletes valid field names and catches typos at compile time.
@@ -106,6 +146,8 @@ Sort results using typed sort strings with direction prefixes. AshTypescript gen
 For each resource, AshTypescript generates:
 - A `{Resource}SortField` union type of all sortable field names
 - A `{resource}SortFields` runtime const array for iteration
+
+The list holds the fields the server accepts in `sort`: attributes, aggregates and calculations without required arguments (a sort string can't pass a calculation's arguments). A field whose type the data layer can't sort (an embedded resource on ETS, say) is still listed, since the manifest doesn't record that; the server rejects it with `unsortable_field`.
 
 The `sort` parameter accepts `SortString<TodoSortField>` — a template literal type that allows bare field names or prefixed variants:
 
@@ -129,7 +171,7 @@ const byDate = await listTodos({
 - `fieldName` or `+fieldName`: ascending order
 - `-fieldName`: descending order
 - `++fieldName`: ascending, nulls first
-- `--fieldName`: descending, nulls first
+- `--fieldName`: descending, nulls last
 
 ### Multiple Sort Fields
 
@@ -160,17 +202,17 @@ end
 ```
 
 When disabled:
-- The `sort` parameter is **not included** in TypeScript types
-- Any sort sent by client is **silently ignored**
+- Passing `sort` is a TypeScript error (the config types it as `never`)
+- A `sort` sent anyway is rejected with a `sort_not_supported` error (`details.reason: "disabled"`)
 - Filtering and pagination remain available
 
 ```typescript
 // With enable_sort?: false
 const rankedTodos = await listRankedTodos({
   fields: ["id", "title", "rank"],
-  filter: { status: { eq: "active" } },  // Still available
+  filter: { status: { eq: "pending" } }, // Still available
   page: { limit: 20 }                    // Still available
-  // sort: "-rank"                       // Not available in types
+  // sort: "-rank"                       // Type error
 });
 ```
 
@@ -216,6 +258,17 @@ const overdueTodos = await listTodos({
 - `has`: Array contains a value (array fields)
 
 The exact operator set per field is derived from the field's type and generated into each resource's `FilterInput` type — your editor's autocomplete shows what's available. Note that `isNil` is not offered on fields that can never be nil, such as `count`/`exists`/`list` aggregates.
+
+A calculation with arguments takes them under `input`, required when one of them is:
+
+```typescript
+const tasks = await listTasks({
+  fields: ["id"],
+  filter: { themeLabel: { eq: "themed", input: { theme: { color: "#336699", code: "code-a1" } } } },
+});
+```
+
+A field whose value is a record, such as an embedded resource, an array of them, or a calculation returning a `Todo`, only offers `isNil`. A record sent in a filter is a new record, with its own generated id and defaults, so it never equals a stored one. Filter on an embedded resource's fields through an expression calculation (`calculate :category, :string, expr(metadata[:category])`). For a non-embedded resource, Ash's filter input can compare such a value only as a whole, which never matches, and can't reach the fields inside it. To filter on one of them, expose it as an expression calculation of its own that reaches the field through a relationship (`calculate :author_name, :string, expr(author.name)`), or filter through the relationship directly; an expression can't read fields through a calculation's returned record. Module calculations without an `expression/2` callback can only be filtered on by data layers that run them in Elixir, such as ETS; see Ash's [calculations guide](https://hexdocs.pm/ash/calculations.html).
 
 ### Logical Operators
 
@@ -297,6 +350,57 @@ const johnsTodos = await listTodos({
 });
 ```
 
+### Filter Values
+
+The server casts each operator's value to the field's type, as Ash casts
+filter values: `"2"` on an integer field is `2`, a date string a date, and an
+enum value its atom. A value the type can't cast is `invalid_filter_value` at
+the operator, with `details.expected` "A value of the field's type": a
+non-numeric string for an integer field, a list or object for a string field, a
+value that isn't in the enum. A filter statement that is a boolean, string, number or
+`null` (the filter itself, a list entry, or an `and`/`or`/`not` operand) is
+`invalid_filter` at its path. The generated filter types already rule these
+out, so a generated client only meets them through values built from untyped
+data (an `any`, a cast).
+
+```typescript
+// status is an enum: "active" isn't one of its values
+const result = await listTodos({
+  fields: ["id"],
+  filter: { status: { eq: "active" as any } }
+});
+// result.success === false, result.errors[0].type === "invalid_filter_value"
+```
+
+### Filtering on Structured Values
+
+The value of `eq`, `notEq`, `in` and `has` on a typed map or struct, a
+keyword, a tuple, a union or a map-like custom type takes the type's input
+shape: its fields' client names, with nullable fields optional. These values
+are plain objects, without the `__type` / `__primitiveFields` keys of result
+types. The server maps the keys back to the attribute names and casts the
+value as the same action input would be stored, so it matches the records
+created with it. An unknown key is an `unknown_input` error, and a value the
+type rejects (a constraint it breaks, a required field it lacks) is
+`invalid_filter_value`. A union's value is a `{ member: value }` object, as in
+union input; members that are embedded resources are left out, since a record
+never equals a stored one.
+
+```typescript
+const todos = await listTodos({
+  fields: ["id"],
+  filter: {
+    coordinates: { eq: { latitude: 59.9, longitude: 10.7 } },
+    content: { eq: { note: "Call back" } }
+  }
+});
+```
+
+Ordering operators (`lessThan`, `greaterThan`, …) are only offered on map-like
+custom types with declared fields (which can define their own ordering), not on
+other typed maps, structs, keywords, tuples or unions. The server enforces the
+same rules: an operator the type doesn't offer is `unknown_filter_operator`.
+
 ### Disabling Client-Side Filtering
 
 Use `enable_filter?: false` when filtering should be server-controlled:
@@ -314,9 +418,8 @@ end
 ```
 
 When disabled:
-- The `filter` parameter is **not included** in TypeScript types
-- Filter types for this action are **not generated**
-- Any filter sent by client is **silently ignored**
+- Passing `filter` is a TypeScript error (the config types it as `never`); the resource's `FilterInput` type is still generated for other actions
+- A `filter` sent anyway is rejected with a `filter_not_supported` error (`details.reason: "disabled"`)
 
 ```typescript
 // With enable_filter?: false - use action arguments instead
@@ -348,7 +451,7 @@ const result = await listTodos({
     ]
   },
   sort: ["-priority", "+dueDate"],
-  page: { offset: 0, limit: 20 }
+  page: { offset: 0, limit: 20, count: true }
 });
 
 if (result.success) {
@@ -403,7 +506,7 @@ todoFilterFields.forEach(field => {
 const field: TodoFilterField = "priority";  // Autocompleted by IDE
 ```
 
-These include attributes, relationships, and aggregates that are filterable on the resource.
+These include attributes, calculations, aggregates and relationships that are filterable on the resource.
 
 ### Filter Operators
 

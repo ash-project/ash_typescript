@@ -47,8 +47,9 @@ defmodule AshTypescript.Rpc do
     @moduledoc """
     Struct representing a typed query configuration.
 
-    Defines a pre-configured query with specific fields and TypeScript types,
-    allowing for type-safe, reusable query patterns in the generated RPC client.
+    A pre-configured read with fixed fields, run server-side with
+    `AshTypescript.run_typed_query/4`; codegen emits its result type and its
+    fields const.
     """
     defstruct [
       :name,
@@ -65,6 +66,21 @@ defmodule AshTypescript.Rpc do
   @typed_query %Spark.Dsl.Entity{
     name: :typed_query,
     target: TypedQuery,
+    describe: """
+    Define a typed query: a read action with a fixed field selection, run
+    server-side with `AshTypescript.run_typed_query/4` (for example to pass page
+    props to an Inertia page). A client request can't run it. Codegen emits its
+    result type and a fields const that the client can pass to an RPC action to
+    fetch the same shape again. See the [Typed Queries guide](../guides/typed-queries.md).
+    """,
+    examples: [
+      """
+      typed_query :list_todos_user_page, :read do
+        description "Todos for the user dashboard page"
+        fields [:id, :title, %{user: [:name]}]
+      end
+      """
+    ],
     schema: [
       action: [
         type: :atom,
@@ -72,7 +88,8 @@ defmodule AshTypescript.Rpc do
       ],
       name: [
         type: :atom,
-        doc: "The name of the RPC-action"
+        doc:
+          "The name of the typed query. Without `ts_fields_const_name`, its formatted name is the generated fields const's, so it can't be a JavaScript reserved word (`:delete`, `:new`, …)"
       ],
       description: [
         type: :string,
@@ -81,16 +98,18 @@ defmodule AshTypescript.Rpc do
       ],
       ts_result_type_name: [
         type: :string,
-        doc: "The name of the TypeScript type for the query result"
+        doc:
+          "The name of the TypeScript type for the query result. Defaults to the typed query's name in PascalCase plus `Result` (`ListTodosUserPageResult`)."
       ],
       ts_fields_const_name: [
         type: :string,
         doc:
-          "The name of the constant for the fields, that can be reused by the client to re-run the query"
+          "The name of the constant for the fields, that can be reused by the client to re-run the query. Defaults to the typed query's formatted name (`listTodosUserPage`). Not a JavaScript reserved word"
       ],
       fields: [
         type: {:list, :any},
-        doc: "The fields to query"
+        doc:
+          "The fields to select, in the field-selection format with internal (Elixir) names, e.g. `[:id, %{user: [:name]}]`. Checked when the manifest compiles."
       ]
     ],
     args: [:name, :action]
@@ -103,23 +122,29 @@ defmodule AshTypescript.Rpc do
     Define an RPC action that exposes a resource action to TypeScript clients.
 
     Metadata fields: Action metadata can be exposed via `show_metadata` option.
-    Set to `nil` (default) to expose all metadata fields, `false` or `[]` to disable,
-    or provide a list of atoms to expose specific fields.
+    Set to `nil` (default) or `true` to expose all metadata fields, `false` or `[]` to
+    disable, or provide a list of atoms to expose those fields.
 
     Metadata field naming: Use `metadata_field_names` to map invalid metadata field names
     (e.g., `field_1`, `is_valid?`) to valid TypeScript identifiers.
     Example: `metadata_field_names [field_1: "field1", is_valid?: "isValid"]`
 
-    Get options:
-    - `get?` - When true, retrieves a single resource by primary key. Requires primary key
-      in the RPC call and returns a single result or null.
-    - `get_by` - Retrieves a single resource by the specified fields. The fields must be
-      valid resource attributes. Returns a single result or null.
+    Get options (read actions only, mutually exclusive):
+    - `get?` - When true, runs the read action with `Ash.read_one` and returns a single
+      record instead of a list. It takes no lookup key, so use it on an action that
+      yields at most one record (for example one filtered to the actor); use `get_by`
+      to look a record up by fields.
+    - `get_by` - Looks a single record up by the listed fields (resource attributes),
+      sent by the client as `getBy`.
+
+    With either, when no record is found the response is a `not_found` error, or `null`
+    with `not_found_error?: false`.
     """,
     schema: [
       name: [
         type: :atom,
-        doc: "The name of the RPC-action"
+        doc:
+          "The name of the RPC-action. Its formatted name is the generated function's, so it must format to a TypeScript identifier that isn't a JavaScript reserved word (`:delete`, `:new`, `:import`, …), and the name can't contain `?` or an underscore before a digit."
       ],
       action: [
         type: :atom,
@@ -128,7 +153,7 @@ defmodule AshTypescript.Rpc do
       namespace: [
         type: :string,
         doc:
-          "Namespace for organizing this action into a separate file (becomes the filename). Overrides resource/domain namespace.",
+          "Namespace for this action: shown in its JSDoc `@namespace` tag and used to group the manifests, and with `config :ash_typescript, enable_namespace_files: true` the name of a file that re-exports it (the function stays in the main RPC file). Overrides the resource/domain namespace.",
         required: false
       ],
       description: [
@@ -140,7 +165,7 @@ defmodule AshTypescript.Rpc do
       deprecated: [
         type: {:or, [:boolean, :string]},
         doc:
-          "Mark this action as deprecated. Set to true for a default message, or provide a custom deprecation notice (e.g., \"Use listTodosV2 instead\").",
+          "Mark this action as deprecated. Set to true for a bare JSDoc `@deprecated` tag, or a string for a deprecation message (e.g., \"Use listTodosV2 instead\").",
         required: false
       ],
       see: [
@@ -151,12 +176,14 @@ defmodule AshTypescript.Rpc do
       ],
       read_action: [
         type: :atom,
-        doc: "The read action to use for update and destroy operations when finding records",
+        doc:
+          "The read action to use for update and destroy operations when finding records. It must be an existing `public?` read action of the resource, and is only accepted on update and destroy actions, both checked when the manifest compiles.",
         required: false
       ],
       show_metadata: [
         type: {:or, [nil, :boolean, {:list, :atom}]},
-        doc: "Which metadata fields to expose (nil=all, false/[]=none, list=specific fields)",
+        doc:
+          "Which metadata fields to expose (nil or true=all, false/[]=none, list=those fields)",
         default: nil
       ],
       metadata_field_names: [
@@ -167,13 +194,13 @@ defmodule AshTypescript.Rpc do
       get?: [
         type: :boolean,
         doc:
-          "When true, retrieves a single resource by primary key. Returns single result or null.",
+          "When true, runs the read action with `Ash.read_one` and returns a single record instead of a list. Takes no lookup key: use it on an action that yields at most one record, and `get_by` to look a record up by fields. A miss is a `not_found` error, or `null` with `not_found_error?: false`.",
         default: false
       ],
       get_by: [
         type: {:list, :atom},
         doc:
-          "Retrieves a single resource by the specified fields (must be resource attributes). Returns single result or null.",
+          "Looks a single record up by the specified fields (must be resource attributes), sent by the client as `getBy`. A miss is a `not_found` error, or `null` with `not_found_error?: false`.",
         default: []
       ],
       not_found_error?: [
@@ -185,30 +212,30 @@ defmodule AshTypescript.Rpc do
       identities: [
         type: {:list, :atom},
         doc:
-          "List of identities that can be used to look up records for update/destroy actions. Use `:_primary_key` for the primary key, or identity names like `:email`. Defaults to `[:_primary_key]`. Use `[]` for actor-scoped actions that don't need a lookup key.",
+          "List of identities that can be used to look up records for update/destroy actions. Use `:_primary_key` for the primary key, or identity names (the names in the resource's `identities` block, e.g. `:unique_email`). Defaults to `[:_primary_key]`. Use `[]` for actor-scoped actions that don't need a lookup key.",
         default: [:_primary_key]
       ],
       enable_filter?: [
         type: :boolean,
         doc:
-          "When false, disables filter support for this read action. The filter key will not be included in the generated TypeScript config, the action's filter type won't be generated, and any filter sent by the client will be dropped. Defaults to true.",
+          "When false, disables filter support for this read action. Passing a filter is a TypeScript error (the generated config types it as `never`; the resource's filter type is still generated), and a filter sent by the client is rejected with a `filter_not_supported` error (`details.reason: \"disabled\"`). Defaults to true.",
         default: true
       ],
       enable_sort?: [
         type: :boolean,
         doc:
-          "When false, disables sort support for this read action. The sort key will not be included in the generated TypeScript config, and any sort sent by the client will be dropped. Defaults to true.",
+          "When false, disables sort support for this read action. Passing a sort is a TypeScript error (the generated config types it as `never`), and a sort sent by the client is rejected with a `sort_not_supported` error (`details.reason: \"disabled\"`). Defaults to true.",
         default: true
       ],
       allowed_loads: [
-        type: {:list, :any},
+        type: {:list, {:custom, __MODULE__, :validate_load_entry, []}},
         doc:
-          "Restricts loadable fields to only those specified. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Mutually exclusive with `denied_loads`."
+          "Restricts loadable fields to only those specified. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `denied_loads`. On a generic action, the paths start at the resource it returns; one returning no records takes neither option."
       ],
       denied_loads: [
-        type: {:list, :any},
+        type: {:list, {:custom, __MODULE__, :validate_load_entry, []}},
         doc:
-          "Denies loading of the specified fields. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Mutually exclusive with `allowed_loads`."
+          "Denies loading of the specified fields. Accepts atoms for simple fields or keyword lists for nested fields (e.g., `[:user, comments: [:author]]`). Under a union (attribute, calculation or aggregate, or an array of one), the next level names members, and a member holding a resource takes its fields (`content: [text: [:display_text]]`). Loads (relationships, calculations, aggregates) are restricted, never attributes: a bare embedded or union attribute or member restricts only the loads under it, its attributes stay selectable. Mutually exclusive with `allowed_loads`. On a generic action, the paths start at the resource it returns; one returning no records takes neither option."
       ]
     ],
     args: [:name, :action]
@@ -225,7 +252,8 @@ defmodule AshTypescript.Rpc do
       ],
       namespace: [
         type: :string,
-        doc: "Default namespace (filename) for all actions in this resource.",
+        doc:
+          "Default namespace for all actions in this resource (see `namespace` on `rpc_action`).",
         required: false
       ]
     ],
@@ -241,36 +269,38 @@ defmodule AshTypescript.Rpc do
     describe: """
     Define available RPC-actions for resources in this domain.
 
-    The error handler will be called with (error, context) and should return a modified error map.
-    If a module is provided, it must export a handle_error/2 function.
+    The error handler will be called with (error, context) and should return a modified
+    error map, or `nil` to drop the error. If a module is provided, it must export a
+    handle_error/2 function.
 
-    Default error handler: {AshTypescript.Rpc.DefaultErrorHandler, :handle_error, []}
+    Default error handler: {AshRpc.DefaultErrorHandler, :handle_error, []}
 
     Example:
     ```elixir
     error_handler {MyApp.CustomErrorHandler, :handle_error, []}
     # or
     error_handler MyApp.CustomErrorHandler
-
-    show_raised_errors?:
-    Set to true in development to see full error details.
-    Keep false in production for security.
     ```
+
+    Set `show_raised_errors?` to true in development to see full error details, and keep
+    it false in production for security.
     """,
     schema: [
       error_handler: [
         type: {:or, [:mfa, :module]},
         doc: "An MFA or module that implements error handling for RPC operations.",
-        default: {AshTypescript.Rpc.DefaultErrorHandler, :handle_error, []}
+        default: {AshRpc.DefaultErrorHandler, :handle_error, []}
       ],
       show_raised_errors?: [
         type: :boolean,
         default: false,
-        doc: "Whether to show detailed information for raised exceptions."
+        doc:
+          "Send every error of this domain's actions as the raw exception (underscored exception name as `type`, `Exception.message/1`, empty `fields` and `vars`), validation errors included. Filter values the field's type can't cast keep their `invalid_filter_value` error. For debugging only."
       ],
       namespace: [
         type: :string,
-        doc: "Default namespace (filename) for all resources in this domain.",
+        doc:
+          "Default namespace for all resources in this domain (see `namespace` on `rpc_action`).",
         required: false
       ]
     ],
@@ -281,7 +311,49 @@ defmodule AshTypescript.Rpc do
 
   use Spark.Dsl.Extension, sections: [@rpc]
 
-  alias AshTypescript.Rpc.{ErrorBuilder, Errors, Pipeline}
+  @doc false
+  # The entry type of `allowed_loads` / `denied_loads`: a field name (atom) or
+  # a `{field, list}` pair with entries, at every level. An empty list is
+  # rejected: ash_rpc reads `{:deny, [x: []]}` as denying nothing and
+  # `{:allow, [x: []]}` as forbidding `x`, and raises on both. Whether each
+  # name is a loadable field is checked later, against the manifest
+  # (`AshTypescript.Manifest.LoadPaths`).
+  @spec validate_load_entry(term()) :: {:ok, term()} | {:error, String.t()}
+  def validate_load_entry(entry) do
+    case malformed_load_entry([entry], []) do
+      nil ->
+        {:ok, entry}
+
+      {:empty, field, path} ->
+        {:error,
+         "#{inspect({field, []})} #{load_entry_place(path)} has no entries: " <>
+           "write #{inspect(field)}"}
+
+      {malformed, path} ->
+        {:error,
+         "#{inspect(malformed)} #{load_entry_place(path)} is not a load path entry " <>
+           "(an entry is a field name atom or a {field, [entries]} pair)"}
+    end
+  end
+
+  defp malformed_load_entry(loads, path) do
+    Enum.find_value(loads, fn
+      field when is_atom(field) ->
+        nil
+
+      {field, []} when is_atom(field) ->
+        {:empty, field, path}
+
+      {field, nested} when is_atom(field) and is_list(nested) ->
+        malformed_load_entry(nested, path ++ [field])
+
+      other ->
+        {other, path}
+    end)
+  end
+
+  defp load_entry_place([]), do: "at the top level"
+  defp load_entry_place(path), do: "under #{Enum.join(path, ".")}"
 
   def codegen(args) do
     Mix.Task.reenable("ash_typescript.codegen")
@@ -302,20 +374,6 @@ defmodule AshTypescript.Rpc do
   end
 
   @doc """
-  Gets the input field formatter configuration for parsing input parameters from the client.
-
-  Delegates to `AshTypescript.input_field_formatter/0`.
-  """
-  defdelegate input_field_formatter, to: AshTypescript
-
-  @doc """
-  Gets the output field formatter configuration for TypeScript generation and responses to the client.
-
-  Delegates to `AshTypescript.output_field_formatter/0`.
-  """
-  defdelegate output_field_formatter, to: AshTypescript
-
-  @doc """
   Determines if Zod schema generation is enabled.
 
   When true, generates Zod schemas alongside TypeScript types for runtime validation.
@@ -326,66 +384,26 @@ defmodule AshTypescript.Rpc do
   end
 
   @doc """
-  Gets the Zod schema overrides for custom types from application configuration.
-
-  Use this for hand-rolled custom types whose generated schema you want to
-  control — it is the Zod counterpart to `type_mapping_overrides`. Types you own
-  are usually better expressed as an `Ash.Type.NewType` with constraints, which
-  needs no override at all: a NewType carries its constraints through the normal
-  dispatch and never reaches the custom-type fallback.
-
-  ## Configuration
-
-      config :ash_typescript,
-        zod_mapping_overrides: [
-          {AshObjectIds.Type, "z.string()"}
-        ]
-
-  ## Returns
-  A keyword list of `{type_module, zod_schema_string}` tuples, or an empty list
-  if not configured.
-  """
-  def zod_mapping_overrides do
-    Application.get_env(:ash_typescript, :zod_mapping_overrides, [])
-  end
-
-  @doc """
-  Gets the Valibot schema overrides for custom types from application configuration.
-
-  The Valibot counterpart to `zod_mapping_overrides/0`.
-
-  ## Configuration
-
-      config :ash_typescript,
-        valibot_mapping_overrides: [
-          {AshObjectIds.Type, "v.string()"}
-        ]
-
-  ## Returns
-  A keyword list of `{type_module, valibot_schema_string}` tuples, or an empty
-  list if not configured.
-  """
-  def valibot_mapping_overrides do
-    Application.get_env(:ash_typescript, :valibot_mapping_overrides, [])
-  end
-
-  @doc """
   Gets extra imports to inject into the generated Zod schema file.
 
-  Use this alongside `zod_mapping_overrides/0` when an override should reference
-  a schema you authored in TypeScript rather than an inline `z.*` expression.
-  Same shape as `import_into_generated`, but scoped to the Zod file so unrelated
-  imports (hooks, custom types) don't leak into it.
+  Use this when a `custom_types` entry's `zod` names a schema you authored in
+  TypeScript rather than an inline `z.*` expression. Same shape as
+  `import_into_generated`, but scoped to the Zod file so unrelated imports
+  (hooks, custom types) don't leak into it.
 
   ## Configuration
 
       config :ash_typescript,
         zod_import_into_generated: [
           %{import_name: "CustomZodSchemas", file: "assets/js/customZodSchemas.ts"}
-        ],
-        zod_mapping_overrides: [
-          {MyApp.ObjectId, "CustomZodSchemas.objectId"}
         ]
+
+      # in the manifest module
+      custom_types do
+        scalar MyApp.ObjectId, :string do
+          zod "CustomZodSchemas.objectId"
+        end
+      end
 
   ## Returns
   A list of `%{import_name: String.t(), file: String.t()}` maps, or an empty list.
@@ -404,10 +422,14 @@ defmodule AshTypescript.Rpc do
       config :ash_typescript,
         valibot_import_into_generated: [
           %{import_name: "CustomValibotSchemas", file: "assets/js/customValibotSchemas.ts"}
-        ],
-        valibot_mapping_overrides: [
-          {MyApp.ObjectId, "CustomValibotSchemas.objectId"}
         ]
+
+      # in the manifest module
+      custom_types do
+        scalar MyApp.ObjectId, :string do
+          valibot "CustomValibotSchemas.objectId"
+        end
+      end
 
   ## Returns
   A list of `%{import_name: String.t(), file: String.t()}` maps, or an empty list.
@@ -596,8 +618,10 @@ defmodule AshTypescript.Rpc do
   @doc """
   Determines if namespace file generation is enabled.
 
-  When true, namespaced RPC actions are generated into separate files.
-  When false (default), all RPC functions are in a single file.
+  When true, codegen also writes one file per namespace (into
+  `namespace_output_dir/0`) that re-exports that namespace's functions, types
+  and schemas; the functions stay in the main RPC file. When false (default),
+  no namespace files are written.
   """
   def enable_namespace_files? do
     Application.get_env(:ash_typescript, :enable_namespace_files, false)
@@ -659,229 +683,4 @@ defmodule AshTypescript.Rpc do
   def requires_tenant_parameter?(resource) do
     requires_tenant?(resource) and require_tenant_parameters?()
   end
-
-  @doc """
-  Main entry point for the new RPC processing pipeline.
-
-  ## Parameters
-  - `otp_app` - The OTP application atom. Retained for API compatibility; it does
-    **not** scope action discovery. Actions are resolved from the single manifest
-    in `config :ash_typescript, manifest:`, so passing a different `otp_app` does
-    not restrict — or widen — the set of reachable actions.
-  - `conn` - The Plug connection, or the `Phoenix.Socket` when called from a channel
-  - `params` - Request parameters map
-
-  ## Returns
-  A client-formatted response map (never an ok/error tuple):
-  - `%{"success" => true, "data" => data}` on success
-  - `%{"success" => false, "errors" => [error, ...]}` on failure
-
-  Key casing follows the configured `output_field_formatter`.
-
-  ## Error Handling
-  This implementation uses strict validation and fails fast on any invalid input.
-  No permissive modes - all errors are reported immediately.
-  """
-  @spec run_action(atom(), Plug.Conn.t() | Phoenix.Socket.t(), map()) :: map()
-  def run_action(otp_app, conn, params) do
-    with {:ok, parsed_request} <- Pipeline.parse_request(otp_app, conn, params),
-         {:ok, ash_result} <- Pipeline.execute_ash_action(parsed_request),
-         {:ok, processed_result} <- Pipeline.process_result(ash_result, parsed_request) do
-      Pipeline.format_output(%{success: true, data: processed_result}, parsed_request)
-    else
-      {:error, reason} -> error_response(reason)
-    end
-  end
-
-  @doc """
-  Validates action parameters without execution.
-  Used for form validation in the client.
-
-  Returns the same client-formatted response map shape as `run_action/3`, and
-  treats `otp_app` the same way — it does not scope action discovery.
-  """
-  @spec validate_action(atom(), Plug.Conn.t() | Phoenix.Socket.t(), map()) :: map()
-  def validate_action(otp_app, conn, params) do
-    case Pipeline.parse_request(otp_app, conn, params, validation_mode?: true) do
-      {:ok, parsed_request} ->
-        validate_form_input(parsed_request)
-        |> Pipeline.format_output(parsed_request)
-
-      {:error, reason} ->
-        error_response(reason)
-    end
-  end
-
-  defp validate_form_input(%{action: action, resource: resource, input: input} = request) do
-    opts = [
-      actor: request.actor,
-      tenant: request.tenant,
-      context: request.context
-    ]
-
-    case action.type do
-      :read ->
-        # For read actions, validate by building a query
-        validate_read_action(request, input, opts)
-
-      action_type when action_type in [:update, :destroy] ->
-        # Load the target with the RPC action's configured read_action so
-        # validation resolves the same record set as execution. Without :action,
-        # Ash falls back to the primary read action, turning this into an
-        # existence/field oracle for records read_action is meant to hide.
-        get_opts =
-          case request.rpc_action.read_action do
-            nil -> opts
-            read_action -> Keyword.put(opts, :action, read_action)
-          end
-
-        case Ash.get(resource, request.identity, get_opts) do
-          {:ok, record} ->
-            perform_form_validation(record, action.name, input, opts, request)
-
-          {:error, error} ->
-            errors =
-              Errors.to_errors(error, request.domain, resource, action.name, request.context)
-
-            %{success: false, errors: errors}
-        end
-
-      _ ->
-        perform_form_validation(resource, action.name, input, opts, request)
-    end
-  end
-
-  defp validate_read_action(
-         %{resource: resource, action: action, domain: domain, context: context},
-         input,
-         opts
-       ) do
-    # For read actions, just validate the input against the action definition
-    # get_by validation is handled in parse_get_by during request parsing
-    query =
-      resource
-      |> Ash.Query.for_read(action.name, input, opts)
-
-    case query do
-      %Ash.Query{errors: []} ->
-        %{success: true}
-
-      %Ash.Query{errors: errors} when errors != [] ->
-        formatted_errors = Errors.to_errors(errors, domain, resource, action.name, context)
-        %{success: false, errors: formatted_errors}
-
-      _ ->
-        %{success: true}
-    end
-  rescue
-    e ->
-      formatted_errors = Errors.to_errors(e, domain, resource, action.name, context)
-      %{success: false, errors: formatted_errors}
-  end
-
-  defp perform_form_validation(record_or_resource, action_name, input, opts, %{
-         domain: domain,
-         resource: resource,
-         context: context
-       }) do
-    form =
-      record_or_resource
-      |> AshPhoenix.Form.for_action(action_name, opts)
-      |> AshPhoenix.Form.validate(input)
-
-    form_errors = AshPhoenix.Form.errors(form)
-
-    if Enum.empty?(form_errors) do
-      %{success: true}
-    else
-      # Convert form errors to exceptions/error classes for proper handling
-      errors =
-        form_errors
-        |> Enum.map(fn {field, messages} ->
-          messages
-          |> List.wrap()
-          |> Enum.map(fn message ->
-            # Create a validation error structure
-            %Ash.Error.Changes.InvalidAttribute{
-              field: field,
-              message: to_string(message),
-              path: [field]
-            }
-          end)
-        end)
-        |> List.flatten()
-
-      formatted_errors = Errors.to_errors(errors, domain, resource, action_name, context)
-      %{success: false, errors: formatted_errors}
-    end
-  end
-
-  @doc """
-  Runs a typed query for server-side rendering and data fetching.
-
-  This function looks up a typed query by name and executes it with the configured fields,
-  returning the data in the exact shape defined by the typed query. This is ideal for
-  SSR controllers that need to pre-fetch data with type safety.
-
-  ## Parameters
-  - `otp_app` - The OTP application name. Retained for API compatibility; it does
-    **not** scope typed-query discovery (see `run_action/3`). Queries are resolved
-    from the configured manifest.
-  - `typed_query_name` - The atom name of the typed query to execute
-  - `params` - Map with optional `:input` and `:page` keys
-  - `conn` - The Plug connection, or the `Phoenix.Socket` when called from a channel
-    (for tenant context, etc.)
-
-  ## Returns
-  A client-formatted response map (same shape as `run_action/3`):
-  - `%{"success" => true, "data" => data}` on success
-  - `%{"success" => false, "errors" => [error, ...]}` on failure (including
-    when the typed query name is not found)
-
-  Key casing follows the configured `output_field_formatter`.
-
-  ## Example
-      # In a Phoenix controller
-      def index(conn, _params) do
-        case AshTypescript.Rpc.run_typed_query(:my_app, :list_todos_user_page, %{}, conn) do
-          %{"success" => true, "data" => todos} ->
-            render(conn, "index.html", initial_todos: todos)
-          %{"success" => false, "errors" => errors} ->
-            # Handle errors appropriately
-            send_resp(conn, 500, "Error loading data")
-        end
-      end
-  """
-  @spec run_typed_query(atom(), atom(), map(), Plug.Conn.t() | Phoenix.Socket.t()) ::
-          map()
-  def run_typed_query(otp_app, typed_query_name, params \\ %{}, conn) do
-    case Pipeline.find_typed_query(typed_query_name) do
-      nil ->
-        error_response({:typed_query_not_found, typed_query_name})
-
-      entrypoint ->
-        typed_query = AshTypescript.Manifest.Custom.typed_query(entrypoint)
-
-        %{
-          "typed_query_action" => Atom.to_string(typed_query_name),
-          "fields" => typed_query.fields
-        }
-        |> maybe_add_param("input", params[:input])
-        |> maybe_add_param("page", params[:page])
-        |> maybe_add_param("filter", params[:filter])
-        |> maybe_add_param("sort", params[:sort])
-        |> then(&run_action(otp_app, conn, &1))
-    end
-  end
-
-  # Builds the client-formatted failure response for a pipeline error reason.
-  # ErrorBuilder returns either a single error or a list of them.
-  defp error_response(reason) do
-    errors = reason |> ErrorBuilder.build_error_response() |> List.wrap()
-
-    Pipeline.format_output(%{success: false, errors: errors})
-  end
-
-  defp maybe_add_param(params, _key, nil), do: params
-  defp maybe_add_param(params, key, value), do: Map.put(params, key, value)
 end

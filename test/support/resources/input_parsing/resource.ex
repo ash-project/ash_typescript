@@ -32,18 +32,14 @@ defmodule AshTypescript.Test.InputParsing.Resource do
 
     # DSL field_names mappings - maps problematic Elixir names to exact TypeScript names
     # String values are used directly without additional formatting
-    field_names(
-      is_active?: "isActive",
-      has_data?: "hasData",
-      version_1: "version1"
-    )
+    field_names is_active?: "isActive",
+                has_data?: "hasData",
+                version_1: "version1"
 
     # DSL argument_names mappings for actions
     # String values are used directly without additional formatting
-    argument_names(
-      search: [include_deleted?: "includeDeleted", filter_by_1?: "filterBy1"],
-      create_with_args: [is_urgent?: "isUrgent", priority_1: "priority1"]
-    )
+    argument_names search: [include_deleted?: "includeDeleted", filter_by_1?: "filterBy1"],
+                   create_with_args: [is_urgent?: "isUrgent", priority_1: "priority1"]
   end
 
   ets do
@@ -375,6 +371,20 @@ defmodule AshTypescript.Test.InputParsing.Resource do
            is_processed?: true
          }}
       end
+    end
+
+    # A :struct NewType without instance_of, as argument and return type
+    # Tests: is_done? → isDone, count_1 → countOne (StructNoInstance's typescript_field_names)
+    action :echo_struct_no_instance, AshTypescript.Test.InputParsing.StructNoInstance do
+      argument :value, AshTypescript.Test.InputParsing.StructNoInstance, allow_nil?: false
+
+      run fn input, _context -> {:ok, input.arguments.value} end
+    end
+
+    # The same type as a return only: Ash casts it from a struct value, so the
+    # echo action can't take a JSON map and this action covers the output side.
+    action :struct_no_instance_value, AshTypescript.Test.InputParsing.StructNoInstance do
+      run fn _input, _context -> {:ok, %{is_done?: true, count_1: 2}} end
     end
   end
 end

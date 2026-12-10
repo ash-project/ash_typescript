@@ -4,55 +4,43 @@
 
 defmodule AshTypescript.Manifest.Custom do
   @moduledoc """
-  Thin accessor module for reading ash_typescript-owned data persisted under
-  `custom.ash_typescript` on Ash.Info.Manifest structs.
+  Thin accessor module for reading decoration persisted on Ash.Info.Manifest
+  structs.
 
-  Decoration is done by `AshTypescript.Manifest.Decorator` after
-  `Ash.Info.Manifest.Generator.generate/1`. Runtime callers should prefer these
-  accessors over walking Spark DSL state — the manifest carries pre-computed
-  lookups that are O(1) map reads.
+  ash_typescript-owned (codegen) data lives under `custom.ash_typescript`,
+  written when the manifest module compiles: on resources, types and
+  entrypoints, and at manifest level for typed controller routes, typed
+  channel publications, the listed typed channels and `custom_types`.
+  Client names, argument overrides, relationship query capabilities and
+  action precomputation live under `custom.ash_rpc` (written by `AshRpc.Manifest.Decorator`): codegen
+  reads client names through `Codegen.ClientNames`, and the rest
+  through `AshRpc.Manifest.Custom` (`relationship_pagination/1` and
+  `action_return_classification/1` here delegate to it). Callers should
+  prefer these accessors over walking Spark DSL state — the manifest carries
+  pre-computed lookups that are O(1) map reads.
 
   All accessors return `nil` (or sensible empty defaults) when the struct has
-  no ash_typescript decoration, so callers can pattern-match on `nil`.
+  no decoration, so callers can pattern-match on `nil`.
   """
 
   alias Ash.Info.Manifest
+  alias AshTypescript.Manifest.{Publication, Route}
 
   @typedoc """
   The decoration map persisted under `custom.ash_typescript` on a
   `%Manifest.Resource{}` (including embedded resources nested under a `%Manifest.Type{}`).
   """
-  @type resource_custom :: %{
-          optional(:field_name_mappings) => %{atom() => String.t()},
-          optional(:reverse_field_name_mappings) => %{String.t() => atom()},
-          optional(:argument_name_mappings) => %{atom() => %{atom() => String.t()}},
-          optional(:reverse_argument_name_mappings) => %{atom() => %{String.t() => atom()}},
-          optional(:formatted_field_names) => %{{atom(), atom()} => String.t()},
-          optional(:type_name) => String.t() | nil,
-          optional(:authorize_bulk_strategy) => :error | :filter
-        }
+  @type resource_custom :: %{optional(:type_name) => String.t() | nil}
 
   @typedoc """
   The decoration map persisted under `custom.ash_typescript` on a
-  `%Manifest.Type{}` for NewTypes/TypedStructs that export
-  `typescript_field_names/0`.
+  `%Manifest.Type{}`: the `type_name` of NewTypes/TypedStructs that export
+  `typescript_field_names/0` or `typescript_type/0`, and the
+  `type_alias_names` of an aliased map-like type.
   """
   @type type_custom :: %{
-          optional(:field_name_mappings) => %{atom() => String.t()},
-          optional(:reverse_field_name_mappings) => %{String.t() => atom()},
-          optional(:type_name) => String.t() | nil
-        }
-
-  @typedoc """
-  The decoration map persisted under `custom.ash_typescript` on the
-  `%Manifest.Action{}` carried by an RPC/typed-query entrypoint (and thus present
-  in `action_lookup`). Only actions exposed as entrypoints are decorated — those
-  are the only ones the runtime pipeline ever looks up.
-  """
-  @type action_custom :: %{
-          optional(:return_classification) => {:ok, atom(), term()} | {:error, atom()},
-          optional(:input_expected_keys) => %{atom() => %{String.t() => atom()}},
-          optional(:input_field_types) => %{atom() => Ash.Info.Manifest.Type.t()}
+          optional(:type_name) => String.t() | nil,
+          optional(:type_alias_names) => AshTypescript.CustomTypes.names()
         }
 
   @typedoc """
@@ -63,13 +51,7 @@ defmodule AshTypescript.Manifest.Custom do
           optional(:rpc_action) => term(),
           optional(:typed_query) => term(),
           optional(:domain) => atom(),
-          optional(:resource_config) => term(),
-          optional(:metadata_field_mappings) => %{atom() => String.t()},
-          optional(:reverse_metadata_field_mappings) => %{String.t() => atom()},
-          optional(:exposed_metadata_fields) => [atom()],
-          optional(:load_restrictions) => {:allow, list()} | {:deny, list()} | :none,
-          optional(:filtering_enabled?) => boolean(),
-          optional(:sorting_enabled?) => boolean()
+          optional(:typed_query_entrypoint) => AshRpc.Entrypoint.t() | nil
         }
 
   # ─────────────────────────────────────────────────────────────────
@@ -85,17 +67,15 @@ defmodule AshTypescript.Manifest.Custom do
   when the module is not in the manifest.
 
   Accepts an optional manifest module so callers operating on a scoped
-  manifest (e.g. verifiers running against inline domains via
-  `AshTypescript.Manifest.verify_for_domains/1`) resolve against that
-  manifest instead of the globally configured one. `nil` uses the
-  configured manifest.
+  manifest (e.g. verifiers running against an inline manifest module over
+  other domains) resolve against that
+  manifest instead of the globally configured one. `nil` uses
+  `AshTypescript.manifest/0`, `AshTypescript.with_manifest/2` override included.
   """
   @spec resolve_resource(atom() | term(), module() | nil) :: Manifest.Resource.t() | nil
   def resolve_resource(module, manifest \\ nil)
 
   def resolve_resource(module, manifest) when is_atom(module) and not is_nil(module) do
-    manifest = manifest || AshTypescript.manifest_module()
-
     case Ash.Info.Manifest.get_resource(AshTypescript.resource_lookup(manifest), module) do
       %Manifest.Resource{} = resource ->
         resource
@@ -111,22 +91,6 @@ defmodule AshTypescript.Manifest.Custom do
   def resolve_resource(_, _), do: nil
 
   @doc """
-  Returns the `:ash_typescript` decoration map for any struct that carries a
-  `custom` field, or `nil` if no decoration is present.
-  """
-  @spec ash_typescript(struct() | nil) :: map() | nil
-  def ash_typescript(%{custom: %{ash_typescript: data}}), do: data
-  def ash_typescript(_), do: nil
-
-  @doc """
-  Returns `true` if the resource struct was decorated by ash_typescript
-  (i.e., the underlying module has the `AshTypescript.Resource` extension).
-  """
-  @spec typescript_resource?(Manifest.Resource.t() | nil) :: boolean()
-  def typescript_resource?(%Manifest.Resource{custom: %{ash_typescript: _}}), do: true
-  def typescript_resource?(_), do: false
-
-  @doc """
   Returns the precomputed TypeScript type name for a decorated resource or
   type struct, or `nil` when undecorated / not applicable.
   """
@@ -135,135 +99,20 @@ defmodule AshTypescript.Manifest.Custom do
   def type_name(%Manifest.Type{custom: %{ash_typescript: %{type_name: name}}}), do: name
   def type_name(_), do: nil
 
-  # ─────────────────────────────────────────────────────────────────
-  # Resource accessors
-  # ─────────────────────────────────────────────────────────────────
-
   @doc """
-  Returns the forward `field_name_mappings` map (`atom => client_string`) for
-  a decorated resource, or an empty map.
+  Returns the names codegen gives an aliased map-like type's definition (a
+  declared custom type, `AshRpc.Manifest.Custom.custom_type?/1`, or a
+  field-bearing NewType that opts into an alias), from
+  `custom.ash_typescript.type_alias_names`: a map
+  `%{typescript: alias, zod: :derive | nil, valibot: :derive | nil}`, where
+  `:derive` means a named schema (the alias followed by the configured suffix)
+  and `nil` the entry's own schema, used at every use. `nil` for any other type.
   """
-  @spec field_name_mappings(Manifest.Resource.t() | nil) :: %{atom() => String.t()}
-  def field_name_mappings(%Manifest.Resource{
-        custom: %{ash_typescript: %{field_name_mappings: m}}
-      }),
-      do: m
+  @spec type_alias_names(Manifest.Type.t() | nil) :: AshTypescript.CustomTypes.names() | nil
+  def type_alias_names(%Manifest.Type{custom: %{ash_typescript: %{type_alias_names: names}}}),
+    do: names
 
-  def field_name_mappings(_), do: %{}
-
-  @doc """
-  Returns the reverse mapping (`client_string => atom`) for a decorated resource.
-  """
-  @spec reverse_field_name_mappings(Manifest.Resource.t() | nil) :: %{String.t() => atom()}
-  def reverse_field_name_mappings(%Manifest.Resource{
-        custom: %{ash_typescript: %{reverse_field_name_mappings: m}}
-      }),
-      do: m
-
-  def reverse_field_name_mappings(_), do: %{}
-
-  @doc """
-  Looks up the mapped client name for an internal field atom, or returns `nil`
-  if there is no mapping.
-  """
-  @spec mapped_field_name(Manifest.Resource.t() | nil, atom()) :: String.t() | nil
-  def mapped_field_name(resource, field) when is_atom(field) do
-    resource |> field_name_mappings() |> Map.get(field)
-  end
-
-  @doc """
-  Looks up the original Elixir atom for a client-side field name. Returns `nil`
-  if no mapping is registered.
-
-  Accepts atom or string for `client_name` (atom is converted via `Atom.to_string/1`).
-  """
-  @spec original_field_name(Manifest.Resource.t() | nil, String.t() | atom()) :: atom() | nil
-  def original_field_name(resource, client_name) when is_binary(client_name) do
-    resource |> reverse_field_name_mappings() |> Map.get(client_name)
-  end
-
-  def original_field_name(resource, client_name) when is_atom(client_name) do
-    original_field_name(resource, Atom.to_string(client_name))
-  end
-
-  @doc """
-  Returns the pre-formatted client name for a field under a built-in formatter,
-  or `nil` if the resource isn't decorated, the field isn't tracked, or the
-  formatter isn't one of `:camel_case` / `:snake_case` / `:pascal_case`.
-  """
-  @spec formatted_field_name(Manifest.Resource.t() | nil, atom(), atom()) :: String.t() | nil
-  def formatted_field_name(
-        %Manifest.Resource{custom: %{ash_typescript: %{formatted_field_names: m}}},
-        field,
-        formatter
-      )
-      when is_atom(field) and is_atom(formatter) do
-    Map.get(m, {field, formatter})
-  end
-
-  def formatted_field_name(_, _, _), do: nil
-
-  @doc """
-  Returns the precomputed bulk-authorization strategy (`:error` or `:filter`)
-  for a decorated resource, or `nil` when the resource isn't decorated (caller
-  should fall back to a live `Ash.DataLayer.data_layer_can?/2` check).
-  """
-  @spec authorize_bulk_strategy(Manifest.Resource.t() | nil) :: :error | :filter | nil
-  def authorize_bulk_strategy(%Manifest.Resource{
-        custom: %{ash_typescript: %{authorize_bulk_strategy: strategy}}
-      }),
-      do: strategy
-
-  def authorize_bulk_strategy(_), do: nil
-
-  @doc """
-  Returns the argument-name mapping (`%{arg_atom => client_string}`) for a
-  particular action on the resource, or an empty map.
-  """
-  @spec argument_name_mappings_for_action(Manifest.Resource.t() | nil, atom()) ::
-          %{atom() => String.t()}
-  def argument_name_mappings_for_action(
-        %Manifest.Resource{custom: %{ash_typescript: %{argument_name_mappings: m}}},
-        action_name
-      )
-      when is_atom(action_name) do
-    Map.get(m, action_name, %{})
-  end
-
-  def argument_name_mappings_for_action(_, _), do: %{}
-
-  @doc """
-  Looks up the mapped client name for an action argument atom. Returns `nil`
-  if no mapping is registered.
-  """
-  @spec mapped_argument_name(Manifest.Resource.t() | nil, atom(), atom()) :: String.t() | nil
-  def mapped_argument_name(resource, action_name, argument)
-      when is_atom(action_name) and is_atom(argument) do
-    resource |> argument_name_mappings_for_action(action_name) |> Map.get(argument)
-  end
-
-  @doc """
-  Looks up the original Elixir argument atom for a client-side argument name.
-  Returns `nil` if no mapping is registered.
-
-  Accepts atom or string for `client_name`.
-  """
-  @spec original_argument_name(Manifest.Resource.t() | nil, atom(), String.t() | atom()) ::
-          atom() | nil
-  def original_argument_name(
-        %Manifest.Resource{custom: %{ash_typescript: %{reverse_argument_name_mappings: m}}},
-        action_name,
-        client_name
-      )
-      when is_atom(action_name) and is_binary(client_name) do
-    m |> Map.get(action_name, %{}) |> Map.get(client_name)
-  end
-
-  def original_argument_name(resource, action_name, client_name) when is_atom(client_name) do
-    original_argument_name(resource, action_name, Atom.to_string(client_name))
-  end
-
-  def original_argument_name(_, _, _), do: nil
+  def type_alias_names(_), do: nil
 
   # ─────────────────────────────────────────────────────────────────
   # Relationship accessors
@@ -276,25 +125,7 @@ defmodule AshTypescript.Manifest.Custom do
   """
   @spec relationship_pagination(Manifest.Relationship.t() | nil) ::
           :offset | :keyset | :mixed | :none
-  def relationship_pagination(%Manifest.Relationship{
-        custom: %{ash_typescript: %{pagination: p}}
-      }),
-      do: p
-
-  def relationship_pagination(_), do: :none
-
-  @doc """
-  Returns the effective read action name for a decorated many-cardinality
-  relationship (the relationship's configured `read_action`, falling back to
-  the destination's primary read action). `nil` when undecorated.
-  """
-  @spec relationship_read_action(Manifest.Relationship.t() | nil) :: atom() | nil
-  def relationship_read_action(%Manifest.Relationship{
-        custom: %{ash_typescript: %{read_action: a}}
-      }),
-      do: a
-
-  def relationship_read_action(_), do: nil
+  def relationship_pagination(rel), do: AshRpc.Manifest.Custom.relationship_pagination(rel)
 
   # ─────────────────────────────────────────────────────────────────
   # Action accessors (entrypoint-exposed actions in action_lookup)
@@ -307,87 +138,8 @@ defmodule AshTypescript.Manifest.Custom do
   """
   @spec action_return_classification(Manifest.Action.t() | nil) ::
           {:ok, atom(), term()} | {:error, atom()} | nil
-  def action_return_classification(%Manifest.Action{
-        custom: %{ash_typescript: %{return_classification: classification}}
-      }),
-      do: classification
-
-  def action_return_classification(_), do: nil
-
-  @doc """
-  Returns the precomputed `%{client_name => internal_atom}` input map for a
-  decorated action under `formatter` (one of the built-in formatters), or `nil`
-  when the action isn't decorated or `formatter` isn't a precomputed built-in
-  (caller should compute live).
-  """
-  @spec action_input_expected_keys(Manifest.Action.t() | nil, atom() | tuple()) ::
-          %{String.t() => atom()} | nil
-  def action_input_expected_keys(
-        %Manifest.Action{custom: %{ash_typescript: %{input_expected_keys: by_formatter}}},
-        formatter
-      )
-      when is_map(by_formatter) do
-    Map.get(by_formatter, formatter)
-  end
-
-  def action_input_expected_keys(_, _), do: nil
-
-  @doc """
-  Returns the precomputed `%{internal_atom => %Manifest.Type{}}` input field-type
-  map for a decorated action, or `nil` when the action isn't decorated.
-  """
-  @spec action_input_field_types(Manifest.Action.t() | nil) ::
-          %{atom() => Ash.Info.Manifest.Type.t()} | nil
-  def action_input_field_types(%Manifest.Action{
-        custom: %{ash_typescript: %{input_field_types: types}}
-      }),
-      do: types
-
-  def action_input_field_types(_), do: nil
-
-  # ─────────────────────────────────────────────────────────────────
-  # Type accessors (NewTypes / TypedStructs)
-  # ─────────────────────────────────────────────────────────────────
-
-  @doc """
-  Returns the forward `field_name_mappings` map for a decorated type.
-  """
-  @spec type_field_name_mappings(Manifest.Type.t() | nil) :: %{atom() => String.t()}
-  def type_field_name_mappings(%Manifest.Type{
-        custom: %{ash_typescript: %{field_name_mappings: m}}
-      }),
-      do: m
-
-  def type_field_name_mappings(_), do: %{}
-
-  @doc """
-  Returns the reverse mapping (`client_string => atom`) for a decorated type.
-  """
-  @spec reverse_type_field_name_mappings(Manifest.Type.t() | nil) :: %{String.t() => atom()}
-  def reverse_type_field_name_mappings(%Manifest.Type{
-        custom: %{ash_typescript: %{reverse_field_name_mappings: m}}
-      }),
-      do: m
-
-  def reverse_type_field_name_mappings(_), do: %{}
-
-  @doc """
-  Returns `{forward, reverse}` field-name maps for a decorated type, or `nil`
-  when the type carries no ash_typescript decoration.
-
-  Unlike `type_field_name_mappings/1` (which returns `%{}` for both the
-  decorated-but-empty and undecorated cases), this distinguishes "not decorated"
-  as `nil` so callers can fall back to resolving the decorated type from the type
-  lookup or to live reflection.
-  """
-  @spec type_field_name_mappings_pair(Manifest.Type.t() | nil) ::
-          {%{atom() => String.t()}, %{String.t() => atom()}} | nil
-  def type_field_name_mappings_pair(%Manifest.Type{
-        custom: %{ash_typescript: %{field_name_mappings: fwd, reverse_field_name_mappings: rev}}
-      }),
-      do: {fwd, rev}
-
-  def type_field_name_mappings_pair(_), do: nil
+  def action_return_classification(action),
+    do: AshRpc.Manifest.Custom.action_return_classification(action)
 
   # ─────────────────────────────────────────────────────────────────
   # Entrypoint accessors
@@ -415,70 +167,136 @@ defmodule AshTypescript.Manifest.Custom do
   def entrypoint_domain(%Manifest.Entrypoint{custom: %{ash_typescript: %{domain: d}}}), do: d
   def entrypoint_domain(_), do: nil
 
-  @doc "Returns the resource_config DSL struct for this entrypoint, or `nil`."
-  @spec resource_config(Manifest.Entrypoint.t() | nil) :: term() | nil
-  def resource_config(%Manifest.Entrypoint{custom: %{ash_typescript: %{resource_config: rc}}}),
-    do: rc
+  @doc "Typed-query entrypoint (`%AshRpc.Entrypoint{preset_fields: …}`) by name, or `nil`."
+  @spec typed_query_entrypoint(Manifest.t(), String.t() | atom()) :: AshRpc.Entrypoint.t() | nil
+  def typed_query_entrypoint(%Ash.Info.Manifest{} = manifest, name) do
+    name = to_string(name)
 
-  def resource_config(_), do: nil
+    Enum.find_value(manifest.entrypoints, fn
+      %Manifest.Entrypoint{
+        custom: %{ash_typescript: %{typed_query_entrypoint: %AshRpc.Entrypoint{name: ^name} = e}}
+      } ->
+        e
+
+      _ ->
+        nil
+    end)
+  end
+
+  # ─────────────────────────────────────────────────────────────────
+  # Typed controller routes and typed channel publications
+  # (manifest-level custom.ash_typescript)
+  # ─────────────────────────────────────────────────────────────────
+
+  @doc "The `%Route{}` for `{source_module, name}`, or `nil`. `nil` source reads the configured manifest."
+  @spec route(module() | Manifest.t() | nil, module(), atom()) :: Route.t() | nil
+  def route(source, source_module, name),
+    do: source |> typed_data(:routes) |> Map.get({source_module, name})
+
+  @doc "Every stored route, sorted by `{source_module, name}`."
+  @spec routes(module() | Manifest.t() | nil) :: [Route.t()]
+  def routes(source \\ nil),
+    do:
+      source
+      |> typed_data(:routes)
+      |> Map.values()
+      |> Enum.sort_by(&{&1.source_module, &1.name})
+
+  @doc "The `%Publication{}` for `{channel_module, resource, event}`, or `nil`."
+  @spec publication(module() | Manifest.t() | nil, module(), module(), String.t()) ::
+          Publication.t() | nil
+  def publication(source, channel_module, resource, event),
+    do: source |> typed_data(:publications) |> Map.get({channel_module, resource, event})
+
+  @doc "Every stored publication, sorted by `{channel_module, resource, event}`."
+  @spec publications(module() | Manifest.t() | nil) :: [Publication.t()]
+  def publications(source \\ nil),
+    do:
+      source
+      |> typed_data(:publications)
+      |> Map.values()
+      |> Enum.sort_by(&{&1.channel_module, &1.resource, &1.event})
 
   @doc """
-  Returns the metadata field-name mapping (`atom => client_string`) for the
-  entrypoint's RPC action, or an empty map.
+  The manifest module's `typed_channels:` list, sorted: every listed channel,
+  including one none of whose publications was stored. `nil` source reads the
+  configured manifest.
   """
-  @spec metadata_field_mappings(Manifest.Entrypoint.t() | nil) :: %{atom() => String.t()}
-  def metadata_field_mappings(%Manifest.Entrypoint{
-        custom: %{ash_typescript: %{metadata_field_mappings: m}}
-      }),
-      do: m
-
-  def metadata_field_mappings(_), do: %{}
+  @spec typed_channels(module() | Manifest.t() | nil) :: [module()]
+  def typed_channels(source \\ nil) do
+    case typed_data(source, :typed_channels) do
+      channels when is_list(channels) -> channels
+      _ -> []
+    end
+  end
 
   @doc """
-  Returns the reverse metadata mapping (`client_string => atom`), or empty.
+  The domains the manifest was built from: the manifest module's `domains:`,
+  else `Ash.Info.domains(otp_app)` when it compiled. Codegen and the
+  manifest verifiers read domains from here only. `nil` source reads the
+  configured manifest.
   """
-  @spec reverse_metadata_field_mappings(Manifest.Entrypoint.t() | nil) :: %{String.t() => atom()}
-  def reverse_metadata_field_mappings(%Manifest.Entrypoint{
-        custom: %{ash_typescript: %{reverse_metadata_field_mappings: m}}
-      }),
-      do: m
+  @spec domains(module() | Manifest.t() | nil) :: [module()]
+  def domains(source \\ nil) do
+    case typed_data(source, :domains) do
+      domains when is_list(domains) -> domains
+      _ -> []
+    end
+  end
 
-  def reverse_metadata_field_mappings(_), do: %{}
+  # ─────────────────────────────────────────────────────────────────
+  # Custom type declarations (manifest-level custom.ash_typescript)
+  # ─────────────────────────────────────────────────────────────────
 
-  @doc "Returns the precomputed exposed metadata field atoms for an entrypoint, or `[]`."
-  @spec exposed_metadata_fields(Manifest.Entrypoint.t() | nil) :: [atom()]
-  def exposed_metadata_fields(%Manifest.Entrypoint{
-        custom: %{ash_typescript: %{exposed_metadata_fields: fields}}
-      }),
-      do: fields
+  @doc """
+  The manifest module's `custom_types` entry for `module`
+  (`AshTypescript.CustomTypes.Scalar` or `MapType`), or `nil`. `nil` source
+  reads the configured manifest (`with_manifest/2` override included).
+  """
+  @spec declared_custom_type(module() | Manifest.t() | nil, module()) ::
+          AshTypescript.CustomTypes.Scalar.t() | AshTypescript.CustomTypes.MapType.t() | nil
+  def declared_custom_type(source, module), do: custom_type(source, :declared, module)
 
-  def exposed_metadata_fields(_), do: []
+  @doc """
+  The built-in entry for `module` (`AshTypescript.CustomTypes.Builtin`), or
+  `nil`. A declared entry for the same module replaces it.
+  """
+  @spec builtin_custom_type(module() | Manifest.t() | nil, module()) ::
+          AshTypescript.CustomTypes.Scalar.t() | AshTypescript.CustomTypes.MapType.t() | nil
+  def builtin_custom_type(source, module), do: custom_type(source, :builtin, module)
 
-  @doc "Returns the load restriction tag for an entrypoint. Defaults to `:none`."
-  @spec load_restrictions(Manifest.Entrypoint.t() | nil) ::
-          {:allow, list()} | {:deny, list()} | :none
-  def load_restrictions(%Manifest.Entrypoint{
-        custom: %{ash_typescript: %{load_restrictions: lr}}
-      }),
-      do: lr
+  @doc """
+  The entry that applies to `module`: its manifest `custom_types` entry, else
+  its built-in one, else `nil`.
+  """
+  @spec custom_type_entry(module() | Manifest.t() | nil, module()) ::
+          AshTypescript.CustomTypes.Scalar.t() | AshTypescript.CustomTypes.MapType.t() | nil
+  def custom_type_entry(source, module),
+    do: declared_custom_type(source, module) || builtin_custom_type(source, module)
 
-  def load_restrictions(_), do: :none
+  @doc """
+  The persisted `custom_types`, `%{declared: %{module => entry}, builtin:
+  %{module => entry}}`: the manifest's entries and the built-ins (each entry an
+  `AshTypescript.CustomTypes.Scalar` or `AshTypescript.CustomTypes.MapType`). Without decoration, no
+  declarations and the built-ins. `nil` source reads the configured manifest
+  (`with_manifest/2` override included).
+  """
+  @spec custom_types(module() | Manifest.t() | nil) :: AshTypescript.CustomTypes.custom_types()
+  def custom_types(source \\ nil) do
+    case typed_data(source, :custom_types) do
+      empty when map_size(empty) == 0 -> AshTypescript.CustomTypes.builtin_only()
+      custom_types -> custom_types
+    end
+  end
 
-  @doc "Whether client filtering is enabled for this entrypoint. Defaults to `true`."
-  @spec filtering_enabled?(Manifest.Entrypoint.t() | nil) :: boolean()
-  def filtering_enabled?(%Manifest.Entrypoint{
-        custom: %{ash_typescript: %{filtering_enabled?: v}}
-      }),
-      do: v
+  defp custom_type(source, kind, module) do
+    source |> typed_data(:custom_types) |> Map.get(kind, %{}) |> Map.get(module)
+  end
 
-  def filtering_enabled?(_), do: true
-
-  @doc "Whether client sorting is enabled for this entrypoint. Defaults to `true`."
-  @spec sorting_enabled?(Manifest.Entrypoint.t() | nil) :: boolean()
-  def sorting_enabled?(%Manifest.Entrypoint{
-        custom: %{ash_typescript: %{sorting_enabled?: v}}
-      }),
-      do: v
-
-  def sorting_enabled?(_), do: true
+  defp typed_data(source, key) do
+    case AshTypescript.manifest(source) do
+      %Manifest{custom: %{ash_typescript: data}} when is_map(data) -> Map.get(data, key, %{})
+      _ -> %{}
+    end
+  end
 end

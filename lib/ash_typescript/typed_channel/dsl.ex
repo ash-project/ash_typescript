@@ -9,7 +9,8 @@ defmodule AshTypescript.TypedChannel.Dsl do
   Declares which Ash PubSub publications a channel intercepts. For each declared
   event, AshTypescript reads the publication's `returns` type and generates a
   typed TypeScript payload type. An event map and typed subscription helper are
-  also generated for the channel.
+  also generated for the channel. List the module in the manifest module's
+  `typed_channels:` option (see `AshTypescript.TypedChannel`).
 
   The module must also be a Phoenix channel (`use Phoenix.Channel`) — the
   declared events are automatically intercepted so their payloads can be
@@ -18,9 +19,10 @@ defmodule AshTypescript.TypedChannel.Dsl do
   emitted when `use Phoenix.Channel` is missing.
 
   The recommended way to get typed payloads is to use `transform :some_calc` on
-  publications, pointing to a resource calculation with `:auto` typing. Ash
-  auto-derives the `returns` type from the calculation expression. You can also
-  use explicit `returns:` with an anonymous function transform.
+  publications, pointing to a resource calculation with `:auto` typing over a map
+  expression. Ash auto-derives the `returns` type from the calculation expression.
+  You can also use explicit `returns:` with an anonymous function transform. Every
+  declared publication needs a typed-map `returns`.
 
   ## Usage
 
@@ -29,11 +31,13 @@ defmodule AshTypescript.TypedChannel.Dsl do
         use AshTypescript.TypedChannel
 
         @impl true
-        def join("org_admin:" <> org_id, _payload, socket) do
+        def join("org_admin:" <> _org_id, _payload, socket) do
           {:ok, socket}
         end
 
         typed_channel do
+          topic "org_admin:*"
+
           resource MyApp.Post do
             publish :post_created
             publish :post_updated
@@ -63,11 +67,12 @@ defmodule AshTypescript.TypedChannel.Dsl do
     Declare a PubSub event to intercept on this channel.
 
     The event name must match the `event` option (or action name fallback) of
-    a publication on the resource. The publication must have a `returns` type
-    for TypeScript type generation — either auto-derived via `transform :calc`
-    or explicitly set via `returns:`. A known `returns` type must be map-like
-    (a map, struct, resource, union, ...), since Phoenix only pushes map
-    payloads; a scalar, enum or array payload is refused at compile time.
+    a publication on the resource. The publication must have a `returns` type,
+    either auto-derived via `transform :calc` or explicitly set via `returns:`,
+    and it must be a typed map: `:map`, `:struct`, `:keyword` or `:tuple` with
+    `fields` (or a NewType of one), since Phoenix only pushes JSON objects.
+    Resources, embedded resources, unions and recursive types are rejected at
+    any depth. These rules are checked when the manifest module compiles.
     """,
     args: [:event],
     schema: [

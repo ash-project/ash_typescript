@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "lib": ["DOM", "es2022"],
+    "module": "es2022",
+    "target": "es2022",
+    "strict": true,
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "noEmit": true,
+    "noErrorTruncation": true
+  },
+  "include": ["probes.ts"]
+}

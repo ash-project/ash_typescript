@@ -11,11 +11,20 @@ export interface ActionChannelHookContext {
   trackPerformance?: boolean;
   startTime?: number;
   correlationId?: string;
+  // Set by tests: the hook replaces the handlers with ones that record the
+  // response type here before calling the caller's handler.
+  hookHandled?: Array<"ok" | "error" | "timeout">;
+  // Set by tests: beforeChannelPush throws, so the channel function's
+  // promise must reject with this error.
+  throwInBeforePush?: boolean;
 }
 
 export interface ValidationChannelHookContext {
   formId?: string;
   validationLevel?: "strict" | "normal";
+  // Set by tests: beforeValidationChannelPush throws, so the validation
+  // channel function's promise must reject with this error.
+  throwInBeforePush?: boolean;
 }
 
 export async function beforeChannelPush(
@@ -23,6 +32,10 @@ export async function beforeChannelPush(
   config: ActionChannelConfig,
 ): Promise<ActionChannelConfig> {
   const ctx = config.hookCtx;
+
+  if (ctx?.throwInBeforePush) {
+    throw new Error("beforeChannelPush failed");
+  }
 
   if (ctx?.trackPerformance) {
     ctx.startTime = Date.now();
@@ -32,11 +45,27 @@ export async function beforeChannelPush(
     correlationId: ctx?.correlationId,
   });
 
-  // Can modify config (e.g., set default timeout)
+  // The returned config sets the push timeout and handlers
   const modifiedConfig: ActionChannelConfig = {
     ...config,
     timeout: config.timeout ?? 10000, // Default 10s timeout
   };
+
+  const handled = ctx?.hookHandled;
+  if (handled) {
+    modifiedConfig.resultHandler = (result: any) => {
+      handled.push("ok");
+      config.resultHandler(result);
+    };
+    modifiedConfig.errorHandler = (error: any) => {
+      handled.push("error");
+      config.errorHandler?.(error);
+    };
+    modifiedConfig.timeoutHandler = () => {
+      handled.push("timeout");
+      config.timeoutHandler?.();
+    };
+  }
 
   return modifiedConfig;
 }
@@ -75,6 +104,10 @@ export async function beforeValidationChannelPush(
   config: ValidationChannelConfig,
 ): Promise<ValidationChannelConfig> {
   const ctx = config.hookCtx;
+
+  if (ctx?.throwInBeforePush) {
+    throw new Error("beforeValidationChannelPush failed");
+  }
 
   console.log(`[Validation Channel beforePush] ${actionName}`, {
     formId: ctx?.formId,

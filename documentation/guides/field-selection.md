@@ -25,12 +25,12 @@ import { getTodo } from './ash_rpc';
 
 const todo = await getTodo({
   fields: ["id", "title", "completed", "priority"],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
   // TypeScript knows exact shape:
-  // { id: string, title: string, completed: boolean, priority: string }
+  // { id: string, title: string, completed: boolean | null, priority: string | null }
   console.log(todo.data.title);
 }
 ```
@@ -50,12 +50,12 @@ const todo = await getTodo({
     "title",
     { user: ["name", "email", "avatarUrl"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
   console.log("Todo:", todo.data.title);
-  console.log("Created by:", todo.data.user.name);
+  console.log("Created by:", todo.data.user?.name); // a belongs_to is nullable unless allow_nil? false
 }
 ```
 
@@ -72,7 +72,7 @@ const todo = await getTodo({
       tags: ["name", "color"]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -98,9 +98,50 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
+
+### Relationship Query Options
+
+A `has_many` or `many_to_many` relationship can take an object instead of a field list, to paginate, filter, sort or slice the related records. This works on any action that returns the resource:
+
+```typescript
+const todo = await getTodo({
+  fields: [
+    "id",
+    {
+      comments: {
+        page: { limit: 20, offset: 0, count: true },
+        filter: { rating: { greaterThan: 2 } },
+        sort: "-rating",
+        fields: ["id", "content", "rating"]
+      }
+    }
+  ],
+  getBy: { id: "todo-123" }
+});
+
+if (todo.success && todo.data) {
+  const page = todo.data.comments; // a page, same shape as top-level pagination
+  page.results; // Array<{ id, content, rating }>
+  page.hasMore; // boolean
+  page.count;   // number | null | undefined
+}
+```
+
+| Key | Type | Available when |
+|-----|------|----------------|
+| `fields` | the relationship's field selection | always (required) |
+| `filter` | the destination's filter type | the relationship is `filterable?` and the RPC action doesn't set `enable_filter?: false` |
+| `sort` | a sort string or an array of them | the relationship is `sortable?` and the RPC action doesn't set `enable_sort?: false` |
+| `page` | `{ limit, offset, count }` or `{ limit, after, before, count }` | the relationship's read action has pagination |
+| `limit` / `offset` | numbers | always |
+
+- The generated types only offer a key where it's available; anywhere else it is a TypeScript error.
+- `page` and bare `limit`/`offset` are mutually exclusive: pick one.
+- With `page`, the relationship's value becomes a page object (offset or keyset, the same shapes as [top-level pagination](querying-data.md#pagination)). Without `page`, `limit`, `offset`, `filter` and `sort` keep the plain array.
+- Envelopes nest to any depth and respect `allowed_loads`/`denied_loads`.
 
 ## Calculations
 
@@ -116,29 +157,29 @@ const todo = await getTodo({
     "completionPercentage",  // Calculated field
     "timeRemaining"          // Calculated field
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
 ### Calculations Returning Complex Types
 
-For calculations returning complex types (unions, embedded resources) without arguments, use nested syntax:
+For calculations returning complex types (unions, embedded resources) without arguments, use nested syntax. In a union, members that are resources or typed maps must be selected with nested syntax; only primitive members can be listed as strings. A union member's calculations and relationships are loaded too:
 
 ```typescript
 const todo = await getTodo({
   fields: [
     "id",
     {
-      relatedItem: ["article", { article: ["id", "title"] }]
+      relatedItem: [{ article: ["id", "title"] }]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
 ### Calculations with Arguments
 
-Pass arguments to calculation fields:
+Pass arguments to calculation fields. A calculation that returns a resource, typed map or union takes `args` and `fields`:
 
 ```typescript
 const todo = await getTodo({
@@ -151,7 +192,19 @@ const todo = await getTodo({
       }
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
+});
+```
+
+A calculation with arguments that returns a scalar takes only `args`; giving it `fields` is an `invalid_field_selection` error:
+
+```typescript
+const todo = await getTodo({
+  fields: [
+    "id",
+    { filteredData: { args: { afterDate: "2024-01-01" } } }
+  ],
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -165,7 +218,7 @@ const todo = await getTodo({
     "id",
     { settings: ["theme", "notifications", "timezone"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -177,11 +230,11 @@ const todo = await getTodo({
     "id",
     { attachments: ["filename", "size", "url"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
-  todo.data.attachments.forEach(attachment => {
+  todo.data.attachments?.forEach(attachment => {
     console.log(`${attachment.filename} (${attachment.size} bytes)`);
   });
 }
@@ -198,11 +251,32 @@ const todo = await getTodo({
     // metadataReport is a typed map: { total: :integer, rows: array of embedded resources }
     { metadataReport: ["total", { rows: ["category", "priorityScore"] }] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
 Selecting a composite member as a plain string (`{ metadataReport: ["total", "rows"] }`) is a TypeScript compile error — members holding resources need explicit field selection, exactly like embedded resources elsewhere.
+
+Select only attributes under a typed map's or struct's fields. Ash can't load
+through a map, so a calculation selected there (`{ rows: ["displayCategory"] }`)
+is an `invalid_field_selection` error naming the field (`metadataReport.rows`,
+`vars.fieldType` `"typed value"`), wherever the typed value sits: a
+calculation's, an attribute's or a generic action's. The same holds for an
+aggregate's value (`vars.fieldType` `"aggregate"`). The generated types still accept these
+selections under typed-map fields and union-valued aggregates, so the error
+only shows at runtime.
+
+### Custom Types With Declared Fields
+
+A custom type whose values are maps or structs (for example `AshMoney.Types.Money`, or a `storage_type :map` type with `typescript_fields/0`) is selected like a typed map:
+
+```typescript
+const tasks = await listTasks({
+  fields: ["id", { price: ["currency", "amount"] }],
+});
+```
+
+Selecting it bare (`"price"`) is a TypeScript compile error. See [Custom Types](../advanced/custom-types.md#selecting-fields).
 
 ## Union Types
 
@@ -223,7 +297,7 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -267,7 +341,7 @@ async function fetchTodoDetail(id: string) {
         tags: ["name", "color"]
       }
     ],
-    input: { id }
+    getBy: { id }
   });
 }
 ```
@@ -302,17 +376,21 @@ const todos = await listTodos({ fields: TodoFields.withUser });
 
 ### Conditional Field Selection
 
+Give every array `satisfies ListTodosFields`, the shared base included. A plain `const baseFields = ["id", "title"]` widens to `string[]`, which the RPC functions don't accept as `fields`:
+
 ```typescript
+import { type ListTodosFields } from './ash_rpc';
+
 type ViewMode = "list" | "grid" | "detail";
 
 function getTodoFields(mode: ViewMode) {
-  const baseFields = ["id", "title", "completed"];
+  const baseFields = ["id", "title", "completed"] satisfies ListTodosFields;
 
   switch (mode) {
     case "list":
-      return [...baseFields, { user: ["name"] }];
+      return [...baseFields, { user: ["name"] }] satisfies ListTodosFields;
     case "grid":
-      return [...baseFields, "priority", { tags: ["color"] }];
+      return [...baseFields, "priority", { tags: ["color"] }] satisfies ListTodosFields;
     case "detail":
       return [
         ...baseFields,
@@ -321,10 +399,12 @@ function getTodoFields(mode: ViewMode) {
           user: ["name", "email"],
           comments: ["id", "text", { author: ["name"] }]
         }
-      ];
+      ] satisfies ListTodosFields;
   }
 }
 ```
+
+Annotating the return type as `ListTodosFields` instead also compiles, but the result type then no longer follows the selected fields.
 
 ## Next Steps
 

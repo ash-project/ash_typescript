@@ -11,9 +11,27 @@ TypeScript has stricter identifier rules than Elixir. AshTypescript provides bui
 
 ## Invalid Name Patterns
 
-AshTypescript detects and requires mapping for these patterns:
-- **Underscores before digits**: `field_1`, `address_line_2`, `item__3`
-- **Question marks**: `is_active?`, `enabled?`
+Every client name must be a TypeScript identifier (`[A-Za-z_$][A-Za-z0-9_$]*`).
+AshTypescript requires a mapping for names whose formatted client name breaks that,
+or doesn't map back to one Elixir name:
+- **Question marks**: `is_active?`, `enabled?` (`isActive?` isn't an identifier)
+- **Underscores before digits**: `field_1`, `address_line_2`, `item__3` (`field1`
+  could come from `field1` or from `field_1`)
+
+Names with other characters an identifier can't hold (`:"due-at"`, `:"1st"`) are
+rejected too. Map a resource field like that with `field_names` (`"due-at": "dueAt"`),
+or rename it:
+
+```
+- field :"due-at" → "due-at" (formatted), not an identifier: add it to field_names in the resource's typescript block, e.g. "due-at": "dueAt"
+```
+
+A field whose name is already usable (`:title`) can't be mapped: `field_names` only
+takes names with a `?`, an underscore before a digit, or a character an identifier
+can't hold.
+
+A name you map is used as written, so it only has to be an identifier:
+`field_names line_1: "line_1"` is accepted.
 
 ## Resource Field Mapping
 
@@ -49,7 +67,7 @@ end
 
 ```typescript
 // Input (create/update)
-const user = await createUser({
+const result = await createUser({
   input: {
     name: "John",
     addressLine1: "123 Main St",    // Mapped from address_line_1
@@ -90,6 +108,12 @@ actions do
 end
 ```
 
+Each key must be a declared argument of the action. An entry wins over the client name of a
+field the argument shares a name with. An attribute the action accepts is a field, so it takes its
+client name from `field_names`; an `argument_names` entry for it is rejected, as is one
+for an input or action that doesn't exist (a compile warning when the resource compiles, an error
+under `mix compile --warnings-as-errors`, and `mix ash_typescript.codegen` fails with it).
+
 **Generated TypeScript:**
 
 ```typescript
@@ -116,9 +140,9 @@ defmodule MyApp.CustomMetadata do
     subtype_of: :map,
     constraints: [
       fields: [
-        field_1: [type: :string],
-        is_active?: [type: :boolean],
-        line_2: [type: :string]
+        field_1: [type: :string, allow_nil?: false],
+        is_active?: [type: :boolean, allow_nil?: false],
+        line_2: [type: :string, allow_nil?: false]
       ]
     ]
 
@@ -148,15 +172,15 @@ defmodule MyApp.Resource do
 end
 ```
 
-**Generated TypeScript:**
+**Generated TypeScript** (the type of `metadata` in a result that selects all three fields; the attribute itself is nullable):
 
 ```typescript
-type Resource = {
+type SelectedResource = {
   metadata: {
     field1: string;      // Mapped from field_1
     isActive: boolean;   // Mapped from is_active?
     line2: string;       // Mapped from line_2
-  }
+  } | null
 }
 ```
 
@@ -166,6 +190,11 @@ and responses. The formatter only applies to fields without a mapping. With
 `output_field_formatter: :pascal_case`, the type above is still
 `{ field1, isActive, line2 }`, and an unmapped `created_at` field next to them
 would become `CreatedAt`.
+
+When such a type is exported as an alias (a `map` entry without fields, or
+`typescript_type_alias/0`; see
+[NewTypes With Fields](custom-types.md#newtypes-with-fields)), its alias, its
+`Input` alias and its named schemas use the same names.
 
 ## Metadata Field Name Mapping
 
@@ -200,46 +229,37 @@ const tasks = await readWithMetadata({
 
 ## Verification and Error Messages
 
-AshTypescript includes three verifiers that check for invalid names at compile time:
-
-### Resource Field Verification Error
-
-```
-Invalid field names found that contain question marks, or numbers preceded by underscores.
-
-Invalid field names in resource MyApp.User:
-  - attribute address_line_1 → address_line1
-  - attribute is_active? → is_active
-
-You can use field_names in the typescript section to provide valid alternatives.
-```
-
-### Map Constraint Verification Error
+Compiling the manifest checks every client name the generated code uses, for the
+resources, actions, routes and types the manifest reaches, and fails with one error
+that lists each problem with its fix:
 
 ```
-Invalid field names found in map/keyword/tuple type constraints.
+Invalid generated names found.
 
-Invalid constraint field names in attribute :metadata on resource MyApp.Resource:
-    - field_1 → field1
-    - is_active? → is_active
+Client names (keys of generated objects) must be TypeScript identifiers
+([A-Za-z_$][A-Za-z0-9_$]*). A name the formatter makes from a raw name with an underscore
+before a digit (line_1) is rejected too, since its client name (line1) doesn't tell line_1
+from line1.
 
-To fix this, create a custom Ash.Type.NewType using map/keyword/tuple as a subtype,
-and define the `typescript_field_names/0` callback to map invalid field names to valid ones.
+  Resource MyApp.Task:
+    - field :address_line_1 → "addressLine1" (formatted), underscore before a digit: add it to field_names in the resource's typescript block, e.g. address_line_1: "addressLine1"
+    - metadata :field_1 of RPC action :read_tasks → "field1" (formatted), underscore before a digit: add it to the RPC action's metadata_field_names, e.g. field_1: "field1"
+    - field :settings.field_1 → "field1" (formatted), underscore before a digit: wrap it in an Ash.Type.NewType with typescript_field_names/0
+    - argument :field_2 of action :update (RPC actions update_task) → "field2" (formatted), underscore before a digit: add it to argument_names for the action, e.g. update: [field_2: "field2"]
+    - field :is_active? → "isActive?" (formatted), not an identifier: add it to field_names in the resource's typescript block, e.g. is_active?: "isActive"
 ```
 
-### Metadata Field Verification Error
+The same error reports function, const, type and schema names generated for RPC
+actions, typed queries, routes and typed channels, and type aliases. Under a custom
+(MFA) `output_field_formatter` it also checks the generated code's own keys
+(`hasMore`, `fetchOptions`, …), and a name your formatter makes from a usable raw
+name is reported as the formatter's: `- key :has_more → "has-more" (formatted), not
+an identifier: the output_field_formatter turns it into "has-more": change the
+formatter`. See
+[Troubleshooting](../reference/troubleshooting.md#invalid-generated-names).
 
-```
-Invalid metadata field names found in show_metadata configuration.
-
-Invalid metadata field name in RPC action:
-  - RPC action: read_with_metadata (action: read)
-  - Field: field_1
-  - Suggested: field1
-  - Reason: Contains question marks or numbers preceded by underscores
-
-Metadata field names must be valid TypeScript identifiers and cannot conflict with resource fields.
-```
+On a read action, a metadata client name equal to a public resource field's
+client name fails the manifest with `AshRpc.Manifest.NameCollisionError`.
 
 ## Automatic Field Formatting
 
@@ -255,17 +275,78 @@ By default, AshTypescript converts field names between Elixir's `snake_case` and
 
 ```elixir
 config :ash_typescript,
-  input_field_formatter: :camel_case,   # How inputs are formatted
-  output_field_formatter: :camel_case   # How outputs are formatted
+  output_field_formatter: :camel_case
 ```
+
+The formatter produces the client names used in both directions. Request keys are
+matched against those names exactly; there is no separate input formatter, so a key
+in another casing (`user_name` under `:camel_case`) is rejected: an input key with
+`unknown_input`, and a field, sort or filter name with `unknown_field`.
+
+Every key of the request goes through the formatter: the top-level keys (`action`,
+`input`, `identity`, `fields`, `filter`, `sort`, `page`, ...), input keys at any
+depth, field, sort and filter names, filter operators (`eq`, `greaterThan`, ...) and
+the filter connectives `and`, `or` and `not`. Response keys (`success`, `data`,
+`errors` and the keys of each error) go through it too. Under `:camel_case` and
+`:snake_case` the fixed keys read the same. Under `:pascal_case` (or a custom
+formatter) the generated client sends `{ Action: "list_todos", Fields: ["Id"] }` and
+reads `result.Success`, and hand-written clients must do the same.
+
+`output_field_formatter` is read when the manifest module compiles (see
+[Manifest Module](../reference/configuration.md#manifest-module-required)), so
+changing it at runtime has no effect.
 
 Explicit string mappings (`field_names`, `argument_names`, `typescript_field_names/0`)
 always take precedence over the formatter: those names are used exactly as written and
 never reformatted.
 
+A mapped name must be a TypeScript identifier (`[A-Za-z_$][A-Za-z0-9_$]*`). A
+`field_names`, `argument_names`, `metadata_field_names` or `typescript_field_names/0`
+value that isn't one, or a `client_name` in a `custom_types` `map` entry (see
+[Declaring Fields in the Manifest](custom-types.md#declaring-fields-in-the-manifest)),
+fails the manifest ("Invalid generated names found.") wherever the manifest reaches
+it. A `field_names` value that isn't a string, or a key that isn't a field or doesn't
+need a mapping, is rejected with "Invalid field_names configuration found": a compile
+warning when the resource compiles (an error under `mix compile --warnings-as-errors`), and
+`mix ash_typescript.codegen` fails with it.
+
+The generated TypeScript and the RPC runtime read these names from the same place, so
+every name in the generated client is one the server accepts and sends: resource
+fields, action inputs, `getBy` and `identity` keys, metadata fields, typed-query
+selections, relationship keys in filter types, and the fields of typed maps and
+structs (including a `:struct` without `instance_of`). `typescript_field_names/0`
+applies to types (NewTypes and typed structs), not to resources: on a resource it is
+ignored, so use `field_names` in the `typescript` section instead.
+
 **Available formatters:**
 - `:camel_case` - Converts to camelCase (default)
 - `:snake_case` - Keeps snake_case
+- `:pascal_case` - Converts to PascalCase
+- `{Module, :function}` / `{Module, :function, extra_args}` - Custom: called with
+  the field name (then `extra_args`), returning the client name
+
+### Testing with another formatter
+
+To run requests or codegen under another formatter in a test, re-decorate the
+manifest and pass it explicitly, instead of changing the config:
+
+```elixir
+manifest =
+  AshTypescript.Manifest.redecorate(AshTypescript.manifest(), output_formatter: :pascal_case)
+
+# RPC requests
+AshRpc.run_action(AshTypescript.RpcProfile, conn, params, manifest: manifest)
+
+# Typed queries
+AshTypescript.run_typed_query(:dashboard_todo, %{}, conn, manifest: manifest)
+
+# Typed controllers and codegen read the process's manifest
+AshTypescript.with_manifest(manifest, fn -> ... end)
+```
+
+`AshTypescript.Manifest.redecorate/2` also rebuilds the stored typed controller
+routes and typed channel publications under the new formatter. Both are safe in
+`async: true` tests.
 
 ## Next Steps
 

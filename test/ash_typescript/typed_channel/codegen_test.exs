@@ -2,27 +2,8 @@
 #
 # SPDX-License-Identifier: MIT
 
-# The `NoReturnsItem`/`NoReturnsChannel` fixtures (intentionally missing `returns`
-# to exercise the `unknown` payload path) are defined inside the relevant describe
-# block's setup, with the `warn_on_missing_channel_returns` flag disabled there, so
-# the verifier's expected warning doesn't leak into `mix test` output.
-
-# Channel with a static topic (no wildcard) — exercises the no-suffix factory path.
-defmodule AshTypescript.Test.TypedChannel.StaticTopicChannel do
-  @moduledoc false
-  use Phoenix.Channel
-  use AshTypescript.TypedChannel
-
-  def join(_topic, _payload, socket), do: {:ok, socket}
-
-  typed_channel do
-    topic "notifications"
-
-    resource AshTypescript.Test.ChannelItem do
-      publish(:item_created)
-    end
-  end
-end
+# `AshTypescript.Test.TypedChannel.StaticTopicChannel` (static topic, no wildcard)
+# lives in test/support/resources/static_topic_channel.ex.
 
 defmodule AshTypescript.TypedChannel.CodegenTest do
   use ExUnit.Case
@@ -31,24 +12,16 @@ defmodule AshTypescript.TypedChannel.CodegenTest do
 
   @moduletag :ash_typescript
 
-  # Snapshot the global config this module mutates so it cannot leak into
-  # later test modules.
-  setup_all do
-    AshTypescript.Test.TestHelpers.restore_application_env_on_exit([
-      :warn_on_missing_channel_returns
-    ])
-  end
-
   @org_topic "org:*"
 
-  describe "generate_channel_types/2 — with topic" do
+  describe "generate_all_channel_types/1 — OrgChannel" do
     setup do
-      content = Codegen.generate_channel_types(AshTypescript.Test.OrgChannel, @org_topic)
+      content = Codegen.generate_all_channel_types([{AshTypescript.Test.OrgChannel, @org_topic}])
       %{content: content}
     end
 
     test "generates branded channel type", %{content: content} do
-      assert content =~ "export type OrgChannel = {"
+      assert content |> String.split("export type OrgChannel = {") |> length() == 2
       assert content =~ ~s[readonly __channelType: "OrgChannel";]
       assert content =~ "on(event: string, callback: (payload: unknown) => void): number;"
       assert content =~ "off(event: string, ref: number): void;"
@@ -98,96 +71,16 @@ defmodule AshTypescript.TypedChannel.CodegenTest do
     end
   end
 
-  describe "generate_channel_types/2 — unknown payload type" do
+  describe "generate_all_channel_functions/1 — OrgChannel" do
     setup do
-      # This test cares about the generated `unknown` payload, not the verifier's
-      # "missing returns" warning. Disable that warning (restored via on_exit) so
-      # it doesn't leak into test output when the fixture channel compiles at
-      # runtime below. Safe without a race because this file isn't async.
-      original = Application.get_env(:ash_typescript, :warn_on_missing_channel_returns)
-      Application.put_env(:ash_typescript, :warn_on_missing_channel_returns, false)
+      content =
+        Codegen.generate_all_channel_functions([{AshTypescript.Test.OrgChannel, @org_topic}])
 
-      on_exit(fn ->
-        if is_nil(original) do
-          Application.delete_env(:ash_typescript, :warn_on_missing_channel_returns)
-        else
-          Application.put_env(:ash_typescript, :warn_on_missing_channel_returns, original)
-        end
-      end)
-
-      defmodule NoReturnsItem do
-        @moduledoc false
-        use Ash.Resource, domain: nil, notifiers: [Ash.Notifier.PubSub]
-
-        pub_sub do
-          module AshTypescript.Test.TestEndpoint
-          prefix "no_returns_items"
-
-          publish :destroy, [:id],
-            event: "thing_removed",
-            public?: true
-
-          # intentionally no `returns` — payload type should be `unknown`
-        end
-
-        attributes do
-          uuid_primary_key :id
-        end
-
-        actions do
-          defaults [:destroy]
-        end
-      end
-
-      defmodule NoReturnsChannel do
-        @moduledoc false
-        use Phoenix.Channel
-        use AshTypescript.TypedChannel
-
-        def join(_topic, _payload, socket), do: {:ok, socket}
-
-        typed_channel do
-          topic "things:*"
-
-          resource NoReturnsItem do
-            publish(:thing_removed)
-          end
-        end
-      end
-
-      %{content: Codegen.generate_channel_types(NoReturnsChannel, "things:*")}
-    end
-
-    test "generates unknown payload type for event without returns", %{content: content} do
-      assert content =~ "export type ThingRemovedPayload = unknown;"
-    end
-  end
-
-  describe "generate_channel_types/1 — without topic" do
-    setup do
-      content = Codegen.generate_channel_types(AshTypescript.Test.OrgChannel)
-      %{content: content}
-    end
-
-    test "does not generate branded channel type", %{content: content} do
-      refute content =~ "export type OrgChannel = {"
-    end
-
-    test "still generates events map and utility types", %{content: content} do
-      assert content =~ "export type OrgChannelEvents = {"
-      assert content =~ "export type OrgChannelHandlers = {"
-      assert content =~ "export type OrgChannelRefs = {"
-    end
-  end
-
-  describe "generate_channel_functions/2 — with topic" do
-    setup do
-      content = Codegen.generate_channel_functions(AshTypescript.Test.OrgChannel, @org_topic)
       %{content: content}
     end
 
     test "generates factory function using topic prefix", %{content: content} do
-      assert content =~ "export function createOrgChannel("
+      assert content |> String.split("export function createOrgChannel(") |> length() == 2
       assert content =~ "suffix: string"
       assert content =~ "socket.channel(`org:${suffix}`) as OrgChannel"
     end
@@ -220,30 +113,17 @@ defmodule AshTypescript.TypedChannel.CodegenTest do
     end
   end
 
-  describe "generate_channel_functions/1 — without topic" do
-    setup do
-      content = Codegen.generate_channel_functions(AshTypescript.Test.OrgChannel)
-      %{content: content}
-    end
-
-    test "does not generate factory function", %{content: content} do
-      refute content =~ "export function createOrgChannel"
-    end
-
-    test "still generates subscription helpers", %{content: content} do
-      assert content =~ "export function onOrgChannelMessage"
-      assert content =~ "export function onOrgChannelMessages"
-      assert content =~ "export function unsubscribeOrgChannel"
-    end
-  end
-
   describe "generate_all_channel_types/1" do
     test "generates types for all given channel entries" do
       content =
-        Codegen.generate_all_channel_types([{AshTypescript.Test.OrgChannel, "org:*"}])
+        Codegen.generate_all_channel_types([
+          {AshTypescript.Test.OrgChannel, "org:*"},
+          {AshTypescript.Test.ContentFeedChannel, "content_feed:*"}
+        ])
 
       assert content =~ "export type OrgChannelEvents = {"
       assert content =~ "export type OrgChannel = {"
+      assert content =~ "export type ContentFeedChannelEvents = {"
     end
 
     test "returns empty string for empty list" do
@@ -254,10 +134,14 @@ defmodule AshTypescript.TypedChannel.CodegenTest do
   describe "generate_all_channel_functions/1" do
     test "generates functions for all given channel entries" do
       content =
-        Codegen.generate_all_channel_functions([{AshTypescript.Test.OrgChannel, "org:*"}])
+        Codegen.generate_all_channel_functions([
+          {AshTypescript.Test.OrgChannel, "org:*"},
+          {AshTypescript.Test.ContentFeedChannel, "content_feed:*"}
+        ])
 
       assert content =~ "export function createOrgChannel("
       assert content =~ "export function onOrgChannelMessage"
+      assert content =~ "export function createContentFeedChannel("
     end
 
     test "returns empty string for empty list" do
@@ -265,13 +149,12 @@ defmodule AshTypescript.TypedChannel.CodegenTest do
     end
   end
 
-  describe "generate_channel_functions/2 — static topic (no wildcard)" do
+  describe "generate_all_channel_functions/1 — static topic (no wildcard)" do
     setup do
       content =
-        Codegen.generate_channel_functions(
-          AshTypescript.Test.TypedChannel.StaticTopicChannel,
-          "notifications"
-        )
+        Codegen.generate_all_channel_functions([
+          {AshTypescript.Test.TypedChannel.StaticTopicChannel, "notifications"}
+        ])
 
       %{content: content}
     end
@@ -436,6 +319,46 @@ defmodule AshTypescript.TypedChannel.CodegenTest do
 
       assert channels_content =~ "import type {"
       assert channels_content =~ "OrgChannel"
+    end
+  end
+
+  describe "channel set and payload types come from the manifest" do
+    alias AshTypescript.Codegen.Orchestrator
+
+    test "payload types come from the channel's manifest publication" do
+      key = {AshTypescript.Test.OrgChannel, AshTypescript.Test.ChannelItem, "item_created"}
+
+      fake =
+        update_in(AshTypescript.manifest().custom.ash_typescript.publications[key], fn pub ->
+          %{pub | returns: Ash.Info.Manifest.Generator.TypeResolver.resolve(:boolean, [])}
+        end)
+
+      content =
+        AshTypescript.with_manifest(fake, fn ->
+          Codegen.generate_all_channel_types([{AshTypescript.Test.OrgChannel, "org:*"}])
+        end)
+
+      assert content =~ "export type ItemCreatedPayload = boolean;"
+    end
+
+    test "channel_entries/0 lists the manifest's channels with their DSL topic" do
+      entries = Orchestrator.channel_entries()
+
+      assert {AshTypescript.Test.OrgChannel, "org:*"} in entries
+      assert entries == Enum.sort_by(entries, fn {mod, _} -> inspect(mod) end)
+    end
+
+    test "the channel set follows with_manifest/2, not config" do
+      only_static =
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [],
+          typed_channels: [AshTypescript.Test.TypedChannel.StaticTopicChannel]
+        )
+
+      AshTypescript.with_manifest(only_static, fn ->
+        assert Orchestrator.channel_entries() ==
+                 [{AshTypescript.Test.TypedChannel.StaticTopicChannel, "notifications"}]
+      end)
     end
   end
 end

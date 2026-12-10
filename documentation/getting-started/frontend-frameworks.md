@@ -34,7 +34,7 @@ import { listTodos, createTodo, buildCSRFHeaders } from './ash_rpc';
 
 function TodoList() {
   const [todos, setTodos] = useState<
-    Array<{ id: string; title: string; completed: boolean }>
+    Array<{ id: string; title: string; completed: boolean | null }>
   >([]);
   const headers = buildCSRFHeaders();
 
@@ -58,7 +58,7 @@ function TodoList() {
 import { ref, onMounted } from 'vue';
 import { listTodos, buildCSRFHeaders } from './ash_rpc';
 
-const todos = ref<Array<{ id: string; title: string; completed: boolean }>>([]);
+const todos = ref<Array<{ id: string; title: string; completed: boolean | null }>>([]);
 const headers = buildCSRFHeaders();
 
 onMounted(async () => {
@@ -81,7 +81,7 @@ onMounted(async () => {
   import { onMount } from 'svelte';
   import { listTodos, buildCSRFHeaders } from './ash_rpc';
 
-  let todos: Array<{ id: string; title: string; completed: boolean }> = [];
+  let todos: Array<{ id: string; title: string; completed: boolean | null }> = [];
   const headers = buildCSRFHeaders();
 
   onMount(async () => {
@@ -130,7 +130,7 @@ mix igniter.install ash_typescript --framework vue --inertia
 mix igniter.install ash_typescript --framework svelte --inertia
 ```
 
-This sets up SSR with Node.js, Inertia pipelines in your router, and typed page props via [Typed Queries](../guides/typed-queries.md).
+This sets up SSR with Node.js and an Inertia pipeline and route in your router. For typed page props, use [Typed Queries](../guides/typed-queries.md).
 
 ## Meta-Framework SPAs (SvelteKit, Next.js, Nuxt, SolidStart)
 
@@ -144,7 +144,7 @@ The approach is straightforward: configure the meta-framework for **static outpu
 2. **AshTypescript generates types directly into the frontend's source tree**, so imports work naturally
 3. **Static adapter builds to `priv/`**, where Phoenix serves the files
 4. **A catch-all controller** serves `index.html` for all SPA routes, letting the client-side router handle navigation
-5. **RPC endpoints** (`/rpc/run`, `/rpc/validate`) provide the typed API that the SPA consumes
+5. **RPC endpoints** (`/api/rpc/run`, `/api/rpc/validate` in this setup) provide the typed API that the SPA consumes
 
 This runs alongside your regular Phoenix assets — LiveView pages continue to work as normal on their own routes.
 
@@ -158,8 +158,20 @@ config :ash_typescript,
   types_output_file: "sveltekit/src/lib/generated/ashTypes.ts",
   run_endpoint: "/api/rpc/run",
   validate_endpoint: "/api/rpc/validate",
-  input_field_formatter: :camel_case,
   output_field_formatter: :camel_case
+```
+
+`run_endpoint` and `validate_endpoint` only set the URL the generated client posts to. The installer mounts the controller at `/rpc/run` and `/rpc/validate` inside the `:browser` scope, whose CSRF check rejects a request that carries only a Bearer token. Mount the controller under `/api` with the `:api` pipeline instead, plus a plug of your own that sets the actor from the token (with `Ash.PlugHelpers.set_actor/2`, which the RPC controller reads):
+
+```elixir
+# In router.ex — replaces the installer's /rpc routes in scope "/"
+# :load_actor_from_token is your own pipeline that calls Ash.PlugHelpers.set_actor/2
+scope "/api", MyAppWeb do
+  pipe_through [:api, :load_actor_from_token]
+
+  post "/rpc/run", AshTypescriptRpcController, :run
+  post "/rpc/validate", AshTypescriptRpcController, :validate
+end
 ```
 
 **Static adapter** — configure the meta-framework to output static files with an SPA fallback:
@@ -243,34 +255,41 @@ end
 
 In your meta-framework, import the generated functions like any other module:
 
-```typescript
-// SvelteKit example: src/routes/todos/+page.svelte
+```svelte
 <script lang="ts">
-  import { listTodos, createTodo } from '$lib/generated/ashRpc';
+  // SvelteKit example: src/routes/todos/+page.svelte
+  import { onMount } from 'svelte';
+  import { listTodos } from '$lib/generated/ashRpc';
+
+  let todos: Array<{ id: string; title: string; user: { name: string } }> = [];
 
   // Full type safety — fields, filters, sorting all typed
-  const result = await listTodos({
-    fields: ["id", "title", { user: ["name"] }],
+  onMount(async () => {
+    const result = await listTodos({
+      fields: ["id", "title", { user: ["name"] }],
+    });
+    if (result.success) todos = result.data;
   });
 </script>
 ```
 
 ### Authentication
 
-For SPAs that don't use Phoenix sessions, use [Lifecycle Hooks](../features/lifecycle-hooks.md) to attach authentication headers (e.g., Bearer JWT) to every RPC request. Hooks are wired in at codegen time via config — point the config at a function you export, and every generated RPC function calls it before the request:
+For SPAs that don't use Phoenix sessions, use [Lifecycle Hooks](../features/lifecycle-hooks.md) to attach authentication headers (e.g., Bearer JWT) to every RPC request. Hooks are wired in at codegen time via config — point the config at a function you export, and the generated functions call it before the request. Action functions call `rpc_action_before_request_hook`, and `validate*` functions call `rpc_validation_before_request_hook`, so set both:
 
 ```elixir
 # config/config.exs
 config :ash_typescript,
-  rpc_action_before_request_hook: "RpcHooks.beforeRequest",
-  import_into_generated: [%{import_name: "RpcHooks", file: "./rpcHooks"}]
+  rpc_action_before_request_hook: "RpcHooks.beforeActionRequest",
+  rpc_validation_before_request_hook: "RpcHooks.beforeValidationRequest",
+  import_into_generated: [%{import_name: "RpcHooks", file: "sveltekit/src/lib/rpcHooks.ts"}]
 ```
 
 ```typescript
-// src/lib/rpcHooks.ts
-import type { ActionConfig } from '$lib/generated/ashRpc';
+// sveltekit/src/lib/rpcHooks.ts
+import type { ActionConfig, ValidationConfig } from '$lib/generated/ashRpc';
 
-export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
+function withToken<T extends { headers?: Record<string, string> | undefined }>(config: T): T {
   const token = localStorage.getItem('auth_token');
   if (!token) return config;
   return {
@@ -278,7 +297,17 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
     headers: { Authorization: `Bearer ${token}`, ...config.headers },
   };
 }
+
+export function beforeActionRequest(actionName: string, config: ActionConfig): ActionConfig {
+  return withToken(config);
+}
+
+export function beforeValidationRequest(actionName: string, config: ValidationConfig): ValidationConfig {
+  return withToken(config);
+}
 ```
+
+Channel functions use their own hooks (`rpc_action_before_channel_push_hook`, `rpc_validation_before_channel_push_hook`); see [Lifecycle Hooks](../features/lifecycle-hooks.md).
 
 ### Development Workflow
 
@@ -286,14 +315,14 @@ During development, run both servers:
 - **Phoenix**: `mix phx.server` (serves API + LiveView pages)
 - **Meta-framework**: `npm run dev` in the frontend directory (Vite dev server with HMR)
 
-The meta-framework's dev server proxies API requests to Phoenix. For production, just `npm run build` to output static files to `priv/`, and Phoenix serves everything.
+Configure the meta-framework's dev server to proxy `/api` to Phoenix (for example Vite's `server.proxy: { '/api': 'http://localhost:4000' }`). For production, just `npm run build` to output static files to `priv/`, and Phoenix serves everything.
 
 ## CSRF Protection
 
 For browser-based applications using Phoenix session authentication:
 
 ```typescript
-import { buildCSRFHeaders } from './ash_rpc';
+import { listTodos, buildCSRFHeaders } from './ash_rpc';
 
 const result = await listTodos({
   fields: ["id", "title"],

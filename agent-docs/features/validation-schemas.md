@@ -18,12 +18,30 @@ AshTypescript generates runtime validation schemas alongside TypeScript types. T
 
 The schema generation uses a **formatter behaviour pattern** to avoid duplication:
 
-- **`SchemaFormatter`** (`codegen/schema_formatter.ex`) — Behaviour defining ~26 output-syntax callbacks (e.g. `wrap_optional`, `format_enum`, `format_string`, `format_array`, `library_prefix`)
-- **`SchemaCore`** (`codegen/schema_core.ex`) — All shared logic: topological sort, field/action introspection, type mapping dispatch, regex safety. Delegates output syntax to the formatter.
-- **`SharedSchemaGenerator`** (`codegen/shared_schema_generator.ex`) — `generate/2` assembles the final schema file (imports, resource schemas, per-action schemas) for any formatter.
+- **`SchemaFormatter`** (`codegen/schema_formatter.ex`) — Behaviour defining 23 output-syntax callbacks (e.g. `wrap_optional`, `wrap_lazy`, `schema_type`, `format_enum`, `format_string`, `format_array`, `library_prefix`)
+- **`SchemaCore`** (`codegen/schema_core.ex`) — All shared logic: topological sort, field/action introspection, type mapping dispatch, regex translation (`js_regex/1`). Delegates output syntax to the formatter.
+- **`SharedSchemaGenerator`** (`codegen/shared_schema_generator.ex`) — `generate/2` assembles the final schema file (imports, the custom-type schemas section, resource schemas, per-action schemas) for any formatter. The orchestrator's `validate_unique_schema_names!/3` checks for duplicate `export const` names across all of them, naming the custom type and its `*_schema_name` option when a custom-type schema is involved.
+
+**Recursive embedded resources**: `SchemaCore.generate_schemas_for_resources/2`
+orders resource schemas so each follows the schemas it references (Kahn's
+algorithm over `resource_deps`). A schema on a cycle of that graph (an embedded
+resource containing itself through `{:array, :struct}` with `instance_of:
+__MODULE__`, or resources containing each other; `SchemaCore.recursive_resources/2`)
+is lazy and cast to the resource's input type
+(`Helpers.resource_input_type_name/1`, through the formatter's `schema_type/1`):
+`export const TaskNoteZodSchema = z.lazy(() => z.object({...})) as z.ZodType<TaskNoteInputSchema>`,
+`v.lazy` and `v.GenericSchema<...>` in Valibot. A plain cast (no `as unknown
+as`); since optional input properties are typed `T | null | undefined`, the
+schema's output matches the input type under `exactOptionalPropertyTypes`
+(`npm run compileGeneratedSchemas` compiles the schema files with that flag). It
+has no dependencies for the
+sort, so it can reference schemas declared after it, and a schema off the cycle
+that holds it follows it. The schema file imports those input types from the
+types file (`SharedSchemaGenerator`'s `:type_imports`). Other schemas are
+unchanged.
 
 **Manifest-only input**: `SchemaCore.get_type/3` accepts `%Ash.Info.Manifest.Type{}`,
-anything carrying one under `:type` (`Argument`/`Field`), or a bare aggregate kind atom.
+or anything carrying one under `:type` (`Argument`/`Field`).
 Raw Ash types (atom modules, `{:array, _}` tuples, `%{type: _, constraints: _}` maps) are
 **no longer accepted** — resolve via `Ash.Info.Manifest.Generator.TypeResolver.resolve/2`
 first. Dispatch is on manifest `kind`.
@@ -43,16 +61,26 @@ Each validation library is a thin adapter (~225 lines) implementing `SchemaForma
 | `:string` (`allow_empty?: false`) | `z.string().min(1)` | `v.pipe(v.string(), v.minLength(1))` |
 | `:integer` | `z.number().int()` | `v.pipe(v.number(), v.integer())` |
 | `:boolean` | `z.boolean()` | `v.boolean()` |
-| `Ash.Type.UUID` | `z.uuid()` | `v.pipe(v.string(), v.uuid())` |
-| `:utc_datetime` / `:utc_datetime_usec` | `z.iso.datetime()` | `v.pipe(v.string(), v.isoTimestamp())` |
-| `:datetime` / `:naive_datetime` | `z.iso.datetime()` | `v.pipe(v.string(), v.isoDateTime())` |
+| `Ash.Type.UUID` / `UUIDv7` | `z.guid()` | `v.pipe(v.string(), v.uuid())` |
+| `:datetime`, `:utc_datetime(_usec)`, `:naive_datetime`, `:time(_usec)`, `:duration` | `z.string().regex(<pattern>)` | `v.pipe(v.string(), v.regex(<pattern>))` |
 | `{:array, inner}` | `z.array(inner).min(...).max(...)` | `v.pipe(v.array(inner), v.minLength(...), v.maxLength(...))` |
 | Atom enum | `z.enum([...])` | `v.picklist([...])` |
 | Optional | `schema.optional()` | `v.optional(schema)` |
 
-**Note (0.18)**: UTC datetimes use `v.isoTimestamp()`, not `v.isoDateTime()` — Ash
-serializes them as full ISO timestamps (with seconds + timezone). Only the
-non-UTC `:datetime`/`:naive_datetime` kinds use `v.isoDateTime()`.
+**Date/time, duration and UUID schemas accept exactly the strings Ash casts.**
+The libraries' built-ins disagree with Ash (zod's `z.iso.datetime()` rejects naive
+values and offsets, valibot's `isoDateTime()` rejects seconds, `z.iso.duration()`
+rejects signs and weeks, `z.uuid()` rejects UUIDs outside the RFC variants), so the
+date/time and duration types get one pattern per family from
+`AshTypescript.Codegen.StringPatterns`, emitted the same in both libraries; UUIDs use
+`z.guid()` (valibot's `uuid()` already accepts any hex UUID). The table
+`test/ts/fixtures/stringTypeValues.json` holds accepted and rejected strings per
+type, starting with the server's own serialized values (a fetched value sent back
+must pass): `test/ash_typescript/rpc/string_type_values_test.exs` checks it against
+`Ash.Type.cast_input/3`, `testZod` / `testValibot` against the generated
+`acceptTemporalValues` schemas. Change a pattern by adding rows first. The patterns
+check shape, not the calendar (`2024-02-30` passes and fails on the server).
+`:date` keeps `z.iso.date()` / `v.isoDate()`.
 
 ### Constraint Handling
 
@@ -60,6 +88,19 @@ Constraints (min/max, string length, regex) are applied differently:
 
 - **Zod**: Method chaining — `z.string().min(1).max(100).regex(/pattern/)`
 - **Valibot**: Pipe composition — `v.pipe(v.string(), v.minLength(1), v.maxLength(100), v.regex(/pattern/))`
+
+A `match` regex is translated by `SchemaCore.js_regex/1` only where JavaScript
+reads it the same way: the `i`, `m` and `s` options, escapes JavaScript shares
+(class escapes, `\n`, `\xHH`, backreferences, escaped punctuation), `\A` / `\z` as
+`^` / `$` (not under `m`), and unescaped `/` escaped. One difference is kept: PCRE's
+`$` (without the `D` option) also matches before a final newline and JavaScript's
+doesn't, so the schema rejects `"abc\n"` for `~r/^abc$/` (strings are trimmed by
+default, so this rarely shows). Anything else (the `x`, `u`, `U`
+options, `\Z`, `\h`, `\x{…}`, `\p{…}`, atomic groups, inline options, lookbehind, …) is
+not emitted: the schema carries `/* match constraint checked on the server only:
+<reason> */` instead, and only the server checks it. Tests:
+`test/ash_typescript/codegen/js_regex_test.exs` (each translation run through node
+against `Regex.match?/2`).
 
 The `format_string`, `format_integer`, `format_float`, and `format_array`
 callbacks handle these differences. Array `:items` constraints are applied recursively
@@ -90,27 +131,56 @@ Dispatch is on manifest `kind`, so a custom type resolving to a **concrete kind*
 (e.g. a string-backed `Ash.Type.NewType`) gets that kind's structural schema. There is
 no blanket `is_custom_type? → any` short-circuit (removed in 0.18).
 
-Only `kind: :unknown` reaches `SchemaCore.map_unknown_module/2`. **An
+Only `kind: :unknown` reaches the private `map_unknown_module/3` in `SchemaCore`. **An
 `Ash.Type.NewType` never lands here** — it resolves to its subtype's kind (or a
 `:type_ref`) and carries its declared constraints through the normal dispatch.
 What reaches this path is a hand-rolled `use Ash.Type` module, whose shape lives
 in `cast_input/2` and is not introspectable.
 
-The cascade:
+The cascade (entries are read from the manifest, so `with_manifest/2` applies):
 
-1. `formatter.mapping_overrides()` — `zod_mapping_overrides` / `valibot_mapping_overrides` config
-2. `AshPostgres.Ltree` → `ltree_array()` when `escape?: true`, else `ltree_union()`
-3. `formatter.simple_primitives()` lookup
-4. `formatter.third_party_types()` lookup — `AshDoubleEntry.ULID` → `z.string()`/`v.string()`;
-   `AshMoney.Types.Money` → `z.object({ amount: z.string(), currency: z.string() })` (valibot mirror)
-5. `Introspection.is_custom_type?/1` → schema derived from `Ash.Type.storage_type/1`
-6. otherwise `formatter.any_schema()`
+1. a `scalar` entry in the manifest module's `custom_types` section: its `zod` /
+   `valibot` (whichever `formatter.library()` names), else its base type
+2. `formatter.simple_primitives()` lookup
+3. a built-in `scalar` entry (`AshTypescript.CustomTypes.Builtin`): `AshDoubleEntry.ULID`
+   → its base type (`z.string()`), `AshPostgres.Ltree` → its MFAs, by `escape?`
+4. `Introspection.is_custom_type?/1` → schema derived from `Ash.Type.storage_type/1`
+5. otherwise `formatter.any_schema()`
+
+An MFA `zod` / `valibot` is called as `apply(m, f, [constraints | a])` with the
+node's constraints and must return a string (`AshTypescript.CustomTypes.mapping/3`,
+shared with the TypeScript side). A scalar's base type uses the entry's
+constraints, or the node's for a member of a declared custom type (a field typed
+by a module with a `scalar` entry carries the entry's constraints merged under its
+own, whichever source declared the fields). `typescript_type/0` has no schema
+counterpart, so it never replaces a built-in's schema. Scalar aliases
+(`AshTypescript.Codegen.ScalarAliases`: a `ts_alias`, `typescript_type_alias/0`,
+ULID, Ltree) are TypeScript-only: their schemas stay inline at every use.
+
+A declared custom type (Money, a DSL `map`, `typescript_fields/0`) is a
+`:type_ref` to its `kind: :map` definition. Its `map` entry (the manifest's, else
+the built-in) may replace its schema with `zod` / `valibot`; the `:type_ref`
+branch of `map_spec_type/3` checks this first. A NewType with no entry or
+`typescript_fields/0` of its own (one that inherits its subtype's fields) uses its
+subtype's entry. Otherwise a definition with a schema name
+(`SchemaCore.custom_type_schema_name/2`: its alias plus the suffix,
+`<Alias><suffix>`) is referenced by that name, and
+`SchemaCore.generate_custom_type_schemas/1` emits its `export const` (the
+`z.object(...)` of its fields) in a "Schemas for Custom Types" section before the
+resource schemas: ordered so each follows the named schemas it references,
+references to resource schemas deferred with `wrap_lazy/1`, a cycle a codegen
+error (`CustomTypeAliases.recursion_message/1`; codegen rejects recursive
+aliased types earlier, `check_recursive_types!/0`). An aliased field-bearing
+NewType (one with `type_alias_names`, `CustomTypeAliases.plain_name/1`) gets a
+named schema the same way. A type whose fields reach
+a non-embedded resource (`CustomTypeAliases.reaches_resource?/1`: that resource
+has no schema) has no schema name, so its object stays inline.
 
 #### Controlling a custom type's schema
 
 **First choice: make it an `Ash.Type.NewType`.** Constraints declared on a NewType
 flow through the normal dispatch for scalars, maps, arrays, and unions alike — no
-override, no callback, and the TypeScript type stays in sync automatically:
+entry, no callback, and the TypeScript type stays in sync automatically:
 
 ```elixir
 use Ash.Type.NewType, subtype_of: :integer, constraints: [min: 1, max: 100]
@@ -122,24 +192,40 @@ use Ash.Type.NewType,
 # → z.object({ lat: z.number().nullable().optional(), ... })
 ```
 
-**Second choice: config overrides**, for types that must stay hand-rolled (custom
-cast semantics, casting into a struct) or that come from a dependency. This is
-also the only way to emit raw library syntax such as a brand or `.refine()`:
+**Second choice: a `custom_types` entry** in the manifest module, for types that
+must stay hand-rolled (custom cast semantics, casting into a struct) or that come
+from a dependency. This is also the only way to emit raw library syntax such as a
+brand or `.refine()`:
 
 ```elixir
-config :ash_typescript,
-  zod_mapping_overrides: [{MyApp.Weird, ~s{z.string().brand<"Id">()}}],
-  valibot_mapping_overrides: [{MyApp.Weird, "v.string()"}]
+custom_types do
+  scalar MyApp.Weird, :string do
+    zod ~s{z.string().brand<"Id">()}
+    valibot "v.string()"
+  end
+end
 ```
 
-An override may also **name a schema you authored in TypeScript** instead of an
+An entry without `ts_type` leaves the TypeScript side to the type's
+`typescript_type/0` when it has one (else the base type), so a type you own
+can get schemas from an entry and keep its callback.
+
+The config keys `zod_mapping_overrides` / `valibot_mapping_overrides` are no
+longer read; a leftover key warns when the manifest compiles.
+
+An entry may also **name a schema you authored in TypeScript** instead of an
 inline expression. The generated schema files import only their own library, so
 the reference needs a matching per-library import entry — otherwise the emitted
 code references an undefined name and `tsc` fails:
 
 ```elixir
+# manifest module
+custom_types do
+  scalar MyApp.ObjectId, :string, zod: "CustomZodSchemas.objectId"
+end
+
+# config
 config :ash_typescript,
-  zod_mapping_overrides: [{MyApp.ObjectId, "CustomZodSchemas.objectId"}],
   zod_import_into_generated: [
     %{import_name: "CustomZodSchemas", file: "assets/js/customZodSchemas.ts"}
   ]
@@ -159,23 +245,23 @@ modules (custom types, hooks) into the schema files and risk import cycles when 
 hooks file imports from `ash_zod.ts`. `SharedSchemaGenerator` resolves them via
 the shared `ImportResolver`, so paths are relative to the schema file.
 
-There is deliberately **no ash_typescript-specific callback** for this. Third-party
-types can't be expected to implement one, so commonly used official Ash libraries
-are carried in the in-tree `third_party_types()` accept-list instead; everyone else
-uses a NewType or config.
+Type callbacks have no zod/valibot counterpart. Commonly used official Ash
+library types are carried as built-in entries instead; everyone else uses a
+NewType or a manifest entry.
 
 #### Storage-derived fallback
 
 A hand-rolled type matching nothing gets a schema derived from
-`Ash.Type.storage_type/1` (`:integer` → `z.number().int()`, `:map`/`:jsonb` →
+`Ash.Type.storage_type/1` (`:integer` → `z.number().int()`, `:jsonb` →
 `z.record(...)`, `{:array, :string}` → `z.array(z.string())`, `:utc_datetime_usec` →
-`z.iso.datetime()`, …). Storage types with no unambiguous JSON wire form resolve to
+the datetime pattern, …). Storage types with no unambiguous JSON wire form resolve to
 `any_schema()` — a wrong schema rejects valid data, which is worse than not validating.
 
 Before 0.18 every hand-rolled custom type collapsed to a flat `z.string()`/`v.string()`,
-which *rejected* its own valid values whenever the type wasn't string-backed. Note the
-fallback is deliberately permissive: a `:map`-storage type validates as a record, not as
-its precise object shape. Use a NewType or an override if you need precision.
+which *rejected* its own valid values whenever the type wasn't string-backed. A
+`:map`-storage type never reaches this fallback: it declares fields (an object of
+them, or its `map` entry's schema) or fails compilation. Only a `:jsonb`-storage type
+validates as a record.
 
 ⚠️ After touching this path, run `npm run testZod` **and** `npm run testValibot` from
 `test/ts/` — they are the only checks that execute the generated schemas against real
@@ -183,17 +269,19 @@ data (type-level compilation will not catch e.g. an empty `z.object({})` for Mon
 
 Runtime coverage for this cascade lives in `test/ts/{zod,valibot}/{shouldPass,shouldFail}/customTypeSchemas.ts`
 (kept apart from `constraintValidation.ts`, which covers constraint rendering rather than
-type resolution). The two test fixtures in `config/config.exs` cover both reasons to reach
-for an override:
+type resolution). Two entries in the test manifest (`test/support/manifest.ex`) name
+schemas authored in TypeScript:
 
-| Type | Storage | Without an override | Override source |
-|------|---------|---------------------|-----------------|
-| `AshTypescript.Test.CustomIdentifier` | `:string` | `z.any()` — no `typescript_type_name` | `test/ts/customZodSchemas.ts` |
-| `AshTypescript.Test.GeoPoint` | `:map` | `z.record(z.string(), z.any())` — too permissive | `test/ts/custom/nestedZodSchemas.ts` |
+| Type | Entry | Without the entry's schema | Schema source |
+|------|-------|----------------------------|---------------|
+| `AshTypescript.Test.CustomIdentifier` | `scalar` over `:string` | `z.string()` | `test/ts/customZodSchemas.ts` |
+| `AshTypescript.Test.GeoPoint` | `map` (`lat`, `lng`) | `z.object(...)` of two numbers, no ranges | `test/ts/custom/nestedZodSchemas.ts` |
 
 `GeoPoint` deliberately imports from a **subdirectory**, so `ImportResolver` has to emit
 `./custom/nestedZodSchemas` rather than a same-directory sibling, and its `shouldFail`
-tests reject a point missing `lng` — something the storage-derived record would accept.
+tests reject an out-of-range latitude — something the object of its fields would accept.
+`InlineManifest.app_custom_types/0` mirrors the test manifest's section for inline
+manifests over the whole test app.
 
 ## Configuration
 
@@ -292,7 +380,11 @@ whether the action is a read/create/update/destroy/generic.
 | Zod constraints | `test/ash_typescript/rpc/zod_constraints_test.exs` |
 | Valibot constraints | `test/ash_typescript/rpc/valibot_constraints_test.exs` |
 | Zod declaration order | `test/ash_typescript/rpc/zod_declaration_order_test.exs` |
+| Valibot declaration order | `test/ash_typescript/rpc/valibot_declaration_order_test.exs` |
+| Recursive embedded resources (lazy schemas) | `test/ash_typescript/rpc/recursive_embedded_schemas_test.exs` |
 | Zod mapped fields | `test/ash_typescript/rpc/zod_mapped_fields_test.exs` |
+| Custom-type schema bodies | `test/ash_typescript/rpc/custom_type_schema_test.exs` |
+| Named custom-type schemas (names, order, `wrap_lazy`, cycles, duplicates) | `test/ash_typescript/rpc/named_custom_type_schemas_test.exs` |
 | TS shouldPass/shouldFail | `test/ts/zod/`, `test/ts/valibot/` |
 | TS runtime runners | `test/ts/runZodTests.ts`, `test/ts/runValibotTests.ts` |
 

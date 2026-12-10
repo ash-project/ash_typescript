@@ -8,7 +8,7 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
 
   JavaScript `const` declarations are not hoisted, so referencing a schema
   variable before its declaration causes a runtime error. This test ensures
-  the topological sort in `generate_zod_schemas_for_resources/1` orders
+  the topological sort in `SchemaCore.generate_schemas_for_resources/2` orders
   resource schemas so dependencies come first.
 
   Uses the ZodOrder test resources which form a diamond dependency graph:
@@ -23,9 +23,19 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
   """
   use ExUnit.Case, async: true
 
-  alias AshTypescript.Codegen.ZodSchemaGenerator
+  alias AshTypescript.Codegen.{SchemaCore, ZodSchemaGenerator}
 
   alias AshTypescript.Test.ZodOrder.{NodeA, NodeB, NodeC, NodeD, NodeE}
+
+  # The ZodOrder resources are outside the app's manifest; codegen names their
+  # fields from the schema fixtures manifest.
+  defp zod_schemas(resources, domains \\ []) do
+    manifest = AshTypescript.Test.SchemaFixtures.Domain.manifest(domains)
+
+    AshTypescript.with_manifest(manifest, fn ->
+      SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, resources)
+    end)
+  end
 
   defp declaration_order(output) do
     ~r/export const (\w+ZodSchema) = z\.object/
@@ -44,27 +54,24 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
     declaration_positions =
       Map.new(declared_names, fn name -> {name, declaration_position(output, name)} end)
 
-    references = Regex.scan(~r/: (\w+ZodSchema)/, output)
+    # Every use of a declared name other than its declaration is a reference
+    # (`field: XZodSchema`, `z.array(XZodSchema)`, `z.union([XZodSchema, …])`).
+    references = Regex.scan(~r/(?<!const )\b(\w+ZodSchema)\b/, output, return: :index)
 
-    for [full_match, ref_name] <- references,
+    for [_, {ref_pos, len}] <- references,
+        ref_name = binary_part(output, ref_pos, len),
         Map.has_key?(declaration_positions, ref_name) do
-      case :binary.match(output, full_match) do
-        {ref_pos, _} ->
-          decl_pos = Map.get(declaration_positions, ref_name)
+      decl_pos = Map.get(declaration_positions, ref_name)
 
-          assert decl_pos < ref_pos,
-                 "#{ref_name} is referenced at position #{ref_pos} but declared at position #{decl_pos}"
-
-        :nomatch ->
-          :ok
-      end
+      assert decl_pos < ref_pos,
+             "#{ref_name} is referenced at position #{ref_pos} but declared at position #{decl_pos}"
     end
   end
 
   describe "diamond dependency graph (A→B→D→E, A→C→D→E)" do
     test "leaf nodes are declared before nodes that reference them" do
       resources = [NodeA, NodeB, NodeC, NodeD, NodeE]
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = zod_schemas(resources)
       order = declaration_order(output)
 
       assert Enum.find_index(order, &(&1 == "ZodOrderNodeEZodSchema")) <
@@ -83,7 +90,7 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
 
     test "all references appear after their declarations" do
       resources = [NodeA, NodeB, NodeC, NodeD, NodeE]
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = zod_schemas(resources)
       assert_all_references_after_declarations(output)
     end
 
@@ -96,20 +103,50 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
       ]
 
       for resources <- permutations do
-        output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+        output = zod_schemas(resources)
         assert_all_references_after_declarations(output)
       end
     end
 
     test "array-wrapped dependencies are detected" do
       resources = [NodeD, NodeE]
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = zod_schemas(resources)
 
       e_pos = declaration_position(output, "ZodOrderNodeEZodSchema")
       d_pos = declaration_position(output, "ZodOrderNodeDZodSchema")
 
       assert e_pos < d_pos,
              "NodeE (array-wrapped dep) must be declared before NodeD"
+    end
+  end
+
+  describe "dependencies through nested types" do
+    test "a resource reached through a union member or typed map field is declared first" do
+      alias AshTypescript.Test.ZodOrder.{ANestedHolder, ZLeaf}
+
+      output = zod_schemas([ANestedHolder, ZLeaf])
+
+      assert declaration_position(output, "ZodOrderZLeafZodSchema") <
+               declaration_position(output, "ZodOrderANestedHolderZodSchema")
+
+      assert output =~ "ZodOrderZLeafZodSchema"
+      assert_all_references_after_declarations(output)
+    end
+
+    test "a struct instance_of a resource references that resource's schema, fields or not" do
+      # Ash's manifest turns a `:struct` whose `instance_of` is a resource into
+      # that resource's node and drops `fields`, so the schema (and the
+      # declaration order) follows the resource.
+      alias AshTypescript.Test.ZodOrder.{AStructHolder, ZLeaf, ZWrapped}
+
+      output = zod_schemas([AStructHolder, ZLeaf, ZWrapped])
+
+      assert output =~ "  wrapped: ZodOrderZWrappedZodSchema.nullable().optional(),"
+
+      assert declaration_position(output, "ZodOrderZWrappedZodSchema") <
+               declaration_position(output, "ZodOrderAStructHolderZodSchema")
+
+      assert_all_references_after_declarations(output)
     end
   end
 
@@ -120,7 +157,7 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
         AshTypescript.Test.InputParsing.Profile
       ]
 
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, resources)
 
       profile_pos = declaration_position(output, "InputParsingProfileZodSchema")
       nested_pos = declaration_position(output, "InputParsingNestedProfileZodSchema")
@@ -136,7 +173,7 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
         AshTypescript.Test.TodoMetadata
       ]
 
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, resources)
 
       assert output =~ "TaskMetadataZodSchema = z.object"
       assert output =~ "TodoMetadataZodSchema = z.object"
@@ -160,7 +197,7 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
         AshTypescript.Test.TodoContent.TextContent
       ]
 
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = zod_schemas(resources, [AshTypescript.Test.Domain])
       assert_all_references_after_declarations(output)
     end
   end
@@ -168,7 +205,7 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
   describe "subset of dependency chain" do
     test "partial chain still orders correctly" do
       resources = [NodeB, NodeD]
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = zod_schemas(resources)
 
       d_pos = declaration_position(output, "ZodOrderNodeDZodSchema")
       b_pos = declaration_position(output, "ZodOrderNodeBZodSchema")
@@ -178,10 +215,59 @@ defmodule AshTypescript.Rpc.ZodDeclarationOrderTest do
 
     test "missing dependencies in resource list does not break generation" do
       resources = [NodeB, NodeD]
-      output = ZodSchemaGenerator.generate_zod_schemas_for_resources(resources)
+      output = zod_schemas(resources)
 
       assert output =~ "ZodOrderNodeDZodSchema = z.object"
       assert output =~ "ZodOrderNodeBZodSchema = z.object"
+    end
+  end
+
+  describe "dependencies through named types (:type_ref)" do
+    alias AshTypescript.Test.InlineManifest
+    alias AshTypescript.Test.ZodOrder.{AInlineRefHolder, ANamedRefHolder, ZRefLeaf}
+
+    # EntryLeafBox's `map` entry replaces its schemas with authored ones,
+    # which don't reference ZRefLeaf's.
+    @entry_box_entry (quote do
+                        map AshTypescript.Test.ZodOrder.EntryLeafBox do
+                          field :leaf, AshTypescript.Test.ZodOrder.ZRefLeaf
+                          zod "CustomZodSchemas.leafBox"
+                          valibot "CustomValibotSchemas.leafBox"
+                        end
+                      end)
+
+    defp type_ref_schemas(resources) do
+      manifest =
+        InlineManifest.build!(
+          domains: [AshTypescript.Test.SchemaFixtures.Domain],
+          body: InlineManifest.app_custom_types([@entry_box_entry])
+        )
+
+      AshTypescript.with_manifest(manifest, fn ->
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, resources)
+      end)
+    end
+
+    test "a named type with its own schema, or a map entry's, adds no dependency" do
+      output = type_ref_schemas([ZRefLeaf, ANamedRefHolder])
+
+      assert output =~ "  aliasedBox: ZodOrderAliasedLeafBoxZodSchema.nullable().optional(),"
+      assert output =~ "  entryBox: CustomZodSchemas.leafBox.nullable().optional(),"
+
+      assert declaration_position(output, "ZodOrderANamedRefHolderZodSchema") <
+               declaration_position(output, "ZodOrderZRefLeafZodSchema")
+    end
+
+    test "a named type rendered inline adds its fields' dependencies" do
+      output = type_ref_schemas([AInlineRefHolder, ZRefLeaf])
+
+      assert output =~
+               "  inlineBox: z.object({ leaf: ZodOrderZRefLeafZodSchema.nullable().optional() }).nullable().optional(),"
+
+      assert declaration_position(output, "ZodOrderZRefLeafZodSchema") <
+               declaration_position(output, "ZodOrderAInlineRefHolderZodSchema")
+
+      assert_all_references_after_declarations(output)
     end
   end
 end

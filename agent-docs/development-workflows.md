@@ -19,7 +19,7 @@ runtime RPC pipeline both read all action/resource/type shape from it.
 - Tests that define an inline domain need their own scoped manifest:
   `use AshTypescript.Manifest, domains: [MyTest.InlineDomain]`.
 - Lookups: `AshTypescript.action_lookup/0`, `resource_lookup/0`, `type_lookup/0`,
-  `rpc_action_lookup/0`, `typed_query_lookup/0`. ash_typescript-owned decoration
+  `typed_query_lookup/0`. ash_typescript-owned decoration
   lives under `custom.ash_typescript`, read via `AshTypescript.Manifest.Custom`.
 
 ## Runtime Introspection with Tidewave MCP
@@ -31,23 +31,18 @@ runtime RPC pipeline both read all action/resource/type shape from it.
 
 ```elixir
 # Explore module exports
-mcp__tidewave__project_eval("AshTypescript.Rpc.Pipeline.__info__(:functions)")
+mcp__tidewave__project_eval("AshTypescript.RpcMappingSource.__info__(:functions)")
 
-# Test functions in context
+# Check what an rpc_action resolved to
 mcp__tidewave__project_eval("""
-fields = ["id", %{"user" => ["name"]}]
-AshTypescript.Rpc.RequestedFieldsProcessor.process(
-  AshTypescript.Test.Todo, :read, fields
-)
+runtime = AshRpc.Runtime.from_manifest(AshTypescript.manifest())
+runtime.entrypoints["list_todos"]
+# => %AshRpc.Entrypoint{name: "list_todos", enable_filter?: true, load_restrictions: :none, ...}
 """)
 
 # Check configuration
 mcp__tidewave__project_eval("Application.get_all_env(:ash_typescript)")
 ```
-
-Note the `%{...}` map literal — `{"user" => ["name"]}` (no `%`) is a syntax error.
-`process/3` still works: its optional 4th argument defaults to the configured
-manifest module.
 
 ## Development Patterns
 
@@ -64,29 +59,21 @@ manifest module.
 4. Validate generated TypeScript compiles
 5. Run full test suite
 
-### RPC Pipeline Changes
-1. Test field processing with Tidewave
-2. Write integration tests
-3. Modify pipeline modules
-4. Validate with real data
+### RPC Integration Changes
+Runtime changes go in ash_rpc, not here.
+Here you change `RpcMappingSource`, `RpcProfile` or the `typescript_rpc` DSL, then run the
+integration tests listed in [rpc-integration.md](features/rpc-integration.md) (Integration Tests).
 
 ## Critical Anti-Patterns
 
 - **Don't** use dev environment for AshTypescript commands
 - **Don't** skip TypeScript compilation validation
-- **Don't** modify multiple stages simultaneously without testing
 - **Don't** ignore failing tests in unrelated areas
 
 ## Debugging Patterns
 
-### Field Selection Issues
-Use Tidewave to test field processing step by step
-
 ### Type Generation Issues
 Check schema generation with Tidewave before running full codegen
-
-### Performance Issues
-Profile specific pipeline stages, not entire system
 
 ## Testing Strategies
 
@@ -104,8 +91,8 @@ Both positive (shouldPass) and negative (shouldFail) patterns.
 Ensure we test both http/fetch and channel functions.
 
 These are **type-level only**. After any change to validation-schema codegen,
-constraint handling, or `third_party_types`, also run the runtime suites —
-they compile *and execute* the generated schemas against fixture inputs and are
+constraint handling, or custom-type schemas (`custom_types` entries, built-ins),
+also run the runtime suites — they compile *and execute* the generated schemas against fixture inputs and are
 the only path that catches runtime schema bugs:
 
 ```bash
@@ -120,7 +107,7 @@ The Orchestrator generates multiple files (types, Zod, RPC, routes, namespace re
 
 ## Extension Points
 
-- **Custom types**: Implement `typescript_type_name/0` callback
+- **Custom types**: the manifest's `custom_types` section (`scalar` / `map`, `ts_alias` for an exported name, a field-less `map` to alias a field-bearing NewType), or on a type you own `typescript_type/0` (scalars), `typescript_fields/0` (map-like types), `typescript_type_alias/0` (the alias)
 - **Field formatters**: Custom formatting in result processor
 - **Calculation handlers**: Extend complex calculation support
 - **Error handlers**: Custom error formatting

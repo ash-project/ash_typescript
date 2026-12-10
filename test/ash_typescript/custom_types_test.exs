@@ -26,9 +26,9 @@ defmodule AshTypescript.CustomTypesTest do
       assert Spark.implements_behaviour?(PriorityScore, Ash.Type)
     end
 
-    test "custom type has typescript_type_name/0 callback" do
-      assert function_exported?(PriorityScore, :typescript_type_name, 0)
-      assert PriorityScore.typescript_type_name() == "CustomTypes.PriorityScore"
+    test "custom type has typescript_type/0 callback" do
+      assert function_exported?(PriorityScore, :typescript_type, 0)
+      assert PriorityScore.typescript_type() == "CustomTypes.PriorityScore"
     end
 
     test "custom type has required Ash.Type callbacks" do
@@ -38,9 +38,9 @@ defmodule AshTypescript.CustomTypesTest do
       assert function_exported?(PriorityScore, :storage_type, 1)
     end
 
-    test "complex custom type has typescript callbacks" do
-      assert function_exported?(ColorPalette, :typescript_type_name, 0)
-      assert ColorPalette.typescript_type_name() == "CustomTypes.ColorPalette"
+    test "complex custom type declares its fields instead of a TypeScript name" do
+      assert function_exported?(ColorPalette, :typescript_fields, 0)
+      refute function_exported?(ColorPalette, :typescript_type, 0)
     end
   end
 
@@ -87,17 +87,28 @@ defmodule AshTypescript.CustomTypesTest do
       assert result == "Array<CustomTypes.PriorityScore>"
     end
 
-    test "complex custom type with map storage generates precise TypeScript" do
-      result = Codegen.get_ts_type(%{type: ColorPalette, constraints: []})
-      assert result == "CustomTypes.ColorPalette"
+    test "complex custom type with map storage references its schema alias, a typed map of its fields" do
+      field =
+        AshTypescript.resource_lookup()
+        |> Map.fetch!(AshTypescript.Test.Todo)
+        |> Map.fetch!(:fields)
+        |> Map.fetch!(:color_palette)
+
+      assert %Ash.Info.Manifest.Type{kind: :type_ref, module: ColorPalette} = field.type
+
+      assert Codegen.get_ts_type(field) == "ColorPaletteTypedMapSchema"
+
+      assert ColorPalette
+             |> AshTypescript.TypeSystem.Introspection.named_type_definition()
+             |> AshTypescript.Codegen.TypeMapper.expand_schema() ==
+               ~s({primary: string, secondary: string, accent: string, __type: "TypedMap", __primitiveFields: "primary" | "secondary" | "accent"})
     end
 
-    test "complex custom type no longer generates type definition (it is imported)" do
+    test "a declared custom type generates an alias of its fields" do
       result = Codegen.generate_ash_type_aliases([AshTypescript.Test.Todo])
-      refute result =~ "type ColorPalette = {"
-      refute result =~ "primary: string;"
-      refute result =~ "secondary: string;"
-      refute result =~ "accent: string;"
+
+      assert result =~
+               "export type ColorPalette = {primary: string, secondary: string, accent: string};"
     end
   end
 
@@ -117,7 +128,7 @@ defmodule AshTypescript.CustomTypesTest do
           AshTypescript.Test.Todo
         ])
 
-      assert schema =~ "colorPalette: CustomTypes.ColorPalette | null"
+      assert schema =~ "colorPalette: ColorPaletteTypedMapSchema | null"
     end
 
     test "full TypeScript generation includes import statements" do
@@ -136,11 +147,11 @@ defmodule AshTypescript.CustomTypesTest do
     end
   end
 
-  describe "NewType with typescript_type_name" do
+  describe "NewType with typescript_type" do
     test "NewType wrapping :float is detected as custom type" do
       assert Ash.Type.NewType.new_type?(Percentage)
-      assert function_exported?(Percentage, :typescript_type_name, 0)
-      assert Percentage.typescript_type_name() == "CustomTypes.Percentage"
+      assert function_exported?(Percentage, :typescript_type, 0)
+      assert Percentage.typescript_type() == "CustomTypes.Percentage"
     end
 
     test "get_ts_type/2 maps NewType with custom name instead of unwrapping" do

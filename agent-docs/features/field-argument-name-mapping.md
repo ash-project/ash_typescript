@@ -18,13 +18,13 @@ TypeScript has stricter identifier rules than Elixir. Common Elixir naming patte
 
 ## Invalid Name Patterns
 
-**Detected by verifiers as requiring mapping:**
+**Rejected by the manifest's name check unless mapped** (a formatter-made client
+name must be an identifier, and its raw name can't match `~r/_+\d/`):
 
 ```elixir
-# Invalid patterns (regex: ~r/_+\d|\?/)
 :field_1           # Underscore followed by digit
 :address_line_2    # Underscore followed by digit
-:is_active?        # Question mark
+:is_active?        # Question mark ("isActive?" isn't an identifier)
 :item__3           # Multiple underscores followed by digit
 
 # Valid patterns (no mapping needed)
@@ -82,28 +82,7 @@ typescript do
 end
 ```
 
-### Runtime Behavior
-
-**Bidirectional mapping** is applied automatically:
-
-```elixir
-# Input mapping (TypeScript → Elixir)
-Rpc.run_action(:domain, conn, %{
-  "action" => "create_user",
-  "resource" => "User",
-  "input" => %{
-    "addressLine1" => "123 Main St"  # Mapped to :address_line_1
-  }
-})
-
-# Output mapping (Elixir → TypeScript)
-result = %{
-  "success" => true,
-  "data" => %{
-    "addressLine1" => "123 Main St"  # Original :address_line_1 mapped
-  }
-}
-```
+> **Runtime:** input and output both use the mapped name.
 
 ## Action Argument Mapping with `argument_names`
 
@@ -150,19 +129,7 @@ searchUsers({
 })
 ```
 
-### Runtime Behavior
-
-**Input-only mapping** (arguments are only sent to server):
-
-```elixir
-Rpc.run_action(:domain, conn, %{
-  "action" => "read_with_filter",
-  "resource" => "User",
-  "input" => %{
-    "isActive" => true  # Mapped to :is_active?
-  }
-})
-```
+> **Runtime:** clients send the mapped name (`isActive`); the action receives `:is_active?`.
 
 ## Custom Type Field Mapping with `typescript_field_names/0`
 
@@ -171,7 +138,7 @@ Rpc.run_action(:domain, conn, %{
 Map/keyword/tuple type constraints with invalid field names cannot be used directly:
 
 ```elixir
-# This will fail verification!
+# This fails the manifest compile!
 attribute :metadata, :map do
   constraints fields: [
     field_1: [type: :string],        # Invalid name
@@ -265,78 +232,96 @@ end
 
 ## Verification System
 
-### Three Verifiers
+### Two Checks
 
-**1. VerifyFieldNames** - Checks resource-level fields
+**1. `AshTypescript.Manifest.NameCheck`** (`lib/ash_typescript/manifest/name_check.ex`)
+checks every client name the decorated manifest gives codegen, when the manifest
+compiles (run last by `DecorateManifest`). It walks one slot per name, read from the
+`custom.ash_rpc` decoration as `ClientNames` reads it:
 
-```elixir
-# Verifies all public attributes, relationships, calculations, aggregates
-# after applying field_names mapping don't have invalid patterns
-```
+- `:resource_field`: public attributes, relationships, calculations and aggregates of
+  every decorated resource, embedded ones included;
+- `:calculation_argument`, `:action_argument` (once per `{resource, action}`; an input
+  named like a resource field and without an `argument_names` entry takes the field's
+  name, so it is reported as the field), `:metadata_field`;
+- `:type_field` and `:union_member`: the fields of maps, keywords, tuples, structs
+  and custom types, and union members, at every position `TypeUses.positions/1`
+  returns (action arguments and returns, resource fields, routes, publications),
+  named types once at their definition;
+- `:route_argument`.
 
-**2. VerifyMappedFieldNames** - Validates `field_names` configuration
+Each slot records where its name came from (`:formatter`, `field_names`,
+`argument_names`, `metadata_field_names`, `typescript_field_names/0`, `client_name`),
+read from the decoration's override maps. The rule is
+`NameValidation.check_client_name/3`: the name must be an identifier
+(`identifier?/1`), and a formatter-made name's raw name can't match `_+\d`. An
+explicit name is only checked for validity, so `argument_names [act: [line_1:
+"line_1"]]` is accepted. The same walk checks binding names (RPC functions and the
+per-rpc type names `FunctionNames` builds (`<Rpc>Result`, `<Rpc>Fields`,
+`Infer<Rpc>Result`, `<Rpc>Config`, `<Rpc>Metadata`, `<Rpc>Schema`), typed
+query consts, route functions and schemas, typed channel events and payload types)
+and type aliases; the rules live in `AshTypescript.NameValidation`, the walk holds
+none of its own. Under a custom (MFA) output formatter the static keys are client
+slots too, owner `:static`: the response and client-only keys
+(`Helpers.static_client_names/0`: `hasMore`, `fetchOptions`, …) and the request keys
+of ash_rpc's vocabulary (`getBy`, `limit`, …). Fields of a resource without the `AshTypescript.Resource`
+extension (an embedded resource or struct-argument target the manifest reaches)
+have slots marked `exposed?: false`; their fix adds the extension and a
+`field_names` entry. When the raw name is usable as is (`field_names_key?/1` is
+false) but the formatter's result isn't, the fix is "change the formatter" (plus
+`argument_names` / `metadata_field_names` for those kinds). Binding names follow
+the same idea: when the raw `rpc_action` / `typed_query` / route name is usable as is
+(`NameValidation.usable_raw_binding_name?/1`) but the formatted name isn't an
+identifier, the fix is "change the formatter, or rename the …" (plus
+`ts_fields_const_name` for a typed query const). Anything the manifest doesn't reach
+has no slots.
+
+Every problem fails the compile in one `Spark.Error.DslError` at path `[:names]`
+(an error, not a verifier warning), so codegen never sees an invalid name.
+
+**2. `VerifyMappedFieldNames`** (resource verifier) validates the `field_names`
+configuration:
 
 ```elixir
 # Ensures:
 # - Keys reference existing fields
-# - Keys are actually invalid names
-# - Values are valid replacement names
+# - Keys need a mapping (contain _+digits or ?, or aren't identifiers:
+#   NameValidation.field_names_key?/1)
+# - Values are strings
 ```
 
-**3. VerifyMapFieldNames** - Checks composite type constraints
-
-```elixir
-# Detects invalid field names in:
-# - :map type constraints
-# - :keyword type constraints
-# - :tuple type constraints
-# - Union type members
-# - Nested composite types
-```
+So `field_names "attr-dash": "attrDash"` maps a dashed attribute, and
+`field_names title: "heading"` is rejected. Whether a value is an identifier is
+`NameCheck`'s.
 
 ### Error Messages
 
-**Resource field verification failure** (abridged — `verify_field_names.ex:88-129` also
-emits a generated `Example for <Module>: typescript do field_names ... end` block):
+**Name check failure** (one section per family, one group per owner, one line per
+problem with its fix; pinned by `name_check_test.exs`' full-message test):
 
 ```
-Invalid field names found that contain question marks, or numbers preceded by underscores.
-These patterns are not allowed in TypeScript generation.
+Invalid generated names found.
 
-Invalid field names in resource MyApp.User:
-  - attribute address_line_1 → address_line1
-  - calculation total_items_2 → total_items2
+Client names (keys of generated objects) must be TypeScript identifiers
+([A-Za-z_$][A-Za-z0-9_$]*). A name the formatter makes from a raw name with an underscore
+before a digit (line_1) is rejected too, since its client name (line1) doesn't tell line_1
+from line1.
 
-Names should use standard camelCase or snake_case patterns without numbered suffixes.
-You can use field_names in the typescript section to provide valid alternatives.
-
-Example for User:
-
-    typescript do
-      field_names address_line_1: "addressLine1", total_items_2: "totalItems2"
-    end
+  Resource MyApp.Task:
+    - field :address_line_1 → "addressLine1" (formatted), underscore before a digit: add it to field_names in the resource's typescript block, e.g. address_line_1: "addressLine1"
+    - metadata :field_1 of RPC action :read_tasks → "field1" (formatted), underscore before a digit: add it to the RPC action's metadata_field_names, e.g. field_1: "field1"
+    - field :settings.field_1 → "field1" (formatted), underscore before a digit: wrap it in an Ash.Type.NewType with typescript_field_names/0
+    - argument :field_2 of action :update (RPC actions update_task) → "field2" (formatted), underscore before a digit: add it to argument_names for the action, e.g. update: [field_2: "field2"]
+    - field :is_active? → "isActive?" (formatted), not an identifier: add it to field_names in the resource's typescript block, e.g. is_active?: "isActive"
 ```
 
-**Composite type verification failure.** The header is dynamic
-(`verify_map_field_names.ex:192-202`) — `<error_types>` is one of
-`map/keyword/tuple type constraints`, `union member names`, or
-`map/keyword/tuple type constraints and union member names`, and the closing fix
-instructions vary to match:
-
-```
-Invalid field names found in map/keyword/tuple type constraints.
-These patterns are not allowed in TypeScript generation.
-
-Invalid constraint field names in attribute :metadata on resource MyApp.Resource:
-    - field_1 → field1
-    - is_active? → is_active
-
-Create a custom Ash.Type.NewType using map/keyword/tuple as a subtype,
-and define the `typescript_field_names/0` callback to map invalid field names to valid ones.
-```
+A field inside a type is named by its path (`:settings.field_1`, `:entries[].entry_1`,
+`:returns.address_line_1` for a route result). An explicit name that isn't an
+identifier names its source: `- field :attr_1 → "attr-dash" (field_names), not an
+identifier: change the field_names value`.
 
 **Mapped field validation failure** (verbatim from
-`lib/ash_typescript/resource/verifiers/verify_mapped_field_names.ex:128-152`):
+`lib/ash_typescript/resource/verifiers/verify_mapped_field_names.ex`):
 
 ```
 Invalid field_names configuration found:
@@ -346,15 +331,27 @@ Invalid field_names configuration found:
 
 Requirements:
 - Keys must reference existing fields on the resource
-- Keys must be invalid names (containing _+digits or ?)
-- Values must be strings representing the exact TypeScript client name
-- Values must be valid TypeScript identifiers (e.g., "isActive", "addressLine1")
+- Keys must need a mapping (containing _+digits or ?, or not an identifier)
+- Values must be strings representing the exact TypeScript client name (e.g., "isActive", "addressLine1")
 ```
 
-The three error-part variants are:
+The error-part variants are:
 - `- Field <name> does not exist on resource <resource>`
 - `- Field <name> is already a valid name and doesn't need mapping`
 - `- Replacement name <inspect(name)> must be a string, not an atom. Use "<name>" instead of :<name>`
+
+**Argument mapping validation failure** (verbatim from
+`lib/ash_typescript/resource/verifiers/verify_argument_names.ex`): every key must be a declared
+argument of an existing action, since an entry wins over the name of a field the argument shares
+a name with, and would rename an accepted attribute on input only.
+
+```
+Invalid argument_names configuration found:
+
+- :title_1 of action :create on MyApp.Todo is an attribute the action accepts, not an argument: give it its client name with field_names
+- :nope of action :search on MyApp.Todo is not an argument of the action
+- Action :missing does not exist on MyApp.Todo
+```
 
 ## Integration Points
 
@@ -375,79 +372,114 @@ Field/argument mapping affects:
    - Function signatures use mapped argument names
    - Field selection syntax uses mapped field names
 
-4. **Validation Error Schemas** (`lib/ash_typescript/rpc/validation_error_schemas.ex`)
-   - Generates the TypeScript validation-error types using mapped field names
-   - This is a *codegen* module, not a runtime pipeline stage
+### Runtime
 
-### RPC Pipeline
+The mappings reach the runtime through `AshTypescript.RpcMappingSource`: `field_names/1`,
+`argument_names/2` and `type_field_names/1` supply client names when the manifest is decorated
+(see [rpc-integration.md](rpc-integration.md)).
 
-Mapping is handled in the RPC pipeline via the unified `ValueFormatter`:
-
-1. **Input Formatting** (`lib/ash_typescript/rpc/input_formatter.ex`)
-   - `InputFormatter.format/6` delegates to `ValueFormatter.format/7` with direction `:input`
-   - Maps TypeScript field/argument names → Elixir names
-   - Applies before Ash action execution
-
-2. **Output Formatting** (`lib/ash_typescript/rpc/output_formatter.ex`)
-   - `OutputFormatter.format/6` delegates to `ValueFormatter.format/7` with direction `:output`
-   - Maps Elixir field names → TypeScript names
-   - Applies after result processing
-
-**Where the mappings come from (0.18)**: all lookups read *precomputed decoration*
-off the manifest via `AshTypescript.Manifest.Custom` — never live resource
-introspection:
-
-| Direction | Call |
-|-----------|------|
-| Client name → internal atom (resource field) | `Custom.original_field_name/2` |
-| Internal atom → client name (resource field) | `FieldFormatter.format_field_for_client/3` → `Custom.formatted_field_name/3` |
-| Action argument names | `Custom.original_argument_name/3` / `Custom.mapped_argument_name/3` |
-| `typescript_field_names/0` types | `Custom.type_field_name_mappings_pair/1`, falling back to `Helpers.typescript_field_names/1` |
+Codegen reads the same decoration; see the next section.
 
 The pre-0.18 helpers `AshTypescript.Resource.Info.get_original_field_name/2` and
-`get_original_argument_name/3` were **deleted** — do not reintroduce them.
-`get_mapped_argument_name/3` still exists and is used by codegen and verifiers.
+`get_original_argument_name/3` were **deleted**, and so were `get_mapped_field_name/2`,
+`get_mapped_argument_name/3`, `AshTypescript.Rpc.Info.get_mapped_metadata_field_name/2` and
+`AshTypescript.TypeSystem.Introspection.get_typescript_field_names_map/1`: do not reintroduce
+them.
+
+## Where codegen gets names
+
+Every client name codegen emits comes from the `custom.ash_rpc` decoration, the one
+the runtime matches requests against, through `AshTypescript.Codegen.ClientNames`
+(`lib/ash_typescript/codegen/client_names.ex`):
+
+| Reader | Reads | Used for |
+|---|---|---|
+| `resource_field/2` | `AshRpc.Manifest.Custom.field_names/1` | Attributes, calculations, aggregates and relationships of resources and embedded resources (schemas, field selection, filter/sort types, `getBy` / `identity` keys, typed queries) |
+| `calculation_argument/3` | `Custom.calculation_argument_names/2` (inverted) | Calculation `args` |
+| `action_input/3` | `Custom.action_expected_input_keys/1` (inverted) | Action inputs and Zod/Valibot input schemas |
+| `type_field/2` | `Custom.type_field_names/1` (`:type_ref` resolved through `AshTypescript.type_lookup/0`) | Typed maps, structs, keywords and tuples |
+| `union_member/2` | `Custom.type_member_names/1` | Union members |
+| `metadata_field/2` | `Custom.entrypoint_metadata_field_names/1` on the wire entrypoint (`wire_entrypoint!/1`) | Action metadata names, used as written |
+| `vocabulary!/2,3` | `AshRpc.Manifest.vocabulary/1` (scopes `:params`, `:page`, `:query_opts`, `:filter_ops`) | Request keys (`action`, `getBy`, `page`, `limit`, `args`, …, through `Helpers.formatted_*_field/0`), filter operator, function and connective keys (`eq`, `notEq`, `and`), `run_typed_query/4`'s wire keys |
+
+- Resources and named types are looked up through `AshTypescript.resource_lookup/0` /
+  `type_lookup/0`, so `AshTypescript.with_manifest/2` applies.
+- A miss raises `ArgumentError` ("no client name for …", "is not in the manifest",
+  "is not decorated"). There is no formatter fallback: a gap is fixed by decorating the
+  node when the manifest is built. Every named type codegen renders, route-only types
+  included, is in the manifest
+  (`AshTypescript.TypeSystem.Introspection.named_type_definition/1` raises otherwise).
+- A typed query's `fields` may name fields, envelope and page keys, filter keys and
+  sorts by client-name strings, as a client would. `TypedQueries` resolves those to
+  internal names first with `AshRpc.ClientNames` (the lookups the runtime's field
+  selector and filter use), then names them through `ClientNames`, so string and atom
+  forms render the same. They hold under one formatter only, which is why the
+  string-name fixtures live in an inline manifest
+  (`test/ash_typescript/rpc/typed_query_client_names_test.exs`), not the test domain.
+  Filter values are rendered through each operator's value type
+  (`AshRpc.Introspection.filter_operator_value_type/2`, the rule ash_rpc's `FilterInput`
+  reads them by, which the filter types use too: `has` takes an element of an array
+  field, `intersects` a list of them):
+  union members, typed fields and union-member names are named through `ClientNames`
+  in the input shape `TypeMapper.map_plain_type(type, :input)` gives the filter types
+  (a tuple value by its element names, in order). A list filter renders as `and` of
+  its statements (a keyword entry is one statement) and keyword operators as the map
+  form, as `FilterInput` reads them.
+- Resources take overrides only from the `typescript` DSL (`field_names`,
+  `argument_names`). A `typescript_field_names/0` function on a resource is ignored;
+  the callback applies to types.
+- Resources without the `AshTypescript.Resource` extension that are reached as struct
+  arguments, and embedded resources without it, are decorated with formatter-only names
+  (`exposed: false`).
+- Only `AshTypescript.RpcMappingSource` and compile-time checks (`VerifyMappedFieldNames`,
+  `AshTypescript.CustomTypes`) read the DSL and `typescript_field_names/0`. `test/ash_typescript/codegen_name_source_guard_test.exs`
+  fails if any other codegen module does (the allowlist is `ClientNames`).
+- `test/ash_typescript/codegen/client_names_agreement_test.exs` checks that emitted names
+  equal the decorated names under camel, pascal and snake case, and
+  `test/ash_typescript/codegen/manifest_names_mismatch_test.exs` pins the cases that used
+  to disagree.
+- Formatter-only names remain for the response and client-only keys (`hasMore`,
+  `success`, `fetchOptions`, error fields; pinned against an ash_rpc response in
+  `test/ash_typescript/codegen/vocabulary_test.exs`), TS identifiers and path-param keys
+  (`AshTypescript.FieldFormatter.format_field_name/2`). Which filter operators and
+  functions are typed is `FilterTypes.typed_filter_ops/0`; the same test fails when
+  ash_rpc's `:filter_ops` vocabulary gains a name that is neither typed nor listed as
+  deliberately untyped.
 
 ## Testing Strategy
 
 ### Test Levels
 
-**1. Verifier Tests**
+**1. Name Check Tests**
 ```elixir
-# test/ash_typescript/resource/verify_field_names_test.exs
-# test/ash_typescript/resource/verify_map_field_names_test.exs
-# test/ash_typescript/resource/verify_nested_map_field_names_test.exs
-# VerifyMappedFieldNames has no dedicated file — it is exercised through
-# verify_field_names_test.exs / typescript_field_names_test.exs via
-# AshTypescript.VerifierChecker.check_all_verifiers/1
+# test/ash_typescript/name_validation_test.exs       — one row per rule verdict
+# test/ash_typescript/manifest/name_check_test.exs   — the walk (slots) and the report
+# test/ash_typescript/manifest/name_check/          — end to end through the manifest
+#   compile
+# test/ash_typescript/name_check_guard_test.exs      — every name codegen emits is a
+#   slot at its position
+# test/ash_typescript/resource/verify_mapped_field_names_test.exs — VerifyMappedFieldNames,
+#   through AshTypescript.VerifierChecker
 ```
 
 **2. Type Generation Tests**
 ```elixir
-# test/ash_typescript/resource/typescript_field_names_test.exs
+# test/ash_typescript/resource/typescript_field_names_codegen_test.exs
 test "generates TypeScript types with mapped field names" do
-  type_code = AshTypescript.Codegen.generate_all_schemas_for_resource(resource, [resource])
+  type_code = AshTypescript.Codegen.generate_all_schemas_for_resources([resource], [resource])
 
   assert type_code =~ "field1: string"
   refute type_code =~ "field_1:"
 end
 ```
 
-**3. RPC Integration Tests**
-```elixir
-# test/ash_typescript/rpc/rpc_field_argument_mapping_test.exs
-test "create action with mapped field names" do
-  result = Rpc.run_action(:domain, conn, %{
-    "action" => "create_user",
-    "input" => %{"addressLine1" => "123 Main St"},
-    "fields" => ["addressLine1"]
-  })
+**3. On the decoration, and one round trip**
 
-  assert %{"success" => true, "data" => user} = result
-  assert user["addressLine1"] == "123 Main St"
-  refute Map.has_key?(user, "address_line_1")
-end
-```
+`test/ash_typescript/rpc_mapping_source_test.exs` checks that `field_names`, `argument_names`
+(as the actions' wire input keys) and `typescript_field_names/0` land in `custom.ash_rpc`.
+`test/ash_typescript/rpc/mapped_names_round_trip_test.exs` keeps a read and an update that send
+mapped arguments and select mapped fields, and the same names under `pascal_case`. Translating client names on the wire is ash_rpc's
+(`field_name_translation_test.exs`).
 
 **4. TypeScript Compilation Tests**
 
@@ -524,18 +556,16 @@ end
 | File | Purpose |
 |------|---------|
 | `lib/ash_typescript/resource.ex` | DSL definition for field_names and argument_names |
-| `lib/ash_typescript/resource/verifiers/verify_field_names.ex` | Resource-level field verification |
+| `lib/ash_typescript/manifest/name_check.ex` | The walk over the decorated manifest: every client, binding and alias name, and the report |
+| `lib/ash_typescript/name_validation.ex` | The name rules (`check_client_name/3`, …), pure functions of one name |
 | `lib/ash_typescript/resource/verifiers/verify_mapped_field_names.ex` | field_names configuration validation |
-| `lib/ash_typescript/resource/verifiers/verify_map_field_names.ex` | Composite type constraint verification |
 | `lib/ash_typescript/codegen/resource_schemas.ex` | Resource schema generation with mapped names |
 | `lib/ash_typescript/codegen/type_mapper.ex` | TypeScript type mapping |
-| `lib/ash_typescript/manifest/custom.ex` | **Manifest decoration accessors** — `field_name_mappings/1`, `reverse_field_name_mappings/1`, `mapped_field_name/2`, `original_field_name/2`, `formatted_field_name/3`, `argument_name_mappings_for_action/2`, `mapped_argument_name/3`, `original_argument_name/3`, `type_field_name_mappings_pair/1` |
-| `lib/ash_typescript/field_formatter.ex` | `format_field_for_client/3` — output-side name resolution |
-| `lib/ash_typescript/rpc/value_formatter.ex` | Unified type-aware formatting (input/output) |
-| `lib/ash_typescript/rpc/input_formatter.ex` | Input formatting (TS → Elixir, delegates to ValueFormatter) |
-| `lib/ash_typescript/rpc/output_formatter.ex` | Output formatting (Elixir → TS, delegates to ValueFormatter) |
+| `lib/ash_typescript/rpc_mapping_source.ex` | `AshRpc.MappingSource` impl — supplies client names to the `custom.ash_rpc` decoration |
+| `lib/ash_typescript/codegen/client_names.ex` | **Every client name codegen emits**, read from `custom.ash_rpc` |
 | `lib/ash_typescript/codegen/zod_schema_generator.ex` | Zod schema with mapped names |
-| `test/ash_typescript/rpc/rpc_field_argument_mapping_test.exs` | End-to-end mapping tests |
+| `test/ash_typescript/rpc_mapping_source_test.exs` | The mappings in `custom.ash_rpc` |
+| `test/ash_typescript/rpc/mapped_names_round_trip_test.exs` | Requests with mapped arguments and fields, also under `pascal_case` |
 | `test/support/resources/user.ex` | Example resource with mappings |
 | `test/support/types/custom_metadata.ex` | Example custom type with callback |
 
@@ -567,14 +597,14 @@ end
 
 - Mapping is performed at runtime during RPC pipeline
 - Minimal overhead (simple map lookups)
-- Verifiers run at compile time (no runtime cost)
+- Name checks run when the manifest compiles (no runtime cost)
 - TypeScript compilation validates mapped names
 
 ## Migration Strategy
 
 ### Adding Mappings to Existing Resources
 
-1. **Identify invalid fields** - Run codegen to see verifier errors
+1. **Identify invalid fields** - Compile; "Invalid generated names found." lists each one with its fix
 2. **Add mappings** - Add `field_names` and `argument_names` to `typescript` block
 3. **Update TypeScript clients** - Use new mapped names in client code
 4. **Test thoroughly** - Verify both input and output mapping works
@@ -582,7 +612,7 @@ end
 ### Example Migration
 
 ```elixir
-# Before (fails verification)
+# Before (fails the manifest compile)
 typescript do
   type_name "User"
 end
@@ -591,7 +621,7 @@ attributes do
   attribute :address_line_1, :string, public?: true
 end
 
-# After (passes verification)
+# After (compiles)
 typescript do
   type_name "User"
   field_names address_line_1: "addressLine1"
@@ -618,9 +648,9 @@ const user = await createUser({
 
 ## Troubleshooting
 
-### Verifier Errors Won't Clear
+### Name Errors Won't Clear
 
-**Problem**: Added field mapping but still get verifier errors
+**Problem**: Added field mapping but still get "Invalid generated names found."
 
 **Solution**: Ensure mapping is in correct format (values must be strings):
 ```elixir
@@ -631,14 +661,17 @@ field_names address_line_1: :address_line1
 field_names address_line_1: "addressLine1"
 ```
 
+A stale manifest serves stale mappings to both codegen and the runtime. If the manifest module didn't recompile, force it with `mix compile --force`.
+
 ### Mapped Names Still Invalid
 
 **Problem**: Replacement name is also invalid
 
-**Solution**: Ensure replacement doesn't contain invalid patterns:
+**Solution**: Ensure the replacement is a TypeScript identifier (a mapped name is used
+as written, so `"address_line_1"` is accepted):
 ```elixir
-# Wrong - replacement still has underscore before digit
-field_names address_line_1: "address_line_1_new"
+# Wrong - not an identifier
+field_names address_line_1: "address-line-1"
 
 # Correct
 field_names address_line_1: "addressLine1"
@@ -655,17 +688,14 @@ field_names address_line_1: "addressLine1"
 
 ### Runtime Mapping Not Working
 
-**Problem**: Input/output uses original names instead of mapped names
+**Problem**: Requests or responses use the original names instead of the mapped names
 
 **Solution**:
-1. Verify resource has `AshTypescript.Resource` extension
-2. Inspect the *manifest* decoration, not live resource info — the runtime reads only
-   the manifest:
+1. Verify the resource has the `AshTypescript.Resource` extension
+2. Inspect the manifest decoration, not live resource info. The runtime reads client names
+   only from the manifest:
    ```elixir
    AshTypescript.Manifest.Custom.resolve_resource(MyApp.User)
-   |> AshTypescript.Manifest.Custom.field_name_mappings()
+   |> AshRpc.Manifest.Custom.field_names()
    ```
-   (`Ash.Resource.Info` will happily show a field the pipeline cannot see.)
-3. Confirm the manifest module actually recompiled — a stale manifest serves stale
-   mappings. Force it with `mix compile --force` if in doubt.
-4. Ensure RPC pipeline is used (not direct Ash.Query)
+3. If the mapping is missing there, the manifest is stale: force a recompile with `mix compile --force`

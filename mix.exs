@@ -15,7 +15,7 @@ defmodule AshTypescript.MixProject do
     [
       app: :ash_typescript,
       version: @version,
-      elixir: "~> 1.15",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       package: package(),
@@ -29,16 +29,52 @@ defmodule AshTypescript.MixProject do
         plt_add_apps: [:mix]
       ],
       usage_rules: usage_rules(),
-      consolidate_protocols: Mix.env() != :test
+      consolidate_protocols: Mix.env() != :test,
+      test_coverage: test_coverage()
+    ]
+  end
+
+  # `mix test --cover` measures the library: the installer (out of the
+  # threshold's scope by decision; its tests exercise it only partly, through
+  # Igniter's test helpers), the modules Spark generates for each DSL section
+  # and entity, and the test fixtures in `test/support` are not counted.
+  defp test_coverage do
+    [
+      summary: [threshold: 90],
+      ignore_modules: [
+        ~r/^AshTypescript\.Installer\./,
+        Mix.Tasks.AshTypescript.Install,
+        Mix.Tasks.AshTypescript.NpmInstall,
+        ~r/^AshTypescript\.TypedController\.Dsl\.TypedController\./,
+        ~r/^AshTypescript\.TypedChannel\.Dsl\.TypedChannel\./,
+        ~r/^AshTypescript\.Rpc\.TypescriptRpc\./,
+        ~r/^AshTypescript\.Manifest\.Dsl\.CustomTypes\./,
+        ~r/^AshTypescript\.Resource\.Typescript\./,
+        ~r/^AshTypescript\.Test\./,
+        ~r/^Inspect\.AshTypescript\.Test\./,
+        AshTypescript.TestApp,
+        AshDoubleEntry.ULID,
+        AshDoubleEntry.ULID.EctoType,
+        AshMoney.Types.Money,
+        AshMoney.Types.Money.EctoType
+      ]
     ]
   end
 
   # Read by `mix usage_rules.sync` (and its `--check` run in `mix check`):
-  # link every dependency's usage rules into AGENTS.md as `@deps/...` references.
+  # link the usage rules relevant to developing this library into AGENTS.md as
+  # `@deps/...` references. App-building rules (phoenix, ash_postgres, Ash
+  # migrations/generators) are left out on purpose.
   defp usage_rules do
     [
       file: "AGENTS.md",
-      usage_rules: {:all, link: :at}
+      usage_rules: [
+        {:ash, link: :at, except: [:migrations, :generating_code]},
+        {:spark, link: :at},
+        {:igniter, link: :at},
+        {:ex_check, link: :at},
+        {:usage_rules, link: :at, except: [:otp]}
+      ]
     ]
   end
 
@@ -46,6 +82,8 @@ defmodule AshTypescript.MixProject do
     [
       preferred_envs: [
         "test.codegen": :test,
+        "test.codegen_variants": :test,
+        "test.agreement": :test,
         "test.test_valibot": :test,
         tidewave: :test
       ]
@@ -58,6 +96,14 @@ defmodule AshTypescript.MixProject do
       "local" -> [path: "../ash", override: true]
       "main" -> [git: "https://github.com/ash-project/ash.git", override: true]
       version -> "~> #{version}"
+    end
+  end
+
+  def ash_rpc_version do
+    case System.get_env("ASH_RPC_VERSION") do
+      "local" -> [path: "../ash_rpc", override: true]
+      "main" -> [github: "ash-project/ash_rpc", branch: "main", override: true]
+      _ -> "~> 0.2.0"
     end
   end
 
@@ -105,6 +151,20 @@ defmodule AshTypescript.MixProject do
     [
       main: "readme",
       source_ref: "v#{@version}",
+      # These name removed and internal functions on purpose.
+      skip_undefined_reference_warnings_on: [
+        "CHANGELOG.md",
+        "documentation/upgrading/upgrading-to-0.20.md",
+        # Their specs name types of the internal AshTypescript.CustomTypes.
+        "t:AshTypescript.Manifest.Custom.type_custom/0",
+        "AshTypescript.Manifest.Custom.type_alias_names/1",
+        "AshTypescript.Manifest.Custom.custom_types/1"
+      ],
+      # Internal modules and functions that module docs name on purpose:
+      # shown as code, not linked.
+      skip_code_autolink_to: [
+        "AshTypescript.Manifest.PlainData"
+      ],
       logo: "logos/small-logo.png",
       extra_section: "GUIDES",
       extras: [
@@ -146,6 +206,9 @@ defmodule AshTypescript.MixProject do
         "documentation/reference/mix-tasks.md",
         "documentation/reference/troubleshooting.md",
 
+        # Upgrading
+        "documentation/upgrading/upgrading-to-0.20.md",
+
         # DSLs
         {"documentation/dsls/DSL-AshTypescript.Rpc.md",
          search_data: Spark.Docs.search_data_for(AshTypescript.Rpc)},
@@ -155,6 +218,8 @@ defmodule AshTypescript.MixProject do
          search_data: Spark.Docs.search_data_for(AshTypescript.TypedController.Dsl)},
         {"documentation/dsls/DSL-AshTypescript.TypedChannel.md",
          search_data: Spark.Docs.search_data_for(AshTypescript.TypedChannel.Dsl)},
+        {"documentation/dsls/DSL-AshTypescript.Manifest.md",
+         search_data: Spark.Docs.search_data_for(AshTypescript.Manifest.Dsl)},
 
         # About
         "CHANGELOG.md"
@@ -165,6 +230,7 @@ defmodule AshTypescript.MixProject do
         Features: ~r'documentation/features',
         Advanced: ~r'documentation/advanced',
         Reference: ~r'documentation/reference',
+        Upgrading: ~r'documentation/upgrading',
         DSLs: ~r'documentation/dsls',
         "About AshTypescript": [
           "CHANGELOG.md"
@@ -191,9 +257,9 @@ defmodule AshTypescript.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:ash, ash_version("~> 3.27")},
-      {:ash_authentication, "~> 4.0", optional: true},
-      {:ash_phoenix, "~> 2.0"},
+      {:ash, ash_version("~> 3.40 and >= 3.40.1")},
+      {:ash_rpc, ash_rpc_version()},
+      {:phoenix, "~> 1.7"},
       {:ash_postgres, "~> 2.0", only: [:dev, :test]},
       {:git_ops, "~> 2.0", only: [:dev], runtime: false},
       {:spark, "~> 2.0"},
@@ -202,6 +268,8 @@ defmodule AshTypescript.MixProject do
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:dialyxir, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:igniter, "~> 0.7", only: [:dev, :test]},
+      # Igniter.Test.phx_test_project/1 (installer tests) needs Phx.New.Generator
+      {:phx_new, "~> 1.8", only: :test, runtime: false},
       {:ex_doc, "~> 0.37", only: [:dev, :test], runtime: false},
       {:makeup_syntect, "~> 0.1", only: [:dev, :test], runtime: false},
       {:sobelow, ">= 0.0.0", only: [:dev, :test], runtime: false},
@@ -218,11 +286,15 @@ defmodule AshTypescript.MixProject do
   defp aliases do
     [
       "test.codegen": "ash_typescript.codegen",
+      "test.codegen_variants": "run -e 'AshTypescript.Test.CodegenVariants.generate!()'",
+      "test.agreement": "run -e 'AshTypescript.Test.SelectionAgreement.check!()'",
       "test.compile_generated": "cmd cd test/ts && npm run compileGenerated",
       "test.compile_should_pass": "cmd cd test/ts && npm run compileShouldPass",
       "test.compile_should_fail": "cmd cd test/ts && npm run compileShouldFail",
       "test.test_zod": "cmd cd test/ts && npm run testZod",
       "test.test_valibot": "cmd cd test/ts && npm run testValibot",
+      "test.test_channel_hooks": "cmd cd test/ts && npm run testChannelHooks",
+      "test.test_route_helpers": "cmd cd test/ts && npm run testRouteHelpers",
       tidewave:
         "run --no-halt -e 'port = String.to_integer(System.get_env(\"TIDEWAVE_PORT\") || \"4012\"); Agent.start(fn -> Bandit.start_link(plug: Tidewave, port: port) end)'",
       sobelow: "sobelow --skip",
@@ -234,9 +306,9 @@ defmodule AshTypescript.MixProject do
       sync_usage_rules: ["usage_rules.sync"],
       credo: "credo --strict",
       "spark.formatter":
-        "spark.formatter --extensions AshTypescript.Rpc,AshTypescript.Resource,AshTypescript.TypedController.Dsl,AshTypescript.TypedChannel.Dsl",
+        "spark.formatter --extensions AshTypescript.Rpc,AshTypescript.Resource,AshTypescript.TypedController.Dsl,AshTypescript.TypedChannel.Dsl,AshTypescript.Manifest.Dsl",
       "spark.cheat_sheets":
-        "spark.cheat_sheets --extensions AshTypescript.Rpc,AshTypescript.Resource,AshTypescript.TypedController.Dsl,AshTypescript.TypedChannel.Dsl"
+        "spark.cheat_sheets --extensions AshTypescript.Rpc,AshTypescript.Resource,AshTypescript.TypedController.Dsl,AshTypescript.TypedChannel.Dsl,AshTypescript.Manifest.Dsl"
     ]
   end
 end

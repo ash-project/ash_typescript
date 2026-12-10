@@ -15,7 +15,7 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AshTypescript.Codegen.ZodSchemaGenerator
+  alias AshTypescript.Codegen.{SchemaCore, ZodSchemaGenerator}
   alias AshTypescript.Test.NestedArrayConstraints
   alias AshTypescript.Test.OrgTodo
   alias AshTypescript.Test.Todo
@@ -97,21 +97,21 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
           "array_constraints"
         )
 
-      assert zod_schema =~ "minimumReferenceIds: z.array(z.uuid()).min(1)"
+      assert zod_schema =~ "minimumReferenceIds: z.array(z.guid()).min(1)"
     end
 
     test "generates max_length constraint for array arguments" do
       action = AshTypescript.Test.SpecHelpers.spec_action(OrgTodo, :validate_array_constraints)
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "array_constraints")
 
-      assert zod_schema =~ "maximumReferenceIds: z.array(z.uuid()).max(16)"
+      assert zod_schema =~ "maximumReferenceIds: z.array(z.guid()).max(16)"
     end
 
     test "generates both array cardinality constraints" do
       action = AshTypescript.Test.SpecHelpers.spec_action(OrgTodo, :validate_array_constraints)
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "array_constraints")
 
-      assert zod_schema =~ "boundedReferenceIds: z.array(z.uuid()).min(1).max(16)"
+      assert zod_schema =~ "boundedReferenceIds: z.array(z.guid()).min(1).max(16)"
     end
 
     test "preserves item constraints alongside array cardinality constraints" do
@@ -123,14 +123,17 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
     end
 
     test "applies nested array cardinality constraints at the correct level" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(NestedArrayConstraints, :validate)
-
+      # NestedArrayConstraints is outside the app's manifest
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema(
-          NestedArrayConstraints,
-          action,
-          "array_constraints"
-        )
+        AshTypescript.with_manifest(AshTypescript.Test.SchemaFixtures.Domain.manifest(), fn ->
+          action = AshTypescript.Test.SpecHelpers.spec_action(NestedArrayConstraints, :validate)
+
+          ZodSchemaGenerator.generate_zod_schema(
+            NestedArrayConstraints,
+            action,
+            "array_constraints"
+          )
+        end)
 
       assert zod_schema =~
                "boundedMatrix: z.array(z.array(z.number().int()).min(2).max(3)).min(1).max(2)"
@@ -141,10 +144,10 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "array_constraints")
 
       assert zod_schema =~
-               "optionalReferenceIds: z.array(z.uuid()).max(16).optional()"
+               "optionalReferenceIds: z.array(z.guid()).max(16).optional()"
 
       assert zod_schema =~
-               "nullableReferenceIds: z.array(z.uuid()).min(1).nullable().optional()"
+               "nullableReferenceIds: z.array(z.guid()).min(1).nullable().optional()"
     end
   end
 
@@ -198,7 +201,7 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
       zod_schema = ZodSchemaGenerator.generate_zod_schema(OrgTodo, action, "create_org_todo")
 
       # Fields without constraints should not crash
-      assert zod_schema =~ "userId: z.uuid()"
+      assert zod_schema =~ "userId: z.guid()"
       assert is_binary(zod_schema)
     end
 
@@ -400,7 +403,9 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
     test "simple regex patterns are converted to JavaScript" do
       # LinkContent has a simple URL regex: ~r/^https?:\/\//
       embedded_resource = AshTypescript.Test.TodoContent.LinkContent
-      zod_schema = ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+
+      zod_schema =
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # Should include the regex constraint with escaped forward slashes
       # The pattern ^https?:\/ becomes ^https?:\\/\\/ in JavaScript
@@ -477,7 +482,9 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
       # but we verify the simple URL pattern works and document the safety mechanism
 
       embedded_resource = AshTypescript.Test.TodoContent.LinkContent
-      zod_schema = ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+
+      zod_schema =
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # The simple URL regex should be included
       assert zod_schema =~ ".regex("
@@ -488,12 +495,21 @@ defmodule AshTypescript.Rpc.ZodConstraintsTest do
     end
   end
 
-  describe "third-party type schemas" do
-    test "AshMoney.Types.Money maps to object matching the TS Money alias" do
-      # Must stay in sync with type_aliases.ex:
-      #   export type Money = { amount: string; currency: string };
-      assert ZodSchemaGenerator.third_party_types()[AshMoney.Types.Money] ==
-               "z.object({ amount: z.string(), currency: z.string() })"
+  describe "the built-in Money entry" do
+    test "AshMoney.Types.Money references its named schema" do
+      action = AshTypescript.Test.SpecHelpers.spec_action(AshTypescript.Test.Task, :create)
+
+      schema =
+        ZodSchemaGenerator.generate_zod_schema(AshTypescript.Test.Task, action, "create_task")
+
+      assert schema =~ "price: MoneyZodSchema.nullable().optional(),"
+    end
+
+    test "the named Money schema is an object of its declared fields" do
+      section = AshTypescript.Codegen.SchemaCore.generate_custom_type_schemas(ZodSchemaGenerator)
+
+      assert section =~
+               "export const MoneyZodSchema = z.object({ currency: z.string(), amount: z.string() });"
     end
   end
 

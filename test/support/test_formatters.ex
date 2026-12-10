@@ -29,25 +29,18 @@ defmodule AshTypescript.Test.Formatters do
   end
 
   @doc """
-  Custom input parser that strips "input_" prefix.
-  """
-  def parse_input_with_prefix(field_name) when is_atom(field_name) do
-    field_name
-    |> Atom.to_string()
-    |> parse_input_with_prefix()
-  end
-
-  def parse_input_with_prefix(field_name) do
-    field_name
-    |> String.replace_leading("input_", "")
-    |> String.to_existing_atom()
-  end
-
-  @doc """
   Custom formatter that converts to uppercase.
   """
   def uppercase_format(field_name) do
     field_name |> to_string() |> String.upcase()
+  end
+
+  @doc """
+  Custom formatter that turns underscores into dashes (`list_todos` →
+  `list-todos`), so it breaks every multi-word name.
+  """
+  def dash(field_name) do
+    field_name |> to_string() |> String.replace("_", "-")
   end
 
   @doc """

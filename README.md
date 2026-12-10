@@ -21,11 +21,15 @@ Generate type-safe TypeScript clients directly from your Elixir Ash resources, e
 
 ## Breaking Changes
 
+### 0.20.0
+
+0.20 moves the RPC runtime to the AshRpc package and changes several APIs and config keys. See [Upgrading to v0.20](documentation/upgrading/upgrading-to-0.20.md) for every change and the migration steps.
+
 ### 0.18.0
 
 #### Required Manifest Module
 
-AshTypescript now builds a single, app-wide `Ash.Info.Manifest` at compile time — the source of truth that both codegen and the runtime RPC pipeline read from. This manifest lives in a small module you declare in your app and register via the `manifest` config key. **Codegen and the pipeline raise if `manifest` is not configured.** This release also requires Ash 3.27+.
+AshTypescript now builds a single, app-wide `Ash.Info.Manifest` at compile time — the source of truth that both codegen and the runtime RPC pipeline read from. This manifest lives in a small module you declare in your app and register via the `manifest` config key. **Codegen and the pipeline raise if `manifest` is not configured.**
 
 **Migration:**
 1. Create the manifest module:
@@ -58,7 +62,7 @@ Generated TypeScript clients are unaffected — the generated types never offere
 
 ```typescript
 const todo = await getTodo({
-  input: { id: todoId },
+  getBy: { id: todoId },
   fields: [
     "id",
     {
@@ -76,7 +80,7 @@ if (todo.success && todo.data) {
   const page = todo.data.comments; // paged shape, same as top-level pagination
   page.results; // Array<{ id, content, rating }>
   page.hasMore; // boolean
-  page.count;   // number | null
+  page.count;   // number | null | undefined
 }
 ```
 
@@ -96,7 +100,7 @@ Generated TypeScript changes (mostly type-level; re-run codegen and recompile yo
 - **Typed-map members holding embedded resources/structs now require nested field selection** (`{ field: [{ rows: [...] }] }` instead of `{ field: ["rows"] }`) and are properly typed in results. The runtime still accepts the old string form, so deployed clients keep working.
 - **Typed-controller route arguments now follow Ash argument semantics end-to-end:** declared constraints (`min_length`, `match`, `min`/`max`, …) are validated at compile time and enforced at runtime (new 422s), strings are trimmed by default, and `""` on a nilable string arg reaches your handler as `nil`.
 - **Zod/Valibot string schemas get `min(1)` from `allow_empty?: false`** (the Ash default), now including nullable/optional strings. Declare `constraints: [allow_empty?: true]` where empty strings are valid.
-- **RPC configuration errors and warnings are raised when the manifest module compiles** (not the domain). The error body still names the offending domain/resource/action. Verification is also stricter: `show_metadata` fields must exist on the action, and `allowed_loads`/`denied_loads` paths must resolve to real loadable fields — previously-silent typos in those options are now compile errors.
+- **RPC configuration errors and warnings are raised when the manifest module compiles** (not the domain). The error body still names the offending domain/resource/action. Verification is also stricter: `show_metadata` fields must exist on the action, and `allowed_loads`/`denied_loads` paths must resolve to real loadable fields — previously-silent typos in those options are now reported as compile warnings (errors under `--warnings-as-errors`) and fail codegen.
 - **Calculations returning a resource instance are classified `__type: "Relationship"`** in resource schemas (previously `"ComplexCalculation"`). Field selection is unchanged; only code inspecting the `__type` metadata sees a difference.
 - **Generated field/type ordering is now alphabetical and deterministic** — expect a large but purely cosmetic diff the first time you regenerate.
 - Generated output now derives filter operators, input requiredness, aggregate nullability, and sortability from Ash's manifest generator, so an Ash version bump alone can change generated TypeScript.
@@ -134,11 +138,11 @@ No changes are needed if you only import the RPC functions themselves (e.g., `im
 
 #### Compile-Time Verification of `public?` Actions
 
-Actions and relationship read actions referenced in `typescript_rpc` blocks are now verified to be `public? true` at compile time. Previously, non-public actions would silently generate types but fail at runtime. If you see new compile errors like `"action :foo is not public?"`, set `public? true` on the action or remove it from the `typescript_rpc` block.
+Actions and relationship read actions referenced in `typescript_rpc` blocks are now verified to be `public? true` at compile time. Previously, non-public actions would silently generate types but fail at runtime. If you see new compile warnings like `"action :foo is not public?"`, set `public? true` on the action or remove it from the `typescript_rpc` block.
 
 ## Features
 
-- **Zero-config TypeScript generation** - Automatically generates types from Ash resources
+- **TypeScript generation** - Generates types and RPC functions from your Ash resources (the installer sets up the configuration)
 - **End-to-end type safety** - Catch integration errors at compile time, not runtime
 - **Smart field selection** - Request only needed fields with full type inference
 - **Nested relationship query options** - Paginate, filter, sort, and slice has_many/many_to_many loads inside field selection
@@ -150,11 +154,13 @@ Actions and relationship read actions referenced in `typescript_rpc` blocks are 
 - **Advanced type support** - Enums, unions, embedded resources, and calculations
 - **Action metadata support** - Attach and retrieve additional context with action results
 - **Highly configurable** - Custom endpoints, formatting, and output options
-- **Runtime validation** - Zod schemas for runtime type checking and form validation
+- **Runtime validation** - Zod and Valibot schemas for client-side type checking and form validation
 - **Auto-generated filters** - Type-safe filtering with comprehensive operator support
-- **Form validation** - Client-side validation functions for all actions
+- **Form validation** - Generated `validate*` functions that check input against the server (with `generate_validation_functions: true`, which the installer sets)
 - **Typed queries** - Pre-configured queries for SSR and optimized data fetching
-- **Flexible field formatting** - Separate input/output formatters (camelCase, snake_case, etc.)
+- **Typed controllers** - Typed path helpers and fetch functions for Phoenix controller routes
+- **Typed channels** - Typed subscriptions to Ash PubSub events pushed over Phoenix channels
+- **Flexible field formatting** - One output formatter (camelCase, snake_case, etc.) names every generated field, and requests use the same names
 - **Custom HTTP clients** - Support for custom fetch functions and request options (axios, interceptors, etc.)
 - **Field/argument name mapping** - Map invalid TypeScript identifiers to valid names
 
@@ -209,7 +215,7 @@ defmodule MyApp.Domain do
     resource MyApp.Todo do
       rpc_action :list_todos, :read
       rpc_action :create_todo, :create
-      rpc_action :get_todo, :read, get?: true
+      rpc_action :get_todo, :read, get_by: [:id]
     end
   end
 end
@@ -221,18 +227,22 @@ end
 mix ash.codegen --dev
 ```
 
+The installer adds the RPC routes to the router's `scope "/"`, which in a generated Phoenix app pipes through `:browser` and its CSRF protection, so calls from the browser pass the CSRF token with `buildCSRFHeaders()`:
+
 ```typescript
-import { listTodos, createTodo } from './ash_rpc';
+import { listTodos, createTodo, buildCSRFHeaders } from './ash_rpc';
 
 // Fully type-safe API calls
 const todos = await listTodos({
   fields: ["id", "title", "completed"],
-  filter: { completed: { eq: false } }
+  filter: { completed: { eq: false } },
+  headers: buildCSRFHeaders()
 });
 
 const newTodo = await createTodo({
   fields: ["id", "title", "completed"],
-  input: { title: "Learn AshTypescript" }
+  input: { title: "Learn AshTypescript" },
+  headers: buildCSRFHeaders()
 });
 ```
 
@@ -253,8 +263,11 @@ const newTodo = await createTodo({
 - **[CRUD Operations](documentation/guides/crud-operations.md)** - Create, read, update, delete patterns
 - **[Field Selection](documentation/guides/field-selection.md)** - Advanced field selection and nested relationships
 - **[Querying Data](documentation/guides/querying-data.md)** - Pagination, sorting, and filtering
+- **[Typed Queries](documentation/guides/typed-queries.md)** - Predefined queries run on the server, for SSR and page props
 - **[Error Handling](documentation/guides/error-handling.md)** - Comprehensive error handling strategies
-- **[Form Validation](documentation/guides/form-validation.md)** - Client-side validation with Zod schemas
+- **[Form Validation](documentation/guides/form-validation.md)** - Validation with Zod/Valibot schemas and server-side `validate*` functions
+- **[Typed Controllers](documentation/guides/typed-controllers.md)** - Typed route helpers for Phoenix controllers
+- **[Typed Channels](documentation/guides/typed-channels.md)** - Typed subscriptions to Ash PubSub events
 
 ### Features
 
@@ -263,6 +276,7 @@ const newTodo = await createTodo({
 - **[Multitenancy](documentation/features/multitenancy.md)** - Multi-tenant application support
 - **[Action Metadata](documentation/features/action-metadata.md)** - Attach and retrieve action metadata
 - **[RPC Action Options](documentation/features/rpc-action-options.md)** - Configure action behavior
+- **[Developer Experience](documentation/features/developer-experience.md)** - Namespaces, JSDoc, and generated manifests
 
 ### Advanced
 
@@ -277,6 +291,10 @@ const newTodo = await createTodo({
 - **[Configuration](documentation/reference/configuration.md)** - Complete configuration options
 - **[Mix Tasks](documentation/reference/mix-tasks.md)** - Available Mix tasks and commands
 - **[Troubleshooting](documentation/reference/troubleshooting.md)** - Common issues and solutions
+
+### Upgrading
+
+- **[Upgrading to v0.20](documentation/upgrading/upgrading-to-0.20.md)** - Every change in 0.20 and how to migrate
 
 ## Core Concepts
 
@@ -305,10 +323,10 @@ Check out the **[AshTypescript Demo](https://github.com/ChristianAlexander/ash_t
 
 ## Requirements
 
-- Elixir 1.15 or later
-- Ash 3.0 or later
+- Elixir 1.18 or later
+- Ash 3
 - Phoenix (for RPC controller integration)
-- Node.js 16+ (for TypeScript)
+- Node.js 18+ (for TypeScript)
 
 ## Contributing
 

@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.UtilityTypes do
-  @moduledoc """
-  Generates TypeScript utility types for field selection and type inference.
-
-  These types are shared between RPC and typed controller code generation,
-  including TypedSchema, UnionToIntersection, InferResult, pagination helpers,
-  and error types.
-  """
+  @moduledoc false
+  # Generates TypeScript utility types for field selection and type inference.
+  #
+  # Used by the RPC client file and emitted in the shared types file only when
+  # RPC output is configured: TypedSchema, UnionToIntersection, InferResult,
+  # pagination helpers and error types.
 
   import AshTypescript.Helpers
 
@@ -144,23 +143,23 @@ defmodule AshTypescript.Codegen.UtilityTypes do
       F extends boolean = true,
       S extends boolean = true,
     > = {
-      #{formatted_fields_field()}: UnifiedFieldSelection<Dest, F, S>[];
+      #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<Dest, F, S>[];
     } & (F extends true
       ? Meta extends { __filterInput: infer FI }
-        ? { #{formatted_filter_field()}?: FI }
-        : { #{formatted_filter_field()}?: never }
-      : { #{formatted_filter_field()}?: never }) &
+        ? { #{formatted_query_opt_field(:filter)}?: FI }
+        : { #{formatted_query_opt_field(:filter)}?: never }
+      : { #{formatted_query_opt_field(:filter)}?: never }) &
       (S extends true
         ? Meta extends { __sortField: infer SF extends string }
-          ? { #{formatted_sort_field()}?: SortString<SF> | SortString<SF>[] }
-          : { #{formatted_sort_field()}?: never }
-        : { #{formatted_sort_field()}?: never }) &
+          ? { #{formatted_query_opt_field(:sort)}?: SortString<SF> | SortString<SF>[] }
+          : { #{formatted_query_opt_field(:sort)}?: never }
+        : { #{formatted_query_opt_field(:sort)}?: never }) &
       (Meta extends { __pagination: infer P extends string }
         ? (
-            | { #{formatted_page_field()}?: NestedPageInput<P>; #{formatted_limit_field()}?: never; #{formatted_offset_field()}?: never }
-            | { #{formatted_limit_field()}?: number; #{formatted_offset_field()}?: number; #{formatted_page_field()}?: never }
+            | { #{formatted_query_opt_field(:page)}?: NestedPageInput<P>; #{formatted_query_opt_field(:limit)}?: never; #{formatted_query_opt_field(:offset)}?: never }
+            | { #{formatted_query_opt_field(:limit)}?: number; #{formatted_query_opt_field(:offset)}?: number; #{formatted_query_opt_field(:page)}?: never }
           )
-        : { #{formatted_limit_field()}?: number; #{formatted_offset_field()}?: number; #{formatted_page_field()}?: never });
+        : { #{formatted_query_opt_field(:limit)}?: number; #{formatted_query_opt_field(:offset)}?: number; #{formatted_query_opt_field(:page)}?: never });
 
     export type ComplexFieldSelection<
       T extends TypedSchema,
@@ -185,12 +184,12 @@ defmodule AshTypescript.Codegen.UtilityTypes do
           ? T[K] extends { __args: infer Args }
             ? NonNullable<ReturnType> extends TypedSchema
               ? {
-                  #{formatted_args_field()}: Args;
-                  #{formatted_fields_field()}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[];
+                  #{formatted_query_opt_field(:args)}: Args;
+                  #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[];
                 }
-              : { #{formatted_args_field()}: Args }
+              : { #{formatted_query_opt_field(:args)}: Args }
             : NonNullable<ReturnType> extends TypedSchema
-              ? { #{formatted_fields_field()}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[] }
+              ? { #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[] }
               : never
           : T[K] extends { __type: "TypedMap" }
             ? NonNullable<T[K]> extends TypedSchema
@@ -269,9 +268,9 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   __resource: infer Resource;
                 }
                 ? NonNullable<Resource> extends TypedSchema
-                  ? Field[K] extends { #{formatted_fields_field()}: infer NestedFields }
+                  ? Field[K] extends { #{formatted_query_opt_field(:fields)}: infer NestedFields }
                     ? NestedFields extends UnifiedFieldSelection<NonNullable<Resource>>[]
-                      ? Field[K] extends { #{formatted_page_field()}: infer Page }
+                      ? Field[K] extends { #{formatted_query_opt_field(:page)}: infer Page }
                         ? T[K] extends { __pagination: infer P extends string }
                           ? NestedPageResult<NonNullable<Resource>, NestedFields, P, Page>
                           : never
@@ -293,8 +292,8 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   }
                 ? NonNullable<ReturnType> extends TypedSchema
                   ? null extends ReturnType
-                    ? InferResult<NonNullable<ReturnType>, Field[K]["fields"]> | null
-                    : InferResult<NonNullable<ReturnType>, Field[K]["fields"]>
+                    ? InferResult<NonNullable<ReturnType>, Field[K]["#{formatted_query_opt_field(:fields)}"]> | null
+                    : InferResult<NonNullable<ReturnType>, Field[K]["#{formatted_query_opt_field(:fields)}"]>
                   : ReturnType
                 : NonNullable<T[K]> extends { __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
                   ? NonNullable<T[K]> extends { __array: true }
@@ -424,19 +423,20 @@ defmodule AshTypescript.Codegen.UtilityTypes do
     // Checks if a page configuration object has any pagination parameters.
     // A limit-only page (e.g. { limit: 20 } for the first page) also paginates.
     export type HasPaginationParams<Page> =
-      Page extends { offset: any } ? true :
-      Page extends { after: any } ? true :
-      Page extends { before: any } ? true :
-      Page extends { limit: any } ? true :
+      Page extends { #{formatted_offset_field()}: any } ? true :
+      Page extends { #{formatted_after_field()}: any } ? true :
+      Page extends { #{formatted_before_field()}: any } ? true :
+      Page extends { #{formatted_limit_field()}: any } ? true :
       false;
 
     // Infer which pagination type is being used from the page config.
-    // A limit-only page resolves to keyset — when an action supports both
-    // strategies, Ash paginates limit-only requests with keyset.
+    // A limit-only page resolves to `config :ash, :default_page_type`, read at
+    // codegen — when an action supports both strategies, Ash paginates
+    // limit-only requests with that page type.
     export type InferPaginationType<Page> =
-      Page extends { offset: any } ? "offset" :
-      Page extends { after: any } | { before: any } ? "keyset" :
-      Page extends { limit: any } ? "keyset" :
+      Page extends { #{formatted_offset_field()}: any } ? "offset" :
+      Page extends { #{formatted_after_field()}: any } | { #{formatted_before_field()}: any } ? "keyset" :
+      Page extends { #{formatted_limit_field()}: any } ? "#{AshTypescript.default_page_type()}" :
       never;
 
     // Returns either non-paginated (array) or paginated result based on page params
@@ -520,7 +520,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
     /**
      * Represents an error from an unsuccessful RPC call.
      *
-     * This type matches the error structure defined in the AshTypescript.Rpc.Error protocol.
+     * This type matches the error structure defined in the AshRpc.Error protocol.
      *
      * @example
      * const error: AshRpcError = {
@@ -531,6 +531,17 @@ defmodule AshTypescript.Codegen.UtilityTypes do
      *   #{formatted_error_fields_field()}: ["email"],
      *   #{formatted_error_path_field()}: ["user", "email"],
      *   #{formatted_error_details_field()}: { suggestion: "Provide a valid email address" }
+     * }
+     *
+     * @example
+     * // An error on the second item of an array input: indexes are numbers
+     * const error: AshRpcError = {
+     *   #{formatted_error_type_field()}: "invalid_attribute",
+     *   #{formatted_error_message_field()}: "must be less than or equal to %{max}",
+     *   #{formatted_error_short_message_field()}: "Invalid attribute",
+     *   #{formatted_error_vars_field()}: { field: "priorityScore", max: 100 },
+     *   #{formatted_error_fields_field()}: ["priorityScore"],
+     *   #{formatted_error_path_field()}: ["metadataHistory", 1]
      * }
      *
      * @example
@@ -556,8 +567,8 @@ defmodule AshTypescript.Codegen.UtilityTypes do
       #{formatted_error_vars_field()}: Record<string, any>;
       /** List of affected field names (for field-level errors) */
       #{formatted_error_fields_field()}: string[];
-      /** Path to the error location in the data structure */
-      #{formatted_error_path_field()}: string[];
+      /** Path to the error location in the data structure (array indexes are numbers) */
+      #{formatted_error_path_field()}: Array<string | number>;
       /** Optional map with extra details (e.g., suggestions, hints) */
       #{formatted_error_details_field()}?: Record<string, any>;
       /**

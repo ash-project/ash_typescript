@@ -20,7 +20,7 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
           use AshTypescript.TypedController
 
           typed_controller do
-            module_name(AshTypescript.Test.InvalidConstraintsController)
+            module_name AshTypescript.Test.InvalidConstraintsController
 
             route :login do
               method(:post)
@@ -40,7 +40,7 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
       use AshTypescript.TypedController
 
       typed_controller do
-        module_name(AshTypescript.Test.FoldedConstraintsController)
+        module_name AshTypescript.Test.FoldedConstraintsController
 
         route :rename do
           method(:post)
@@ -100,7 +100,7 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
           use AshTypescript.TypedController
 
           typed_controller do
-            module_name(AshTypescript.Test.InvalidReturnConstraintsController)
+            module_name AshTypescript.Test.InvalidReturnConstraintsController
 
             post :login do
               run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
@@ -122,7 +122,7 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
           use AshTypescript.TypedController
 
           typed_controller do
-            module_name(AshTypescript.Test.InvalidReturnTypeController)
+            module_name AshTypescript.Test.InvalidReturnTypeController
 
             post :login do
               run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
@@ -143,7 +143,7 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
           use AshTypescript.TypedController
 
           typed_controller do
-            module_name(AshTypescript.Test.InvalidArgumentTypeController)
+            module_name AshTypescript.Test.InvalidArgumentTypeController
 
             post :login do
               run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
@@ -156,83 +156,8 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
     assert error.message =~ "Invalid type for argument `code`"
   end
 
-  describe "returns type restrictions" do
-    # Handlers decide what they send, so the caller cannot select fields of a
-    # resource; unions only have field-selection output shapes. Both are
-    # rejected at any depth.
-
-    test "rejects a resource" do
-      error =
-        assert_raise Spark.Error.DslError, fn ->
-          defmodule ControllerReturningResource do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.ReturningResourceController)
-
-              get :todo do
-                run fn conn, _params -> conn end
-                returns :struct
-                constraints instance_of: AshTypescript.Test.Todo
-              end
-            end
-          end
-        end
-
-      assert error.message =~ "Unsupported `returns` type for route `todo`"
-      assert error.message =~ "resource AshTypescript.Test.Todo is not supported"
-    end
-
-    test "rejects an embedded resource nested inside a typed map array" do
-      error =
-        assert_raise Spark.Error.DslError, fn ->
-          defmodule ControllerReturningNestedEmbedded do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.ReturningNestedEmbeddedController)
-
-              get :tasks do
-                run fn conn, _params -> conn end
-                returns {:array, :map}
-
-                constraints items: [
-                              fields: [metadata: [type: AshTypescript.Test.TaskMetadata]]
-                            ]
-              end
-            end
-          end
-        end
-
-      assert error.message =~ "at `[].metadata`"
-      assert error.message =~ "resource AshTypescript.Test.TaskMetadata is not supported"
-    end
-
-    test "rejects a union" do
-      error =
-        assert_raise Spark.Error.DslError, fn ->
-          defmodule ControllerReturningUnion do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.ReturningUnionController)
-
-              get :value do
-                run fn conn, _params -> conn end
-                returns :union
-
-                constraints types: [
-                              text: [type: :string],
-                              number: [type: :integer]
-                            ]
-              end
-            end
-          end
-        end
-
-      assert error.message =~ "union types are not supported"
-    end
-  end
+  # The `returns` plain-data rule is checked when the manifest compiles:
+  # test/ash_typescript/manifest/plain_data_test.exs.
 
   test "returns constraints are folded, including nested field constraints" do
     route =
@@ -268,5 +193,123 @@ defmodule AshTypescript.TypedController.FoldArgumentConstraintsTest do
 
     assert route.returns == nil
     assert route.constraints == []
+  end
+
+  describe "literal defaults" do
+    test "are cast and constrained at compile time" do
+      defmodule ControllerWithLiteralDefaults do
+        use AshTypescript.TypedController
+
+        typed_controller do
+          module_name AshTypescript.Test.LiteralDefaultsController
+
+          get :page do
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+            argument :size, :integer, default: "25"
+            argument :label, :string, default: "  none  "
+            argument :fun, :integer, default: &System.os_time/0
+          end
+        end
+      end
+
+      [route] =
+        Spark.Dsl.Extension.get_entities(ControllerWithLiteralDefaults, [:typed_controller])
+
+      defaults = Map.new(route.arguments, &{&1.name, &1.default})
+
+      assert defaults.size == 25
+      assert defaults.label == "none"
+      assert is_function(defaults.fun)
+    end
+
+    test "that don't cast are a compile error" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule ControllerWithUncastableDefault do
+            use AshTypescript.TypedController
+
+            typed_controller do
+              module_name AshTypescript.Test.UncastableDefaultController
+
+              get :page do
+                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+                argument :size, :integer, default: "many"
+              end
+            end
+          end
+        end
+
+      assert error.path == [:typed_controller, :page, :argument, :size]
+
+      assert error.message =~
+               "The default \"many\" of argument `size` is not a valid :integer: is invalid"
+    end
+
+    test "that fail the constraints are a compile error" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule ControllerWithConstraintFailingDefault do
+            use AshTypescript.TypedController
+
+            typed_controller do
+              module_name AshTypescript.Test.ConstraintFailingDefaultController
+
+              get :page do
+                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+                argument :size, :integer, default: 50, constraints: [max: 10]
+              end
+            end
+          end
+        end
+
+      assert error.message =~
+               "The default 50 of argument `size` is not a valid :integer: must be less than or equal to 10"
+    end
+
+    # Ash casts "" to nil (`allow_empty?: false`), and a nil default is no
+    # default: the argument would silently become required.
+    test "that cast to nil on a non-nilable argument are a compile error" do
+      error =
+        assert_raise Spark.Error.DslError, fn ->
+          defmodule ControllerWithNilCastDefault do
+            use AshTypescript.TypedController
+
+            typed_controller do
+              module_name AshTypescript.Test.NilCastDefaultController
+
+              get :search do
+                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+                argument :q, :string, allow_nil?: false, default: ""
+              end
+            end
+          end
+        end
+
+      assert error.path == [:typed_controller, :search, :argument, :q]
+
+      assert error.message =~
+               "The default \"\" of argument `q` is not a valid :string: it casts to nil, " <>
+                 "and the argument isn't allow_nil?"
+    end
+
+    test "that cast to nil on a nilable argument compile" do
+      defmodule ControllerWithNilableNilCastDefault do
+        use AshTypescript.TypedController
+
+        typed_controller do
+          module_name AshTypescript.Test.NilableNilCastDefaultController
+
+          get :search do
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+            argument :q, :string, default: ""
+          end
+        end
+      end
+
+      assert [%{arguments: [%{name: :q, default: nil}]}] =
+               Spark.Dsl.Extension.get_entities(ControllerWithNilableNilCastDefault, [
+                 :typed_controller
+               ])
+    end
   end
 end

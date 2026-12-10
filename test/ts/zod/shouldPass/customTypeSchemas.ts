@@ -2,13 +2,20 @@
 //
 // SPDX-License-Identifier: MIT
 
-// Runtime coverage for custom Ash types (manifest `kind: :unknown`) and the
-// per-library schema mapping overrides that can replace their generated schema.
+// Runtime coverage for custom Ash types and the `zod` / `valibot` options of
+// the test manifest's `custom_types` entries, which replace their generated
+// schema.
 //
 // Kept separate from constraintValidation.ts: these assert how a *type* resolves
 // to a schema, not how declared constraints are rendered.
 
-import { createTodoZodSchema, createTaskZodSchema } from "../../ash_zod";
+import {
+  AshTypescriptTestCompositePointZodSchema,
+  createTodoZodSchema,
+  createTaskZodSchema,
+  LineItemZodSchema,
+  MoneyZodSchema,
+} from "../../ash_zod";
 
 function createValidTodoData() {
   return {
@@ -20,9 +27,10 @@ function createValidTodoData() {
 // ─── Storage-derived fallback ────────────────────────────────────────────────
 //
 // A hand-rolled `use Ash.Type` module with no override derives its schema from
-// `storage_type/1`: PriorityScore stores `:integer` so it validates as a number,
-// ColorPalette stores `:map` so it validates as a record. Both previously
-// collapsed to `z.string()` and rejected their own valid values.
+// `storage_type/1`: PriorityScore stores `:integer` so it validates as a number
+// (it previously collapsed to `z.string()` and rejected its own valid values).
+// ColorPalette declares its fields (`typescript_fields/0`), so it validates as
+// an object of them.
 
 export function testColorPaletteObjectAccepted() {
   const validated = createTodoZodSchema.parse({
@@ -50,13 +58,14 @@ export function testPriorityScoreNumberAccepted() {
   return validated;
 }
 
-// ─── Mapping overrides via imported schemas ──────────────────────────────────
+// ─── Entry schemas via imported schemas ──────────────────────────────────────
 //
-// Both overrides name a schema authored in TypeScript, reached through
-// `zod_import_into_generated`. See config/config.exs.
+// Both entries name a schema authored in TypeScript, reached through
+// `zod_import_into_generated`. See test/support/manifest.ex and
+// config/config.exs.
 
-// AshTypescript.Test.CustomIdentifier has no `typescript_type_name`, so without
-// its override it would generate `z.any()` and validate nothing at all.
+// AshTypescript.Test.CustomIdentifier is a `scalar` entry whose `zod` names
+// the schema; without it the entry's base type would only check for a string.
 
 export function testOverriddenCustomIdAccepted() {
   const validated = createTaskZodSchema.parse({ title: "T", customId: "abc123" });
@@ -68,10 +77,10 @@ export function testOverriddenCustomIdAccepted() {
   return validated;
 }
 
-// AshTypescript.Test.GeoPoint stores `:map`, so its storage-derived schema would
-// be a permissive `z.record(z.string(), z.any())`. The override — imported from
-// a *subdirectory*, so the generated import path is not a same-directory
-// sibling — replaces that with a precise object schema.
+// AshTypescript.Test.GeoPoint is a `map` entry, so its generated schema would be
+// an object of two numbers. The entry's `zod` — imported from a
+// *subdirectory*, so the generated import path is not a same-directory
+// sibling — replaces that with one that also checks the ranges.
 
 export function testOverriddenGeoPointAccepted() {
   const validated = createTaskZodSchema.parse({
@@ -84,6 +93,59 @@ export function testOverriddenGeoPointAccepted() {
   }
 
   return validated;
+}
+
+// ─── Named schemas of declared custom types ─────────────────────────────────
+//
+// Every declared custom type without a `zod` replacement gets a named schema.
+// LineItem references MoneyZodSchema (emitted before it) and the resource
+// schema TaskMetadataZodSchema lazily (resource schemas come later in the
+// file), so parsing it with `meta` proves the lazy reference resolves.
+
+export function testMoneyZodSchemaAccepted() {
+  const validated = MoneyZodSchema.parse({ currency: "NOK", amount: "1.00" });
+
+  if (validated.currency !== "NOK" || validated.amount !== "1.00") {
+    throw new Error("Expected Money to round-trip through its named schema");
+  }
+
+  return validated;
+}
+
+export function testLineItemZodSchemaAccepted() {
+  const price = { currency: "NOK", amount: "1.00" };
+  const withoutMeta = LineItemZodSchema.parse({ label: "Pen", price });
+
+  if (withoutMeta.price.amount !== "1.00" || withoutMeta.meta !== undefined) {
+    throw new Error("Expected a LineItem without meta to round-trip");
+  }
+
+  const withMeta = LineItemZodSchema.parse({ label: "Pen", price, meta: { createdBy: "me" } });
+
+  if (withMeta.meta?.createdBy !== "me") {
+    throw new Error("Expected LineItem.meta to round-trip through the lazy reference");
+  }
+
+  return withMeta;
+}
+
+// AshTypescript.Test.CompositePoint declares its fields only through
+// `composite_types/1`; its named schema requires both integer entries.
+
+export function testCompositePointZodSchemaAccepted() {
+  const validated = AshTypescriptTestCompositePointZodSchema.parse({ x: 1, y: 2 });
+
+  if (validated.x !== 1 || validated.y !== 2) {
+    throw new Error("Expected a CompositePoint to round-trip through its named schema");
+  }
+
+  const task = createTaskZodSchema.parse({ title: "Here", position: { x: 3, y: 4 } });
+
+  if (task.position?.y !== 4) {
+    throw new Error("Expected createTask's position to use the composite schema");
+  }
+
+  return task;
 }
 
 console.log("Custom type schema tests should compile and pass successfully!");

@@ -28,7 +28,7 @@ The `AshTypescript.TypedController` DSL generates TypeScript path helpers and ty
 ├─────────────────────────────────────────────────────────┤
 │  Generation Layer: Codegen + RouterIntrospector           │
 │  - Introspects Phoenix router for actual URL paths       │
-│  - Discovers typed controllers from app config           │
+│  - Takes typed controllers from the manifest module      │
 │  - Handles multi-mount scenarios with scope prefixes     │
 │  - Validates path param allow_nil? consistency            │
 ├─────────────────────────────────────────────────────────┤
@@ -67,21 +67,29 @@ end
 
 `RequestHandler.handle/4` provides the bridge between Phoenix and the route handler:
 
-1. **Look up** route definition from the source module's DSL
-2. **Resolve** top-level keys (`extract_input/2`). An exact match on an argument's
-   generated client name (`Helpers.format_output_field/1`, same as codegen) wins.
-   Otherwise the key goes through `FieldFormatter.parse_input_field/2` with
-   `input_field_formatter`, which also covers router path params under their segment
-   name (`user_id`). Collisions across **all** keys → 422 `ambiguous_param` (CVE-3217).
-3. **Strip** Phoenix-internal params (`_format`, `action`, `controller`, `_*` prefixed)
+1. **Look up** the route in the decorated manifest (`AshTypescript.Manifest.Custom.route/3`);
+   casting data (type, constraints, `default`) comes from the DSL route. A controller
+   missing from the manifest module's `typed_controllers:` has no `%Route{}`: the
+   handler raises "is not in the AshTypescript manifest", rescued as a 500
+2. **Resolve** top-level keys per source (`resolve_inputs/2`), never from merged params:
+   path params by router segment name (`path_input_names`), query and body keys by
+   exact client name (`client_input_names`). Keys matching nothing are dropped. An
+   argument hit by more than one key or source → 422 `ambiguous_param` (CVE-3217).
+3. **Strip** Phoenix-internal params (`_format`, `action`, `controller`, `_*` prefixed; `RequestHandler.dropped_key?/1`). `TypedRoutes.build_route/3` rejects an argument whose client or raw name is one, when the manifest compiles
    after resolution, so a style variant (`Action`) can't re-inject them
 4. **Extract** only declared arguments — undeclared params are dropped
-5. **Fill** missing params from the argument's `default` (or `nil`) — a missing required
-   argument (`allow_nil?: false`) is a 422 error
-6. **Format + cast** values. `ValueFormatter.format(value, arg.type, arg.constraints,
-   input_field_formatter, :input, resource_lookup)` maps nested client keys back, the
-   same type-driven path RPC inputs use: typed maps, `typescript_field_names`, embedded
-   resources, union unwrapping (a thrown union error → "is invalid"). Untyped maps pass
+5. **Fill** omitted params from the argument's `default` (or `nil`): a literal was cast by
+   `FoldArgumentConstraints` at compile time; a zero-arity function or `{m, f, a}` is called
+   now and cast (`AshTypescript.TypedController.ArgumentDefault`), raising (a 500) on a bad
+   result. An omitted required
+   argument (`RouteArgument.required?/1`: `allow_nil?: false` and no `default`) is a 422
+   error. Omitted is decided per argument with `Map.fetch/2` on the resolved values: a sent
+   `null` is not omitted, so it gets no default
+6. **Format + cast** values. `AshRpc.ValueFormatter` (`:input`, a runtime built from
+   `AshTypescript.manifest()`, via `format_input/3`) maps nested client keys back by
+   exact lookup (a miss → `unknown_input` with the argument's client name first in
+   `path`), the same type-driven path RPC inputs use: typed maps and `typescript_field_names`
+   (arguments are plain data, so no resources or unions reach it). Untyped maps pass
    through unchanged. Then `Ash.Type.cast_input/3` runs; invalid → 422 error
 7. **Apply constraints** via `Ash.Type.apply_constraints/3` — trims strings per `trim?`,
    converts `""` → `nil` under `allow_empty?: false`, and enforces declared constraints
@@ -91,7 +99,7 @@ end
 9. **Dispatch** to handler with atom-keyed params map: `fn.(conn, params)` or `module.run(conn, params)`.
    The route struct is stored in `conn.private[:ash_typescript_route]` for
    `AshTypescript.TypedController.json/2` / `format_result/2`, which format a result with
-   `ValueFormatter` (`:output`, `output_field_formatter`) against `route.returns`
+   `AshRpc.ValueFormatter` (`:output`, the manifest's output formatter) against `route.returns`
 10. **Return** the `%Plug.Conn{}` directly — no `{:ok, conn}` wrapping needed
 
 Steps 6–8 mirror Ash's action-argument semantics exactly — the same cast → constrain →
@@ -99,11 +107,59 @@ nil-check sequence Ash runs for resource action arguments.
 
 All validation errors are collected in a single pass so the client receives every issue at once.
 
+The output formatter comes from the manifest (`AshTypescript.output_field_formatter/0`
+reads it, honouring `AshTypescript.with_manifest/2`), so it is fixed at compile time.
+Tests vary it with
+`AshTypescript.with_manifest(AshTypescript.Manifest.redecorate(AshTypescript.manifest(), output_formatter: :pascal_case), fn -> ... end)`
+rather than `Application.put_env/3`. Errors are formatted with `AshRpc.ErrorFormatter`.
+Named types that route arguments and `returns` reference (route-only NewTypes, typed
+structs, enums) are collected into `manifest.types` when the manifest builds, so they
+are decorated like RPC types. Resources are never collected: arguments and `returns`
+are plain data.
+
 Handlers **must** return `%Plug.Conn{}` — the request handler returns a 500 JSON error if they return anything else.
 
 **Error transformation:** When `typed_controller_error_handler` is configured, errors are passed through the handler before being sent to the client. The handler is called for both 422 validation errors and 500 server errors. Returning `nil` from the handler suppresses that error.
 
-**Exception handling:** The entire handler is wrapped in a `rescue` block. When `typed_controller_show_raised_errors` is `true`, the actual exception message is included in the 500 response; otherwise, a generic "Internal server error" is returned.
+**Exception handling:** The entire handler is wrapped in a `rescue` block, answered with `Plug.Exception.status/1`. Below 500 the response has that status, the exception's message and a `type` named after the status (`Plug.Conn.Status.reason_atom/1`), logged at debug. A 500 is logged as an error (`Exception.format/3`, `crash_reason` metadata); when `typed_controller_show_raised_errors` is `true`, the actual exception message is included in the 500 response, otherwise a generic "Internal server error" is returned.
+
+### Routes in the Manifest
+
+The manifest module's `typed_controllers:` option is the only source of typed
+controllers (no config key; `config :ash_typescript, :typed_controllers` is ignored and
+triggers a compile-time warning). `BuildManifest` reads each listed module's DSL routes
+with `TypedRouteCollector` into undecorated structs, and `DecorateManifest` runs
+`AshTypescript.Manifest.TypedRoutes` (the step between the ash_rpc decorator and
+`AshTypescript.Manifest.Decorator`) to decorate their types and compute client names.
+
+- `%AshTypescript.Manifest.Route{}` (`lib/ash_typescript/manifest/route.ex`), keyed
+  `{source_module, name}` under `custom.ash_typescript.routes`: `source_module`,
+  `controller_module` (the generated Phoenix controller), `name`, `inputs`,
+  `client_input_names` (client name → argument), `path_input_names` (segment name →
+  argument) and the decorated `returns`
+- `%AshTypescript.Manifest.RouteArgument{}`: `name`, `client_name`, decorated `type`,
+  `allow_nil?`, `has_default?`. `RouteArgument.required?/1` (not nilable
+  and no default) is the one requiredness predicate: the renderer's TS optionality and
+  the request handler's `required` error both read it, and an omitted argument with a
+  default gets the default whatever `allow_nil?`, like a create/update action argument
+  (`Ash.Changeset`); a sent `null` (or `""` that casts to `nil`) stays `nil` and is
+  `required` on a non-nilable argument. `allow_nil?` alone only decides `| null`
+  (`typed_runtime_source_guard_test.exs` pins the renderer's reads)
+- Read with `AshTypescript.Manifest.Custom.route/3` / `routes/1` (`nil` source reads the
+  configured manifest and honours `AshTypescript.with_manifest/2`). Two arguments with
+  the same client name are a `Spark.Error.DslError` when the manifest compiles
+- The manifest has a compile-time edge on every listed module, so a typed controller
+  must never read the manifest at compile time
+- Codegen's route set comes from `RouteConfigCollector.manifest_routes_config/1`, which
+  groups `Custom.routes/1` by source module and fetches each DSL route by name for
+  rendering-only options (method, namespace, description, schema names, `see`). The
+  router is joined by `controller_module`
+- Tests that need other controllers build a scoped manifest with
+  `AshTypescript.Test.InlineManifest.build!(typed_controllers: [...])` and pass it with
+  `AshTypescript.with_manifest/2`, never `Application.put_env/3`. Formatter variants use
+  `AshTypescript.Manifest.redecorate/2`, which also rebuilds the stored routes;
+  `AshRpc.Manifest.redecorate/2` would leave them in the old formatter
+  (`test/ash_typescript/redecorate_guard_test.exs`)
 
 ### Error Response Format
 
@@ -202,7 +258,7 @@ end
 | `namespace` | string | No | - | Namespace for this route (overrides controller-level namespace) |
 | `zod_schema_name` | string | No | - | Override generated Zod schema name (avoids collisions with RPC) |
 | `valibot_schema_name` | string | No | - | Override generated Valibot schema name (avoids collisions with RPC) |
-| `returns` | Ash type | No | - | JSON response body type → exported `{Route}Result` TS type. Plain data only (no resources/unions). Declarative only — the handler still sends the body |
+| `returns` | Ash type | No | - | JSON response body type → exported `{Route}Result` TS type. Plain data only (no resources, unions or recursive types, at any depth; checked when the manifest compiles, like argument types). Declarative only — the handler still sends the body |
 | `constraints` | keyword | No | `[]` | Constraints for `returns`; validated/folded at compile time like argument constraints |
 
 ### Argument Options
@@ -210,10 +266,10 @@ end
 | Option | Type | Required | Default | Description |
 |--------|------|----------|---------|-------------|
 | `name` | atom | Yes | - | Argument name (positional arg) |
-| `type` | Ash type | Yes | - | Any form `Ash.OptionsHelpers.ash_type/0` accepts — `:string`, a custom type module, or `{:array, inner}`. Array item constraints go under `constraints: [items: [...]]` |
+| `type` | Ash type | Yes | - | Any form `Ash.OptionsHelpers.ash_type/0` accepts — `:string`, a custom type module, or `{:array, inner}`. Array item constraints go under `constraints: [items: [...]]`. Plain data only, like `returns` (no resources, embedded resources, unions or recursive types; checked when the manifest compiles) |
 | `constraints` | keyword | No | `[]` | Type constraints. Validated and folded against the type's constraint schema at compile time (invalid constraints are compile errors); folded defaults drive both runtime enforcement and the generated Zod/Valibot schemas. |
-| `allow_nil?` | boolean | No | `true` | Whether argument can be nil. Set to `false` to make required. |
-| `default` | any | No | - | Default value |
+| `allow_nil?` | boolean | No | `true` | Whether the argument can be nil. `false` makes it required (unless it has a `default`) and rejects a sent `null`, a default or not. |
+| `default` | any | No | - | Value used when the request omits the argument, whatever `allow_nil?` (like a create/update action argument). A literal is cast and constraint-checked at compile time (an invalid one is a compile error); a zero-arity function or `{m, f, a}` is called per request and its result cast and checked (a 500 if it fails). A sent `null` (or `""` that casts to `nil`) stays `nil`. Makes the argument optional in the generated TypeScript. |
 
 ### Handler Types
 
@@ -239,13 +295,14 @@ Typed controllers are validated at compile time with these constraints:
 - **Unique route names** — no duplicate names within a module
 - **Handlers required** — every route must have a `run` handler
 - **Valid argument types** — all argument types must be valid Ash types
-- **Valid names for TypeScript** — route and argument names must not contain `_1`-style patterns or `?` characters (uses `AshTypescript.NameValidation`, the same helper the resource verifiers use)
+- **Valid names for TypeScript** — not a typed-controller verifier: `AshTypescript.Manifest.NameCheck` checks route names (raw name without `?` or `_<digit>`; every generated function, path helper, type and schema name, `zod_schema_name` / `valibot_schema_name` values included, an identifier and not a JS reserved word; the fetch function name only when `Codegen.fetch_function?/2` says it is generated, by the DSL verb (the manifest tracks `typed_controller_mode` with `compile_env`; codegen's `validate_fetch_function_names!/1` raises when the router's verb gives a route a reserved fetch function name); input and result type names not a predefined TS type name like `string`), argument names and `returns` / argument field names when the manifest compiles, with the manifest's formatter (rules in `AshTypescript.NameValidation`)
 - **Valid argument/`returns` types** — `FoldArgumentConstraints` rejects types that aren't Ash types (`Ash.Type.ash_type?/1`) with a DslError
+- **Valid literal defaults** — `FoldArgumentConstraints` casts a literal `default` and applies the folded constraints; one that fails is a compile error ("The default \"many\" of argument `size` is not a valid :integer: is invalid").
 - **Valid argument constraints** — constraints are validated and folded against the type's constraint schema by the `FoldArgumentConstraints` transformer, so invalid constraints are compile errors exactly as in Ash. Folding also makes type defaults explicit (`allow_empty?: false`, `trim?: true` for strings), which is what drives the derived `min(1)` in route Zod/Valibot schemas and the runtime trimming/nulling behavior.
 
 Path parameters are also validated at codegen time:
 
-- Every `:param` in the router path must have a matching DSL argument (missing arguments produce a clear error with suggested fixes)
+- Every `:param` in the router path must have a matching DSL argument (missing arguments produce a clear error with suggested fixes; the suggested argument has `allow_nil?: false` when the param is in every mount's path, and types are rendered with `inspect/1`)
 - **Always-present path params** must have `allow_nil?: false`
 - **Sometimes-present path params** (multi-mount) must have `allow_nil?: true`
 
@@ -256,6 +313,8 @@ See [Path Param `allow_nil?` Validation](#path-param-allow_nil-validation) for d
 ### How It Works
 
 The `RouterIntrospector` reads `Router.__routes__/0` at codegen time to discover actual URL paths for each controller action. It matches routes by controller module and action name.
+
+The router's verb and path win: a mounted route's info takes the router entry's verb, and every codegen decision (fetch function or not, query string vs body, JSON manifest `method`) reads it. The DSL verb is declared intent. `TypedController.Codegen.route_warnings/2` builds one warning, printed once per codegen run by the Orchestrator to stderr: a line for a route the router mounts with another verb than the DSL (a `route :x` without a method counts as `:get`), a line for a route the router doesn't mount (helpers with an empty path), or a single line when no `router` is configured (or it isn't a Phoenix router). There is no config switch. Route validation errors are thrown as `{:error, msg}` (not raised), so `mix ash_typescript.codegen` reports them as a Mix error without a stacktrace.
 
 ### Single Mount
 
@@ -288,7 +347,7 @@ The introspector generates one function per mount with scope prefix:
 - `adminAuthPath()` → `"/admin/auth"`
 - `appAuthPath()` → `"/app/auth"`
 
-**Disambiguation requirement**: Multi-mount scopes must have unique `as:` options. The introspector raises a clear error if it cannot disambiguate.
+**Disambiguation requirement**: Multi-mount scopes need unique `as:` options, or `as:` on all but one of them (that mount gets the unprefixed names, `loginPath` next to `adminLoginPath`). Only mounts that would get the same names are ambiguous; the introspector throws `{:error, msg}` for them (naming route-level and scope `as:`), which codegen reports as a Mix error. Router entries of one action at the same path that differ only in verb (`resources … only: [:update]` mounts PATCH and PUT, the PUT without a helper) are collapsed to one mount first (`collapse_verbs/2`): the entry with the DSL verb, else the first.
 
 ### Path Parameter Extraction
 
@@ -305,28 +364,40 @@ export function authPath(): string {
   return "/auth";
 }
 
-export function providerPagePath(provider: string): string {
-  return `/auth/providers/${provider}`;
+export function providerPagePath(path: { provider: string }): string {
+  return `/auth/providers/${pathSegment("provider", path.provider)}`;
 }
 ```
+
+A param that is its whole segment, and each element of a glob (`*path`), goes
+through the routes file's `pathSegment(name, value)`
+(`TypescriptStatic.generate_path_segment_function/0`, emitted when a helper calls
+it, in both modes): `encodeURIComponent`, except that it throws for `""`, `"."` and
+`".."`, which would change the request path (URL parsing removes dot segments,
+`%2E` forms included; Plug drops empty ones). A param after a prefix in its segment
+(`v:version`) keeps `encodeURIComponent`. `RouteRenderer.interpolate_path/4` works
+per segment to tell them apart. Tests: `route_paths_test.exs`,
+`runRouteHelperTests.ts`.
 
 ### GET Routes with Arguments → Query Parameters
 
 When GET routes have arguments (excluding path parameters), arguments become typed query parameters using `URLSearchParams`:
 
 ```typescript
-export function searchPath(query: { q: string; page?: number | null }): string {
+export function searchPath(query: { q: string; page?: number | null | undefined; tags?: Array<string> | null | undefined }): string {
   const base = "/search";
   const searchParams = new URLSearchParams();
   searchParams.set("q", String(query.q));
-  if (query?.page !== undefined) searchParams.set("page", String(query.page));
+  if (query?.page !== undefined && query?.page !== null) searchParams.set("page", String(query.page));
+  if (query?.tags !== undefined && query?.tags !== null) { if (query.tags.length === 0) searchParams.set("tags", ""); else query.tags.forEach((v) => searchParams.append("tags[]", String(v))); }
   const qs = searchParams.toString();
   return qs ? `${base}?${qs}` : base;
 }
 ```
 
 - Required arguments (`allow_nil?: false`, no default) → always set on `searchParams`
-- Optional arguments → conditionally set with `!== undefined` check
+- Optional arguments → set only when neither `undefined` nor `null`; array arguments append one `name[]` entry per item, and an empty array a bare `name=` (the request handler's `empty_query_arrays/2` reads it as `[]` for an array argument)
+- A nilable argument with a `default` has no `| null` in a GET query type: `null` is omitted, and an omitted argument gets the default
 - If all arguments are optional, the `query` parameter itself is optional (`query?:`)
 - Path parameters are excluded from query args (they stay in the URL template)
 
@@ -337,7 +408,7 @@ POST/PATCH/PUT/DELETE routes generate async functions with typed inputs. In `:fu
 ```typescript
 export type LoginInput = {
   code: string;
-  rememberMe?: boolean | null;
+  rememberMe?: boolean | null | undefined;
 };
 
 export async function login(
@@ -357,7 +428,7 @@ When a mutation route has both path parameters and action arguments:
 ```typescript
 export type UpdateProviderInput = {
   enabled: boolean;
-  displayName?: string | null;
+  displayName?: string | null | undefined;
 };
 
 export async function updateProvider(
@@ -366,7 +437,7 @@ export async function updateProvider(
   config?: TypedControllerConfig,
 ): Promise<Response> {
   return executeTypedControllerRequest(
-    `/auth/providers/${path.provider}`, "PATCH", "updateProvider",
+    `/auth/providers/${pathSegment("provider", path.provider)}`, "PATCH", "updateProvider",
     JSON.stringify(input), config,
   );
 }
@@ -386,6 +457,12 @@ routes return `Promise<TypedControllerResponse<{Route}Result>>` instead of
   `query`) plus `config`, and calls the path helper for the URL. Path/query
   serialization and `_basePath` therefore live in one place, and the base path is
   never applied twice. GET routes without `returns` stay path-helper only.
+- Under `:args`, a path param whose client name is a JS reserved word (`new`) is
+  bound as `<name>Param` (`showItemPath(newParam: string)`), in the parameter, the
+  URL interpolation and the GET fetch function's call to the path helper
+  (`RouteRenderer.path_param_local/1`). It isn't a name check: the manifest can't
+  tell path params from body arguments (path params come from the router at
+  codegen), and positional names aren't API. `:object` keeps the key (`path: { new }`).
 - `Codegen.fetch_function?/1` is the single rule for "has a fetch function" (full
   mode and mutation, or GET with `returns`). It's used by the renderer,
   `collect_route_exports/1` and both manifests (`functionName` / Function column).
@@ -399,38 +476,58 @@ routes return `Promise<TypedControllerResponse<{Route}Result>>` instead of
 - `TypedControllerResponse<T>` (emitted by `TypescriptStatic` in `:full` mode) is a
   union discriminated on `ok`: `json(): Promise<T>` when `ok: true`, `Promise<unknown>`
   otherwise. A plain `Response` is assignable to it, so no cast is needed.
-- **Plain data only.** `FoldArgumentConstraints.validate_return_type/2` walks the
-  resolved type and rejects resources/embedded resources (the caller can't control
-  what the handler loads) and unions (their TS output types are field-selection
-  shapes), at any depth and with a path in the error (e.g. `[].metadata`). Recursive
-  NewTypes are rejected too.
-- **Field names must be valid TS names.** `VerifyTypedController` walks `returns` and
-  every argument type (same shape as `map_route_result_type/2`) and rejects field names
-  with `?` or `_<digit>`, or that fail `NameValidation.identifier?/1`, with a path in the
-  error. There is deliberately no route-level name mapping: handlers send/receive bodies
+- **Plain data only, checked when the manifest compiles.**
+  `AshTypescript.Manifest.PlainData.check_route!/2`, run from `TypedRoutes.decorate/5`
+  right after the untyped-struct check, walks the decorated arguments (in declaration
+  order, labelled `argument :name`, verb "accepts") and then `returns` with
+  `AshRpc.Introspection.find_type_root/4` (`cycles: :report`) and raises a
+  `Spark.Error.DslError` (path `[:typed_controller, route]`; Spark sets `module` to the
+  manifest module, the message names the controller and route) for a resource, an
+  embedded resource (a `:struct` `instance_of` a resource is a resource node once
+  decorated) or a union at any depth, and for a named type that contains itself
+  (codegen expands named types inline), with the path in the message (`returns → [] →
+  metadata`). It walks NewTypes and custom types declared in the manifest's
+  `custom_types`, which the old DSL-time check (removed) couldn't see. Scalars, enums,
+  arrays and untyped values stay allowed at the top level. A controller not listed in
+  the manifest isn't checked, but it isn't generated or served either.
+- **Names are checked when the manifest compiles.** `AshTypescript.Manifest.NameCheck`
+  (run by `DecorateManifest`) takes the route's client-name slots (`:route_argument`,
+  and `:type_field` / `:union_member` slots of `returns` and every argument type, from
+  `TypeUses.positions/1`) and its binding slots (`:route_function` for the fetch
+  function, path helper, input type and result type names, `:route_schema` for the
+  zod/valibot schema names, built with
+  `TypedController.Codegen`'s builders and the manifest's formatter). A failure is
+  `Spark.Error.DslError` at path `[:names]`, "Invalid generated names found.", with
+  lines such as `- argument :remember_me? → "rememberMe?" (formatted), not an
+  identifier: rename it, e.g. :remember_me` under `Route :login of MyApp.Session:`.
+  There is deliberately no route-level name mapping: handlers send/receive bodies
   as-is. A type's own `typescript_field_names/0` is honored, as for RPC; an invalid
-  *mapped* name is reported against the mapping.
-- **Enforcement.** Spark reports verifier failures as compile warnings only.
+  *mapped* name is reported against the mapping. A controller not listed in
+  `typed_controllers:` isn't checked.
+- **Enforcement.** Spark reports verifier failures (`VerifyTypedController`'s
+  duplicate-route, handler and argument-type checks) as compile warnings only.
   `Orchestrator.generate/2` re-runs them through `VerifierChecker` for every configured
   typed controller and typed channel (independent of RPC output), so codegen fails.
-- **Route-only named types.** A NewType referenced only by routes isn't in the manifest
-  type lookup. `Introspection.named_type_definition/1` (used by `TypeMapper`, `SchemaCore`,
-  `ValueFormatter`) falls back to `TypeResolver.resolve_definition/1` for such types.
-- The type comes from `TypeMapper.map_route_result_type/2`: plain wire types (no
+- **Route-only named types.** Named types referenced only by routes are generator
+  `always:` roots, so they're in the manifest type lookup and decorated like RPC types.
+  `AshTypescript.TypeSystem.Introspection.named_type_definition/1` (used by `TypeMapper`,
+  `SchemaCore`) reads them from there and raises for a type missing from the manifest.
+- The type comes from `TypeMapper.map_route_result_type/1`: plain wire types (no
   `__type`/`__primitiveFields` field-selection metadata). It recurses through arrays
-  and typed maps/structs, applying `typescript_field_names` and the output field
-  formatter. Containers without `fields` map to `AshTypescript.untyped_map_type()`.
-  NewType/enum `:type_ref`s are expanded via `TypeResolver.resolve_definition/1`, **not**
-  the manifest `type_lookup`, because a type used only by a route isn't reachable
-  from RPC. Enums become inline literal unions, so result types never depend on
-  types in `ash_types.ts` beyond scalar aliases (`UUID`, `UtcDateTime`, …).
+  and typed maps/structs of the decorated `%Ash.Info.Manifest.Type{}`, using their
+  decorated client names (`typescript_field_names` overrides included). Containers
+  without `fields` map to `AshTypescript.untyped_map_type()`. A declared custom
+  type references its alias (`Money`, from `Codegen.CustomTypeAliases`); other
+  NewType/enum `:type_ref`s are expanded through `named_type_definition/1` (the
+  manifest type lookup). Enums become inline literal unions, so result types
+  depend on types in `ash_types.ts` only for scalar and custom-type aliases.
 - `returns` doesn't enforce anything: `RequestHandler` never checks the handler's
   response. Handlers opt in to matching output via `AshTypescript.TypedController.json/2`.
 - `FoldArgumentConstraints` runs `Ash.Type.init/2` after validation, for arguments and
   `returns`, as Ash does for action arguments. This merges a NewType's own constraints
   (its `fields`) and resolves nested field types (`:uuid` → `Ash.Type.UUID`). Without it,
   casting silently skips nested values of NewType arguments.
-- `ValueFormatter`'s `:type_ref` dispatch falls back to
+- `AshRpc.ValueFormatter`'s `:type_ref` dispatch falls back to
   `TypeResolver.resolve_definition/1` for named types missing from the manifest (types
   used only by typed controllers).
 - Result types are listed in namespace re-exports (`:type`), the JSON manifest
@@ -521,7 +618,7 @@ In `:paths_only` mode, the `_basePath` variable is generated standalone (not ins
 - String → `"\"value\""`
 - `{:runtime_expr, expr}` → `expr` (raw JS)
 
-This is the same function used by RPC endpoint formatting (via `defdelegate format_endpoint_for_typescript/1`).
+RPC endpoint formatting (`AshTypescript.Rpc.Codegen.format_endpoint_for_typescript/1`) formats the same way.
 
 ### Test File
 
@@ -529,7 +626,7 @@ This is the same function used by RPC endpoint formatting (via `defdelegate form
 
 ## Paths-Only Mode
 
-When `typed_controller_mode: :paths_only` is configured, only path helper functions are generated for all routes (including mutation routes). No input types or async fetch functions are produced.
+When `typed_controller_mode: :paths_only` is configured, only path helper functions are generated for all routes (including mutation routes). No input types or async fetch functions are produced; result types (routes with `returns`) and route schemas still are.
 
 ```elixir
 config :ash_typescript,
@@ -542,9 +639,9 @@ This is useful when mutations are handled via a different client library or dire
 
 ## TypescriptStatic Code Generation
 
-The `TypescriptStatic` module generates boilerplate TypeScript code included once at the top of the routes file (only in `:full` mode):
+The `TypescriptStatic` module generates boilerplate TypeScript code included once at the top of the routes file:
 
-1. **Import statements** — Zod import (only when `generate_zod_schemas: true` **and** `:skip_zod` is not set; in the default split-file mode route schemas live in `ash_zod.ts`, so the routes file gets no Zod import) and custom imports from `typed_controller_import_into_generated`
+1. **Import statements** — no Zod import (route schemas live in `ash_zod.ts`). The custom imports are built by `TypescriptStatic.generate_imports/1` and emitted in both `:full` and `:paths_only` mode: `import_into_generated` and `typed_controller_import_into_generated`, deduplicated by `import_name` (the typed-controller entry wins). The rest of this list is `:full` only
 2. **Hook context type** — `TypedControllerHookContext` type alias (if hooks are enabled)
 3. **`TypedControllerConfig` interface** — Configuration object for requests (headers, fetchOptions, customFetch, hookCtx)
 4. **`executeTypedControllerRequest` helper** — Centralizes request execution with hook integration (before/after hooks, custom fetch, header merging)
@@ -637,9 +734,14 @@ Returning `nil` from the handler suppresses that error from the response.
 
 ### Application Config
 
+Controllers are listed on the manifest module, not in config:
+
+```elixir
+use AshTypescript.Manifest, otp_app: :my_app, typed_controllers: [MyApp.Session]
+```
+
 ```elixir
 config :ash_typescript,
-  typed_controllers: [MyApp.Session],       # List of TypedController modules
   router: MyAppWeb.Router,                  # Phoenix router for path introspection
   routes_output_file: "assets/js/routes.ts", # Output file for route helpers
   typed_controller_mode: :full,             # :full (default) or :paths_only
@@ -655,7 +757,7 @@ config :ash_typescript,
   typed_controller_after_request_hook: "RouteHooks.afterRequest",
   typed_controller_hook_context_type: "RouteHooks.RouteHookContext",
   typed_controller_import_into_generated: [
-    %{import_name: "RouteHooks", file: "./routeHooks"}
+    %{import_name: "RouteHooks", file: "assets/js/routeHooks.ts"}
   ],
 
   # Error handling
@@ -663,14 +765,13 @@ config :ash_typescript,
   typed_controller_show_raised_errors: false
 ```
 
-`typed_controllers` lists all modules using `AshTypescript.TypedController`. Both `router` and `routes_output_file` are required for route generation. If `routes_output_file` is `nil`, route generation is skipped.
+The manifest module's `typed_controllers:` lists all modules using `AshTypescript.TypedController`. `router` is used for path introspection, and `routes_output_file` auto-derives as `ash_routes.ts` in the `output_file` directory.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `typed_controllers` | `list(module)` | `[]` | Modules using `AshTypescript.TypedController` |
 | `router` | `module` | `nil` | Phoenix router for path introspection |
-| `routes_output_file` | `string` | `nil` | Output file path (when `nil`, generation is skipped) |
-| `typed_controller_mode` | `:full \| :paths_only` | `:full` | `:full` generates path helpers + fetch functions; `:paths_only` generates only path helpers |
+| `routes_output_file` | `string` | Auto-derived `ash_routes.ts` | Output file path for route helpers |
+| `typed_controller_mode` | `:full \| :paths_only` | `:full` | `:full` generates path helpers + fetch functions; `:paths_only` no fetch functions or input types (result types and schemas stay) |
 | `typed_controller_path_params_style` | `:object \| :args` | `:object` | Path parameter style in generated TypeScript |
 | `typed_controller_base_path` | `string \| {:runtime_expr, string}` | `""` | Base URL prefix for all generated route URLs |
 | `enable_controller_namespace_files` | `boolean` | `false` | Split namespaced routes into separate re-export files |
@@ -704,10 +805,14 @@ The `Orchestrator` coordinates all file generation (types, Zod, Valibot, RPC, ro
 | `lib/ash_typescript/typed_controller/route.ex` | Route handler behaviour |
 | `lib/ash_typescript/typed_controller/request_handler.ex` | Phoenix→handler request bridge |
 | `lib/ash_typescript/typed_controller/transformers/fold_argument_constraints.ex` | Compile-time validation + folding of route-argument and `returns` constraints |
+| `lib/ash_typescript/manifest/plain_data.ex` | The plain-data rule for route and publication `returns`, at manifest compile |
 | `lib/ash_typescript/typed_controller/transformers/generate_controller.ex` | Compile-time controller module generation |
 | `lib/ash_typescript/typed_controller/verifiers/verify_typed_controller.ex` | Compile-time validation |
 | `lib/ash_typescript/typed_controller/codegen.ex` | Codegen orchestration entry point (namespace grouping, export collection) |
-| `lib/ash_typescript/typed_controller/codegen/route_config_collector.ex` | Discovers typed controllers from app config, resolves namespace precedence |
+| `lib/ash_typescript/typed_controller/codegen/route_config_collector.ex` | Route set from the manifest (`manifest_routes_config/1`), resolves namespace precedence |
+| `lib/ash_typescript/manifest/route.ex`, `lib/ash_typescript/manifest/route_argument.ex` | `%Route{}` / `%RouteArgument{}` stored in the manifest |
+| `lib/ash_typescript/manifest/typed_route_collector.ex` | Reads DSL routes into undecorated structs while the manifest builds |
+| `lib/ash_typescript/manifest/typed_routes.ex` | Decorates stored routes and publications (client names, reverse maps, types) |
 | `lib/ash_typescript/typed_controller/codegen/router_introspector.ex` | Phoenix router path matching and multi-mount handling |
 | `lib/ash_typescript/typed_controller/codegen/route_renderer.ex` | TypeScript function/type/Zod/Valibot schema generation |
 | `lib/ash_typescript/typed_controller/codegen/typescript_static.ex` | Static TS code: TypedControllerConfig, executeTypedControllerRequest, imports, hooks |
@@ -726,15 +831,20 @@ The `Orchestrator` coordinates all file generation (types, Zod, Valibot, RPC, ro
 | `test/ash_typescript/typed_controller/request_handler_test.exs` | Argument extraction, casting, validation, dispatch |
 | `test/ash_typescript/typed_controller/router_introspection_test.exs` | Router matching and multi-mount |
 | `test/ash_typescript/typed_controller/verify_typed_controller_test.exs` | Compile-time verification |
+| `test/ash_typescript/manifest/routes_test.exs` | Stored `%Route{}` data, client names, collisions |
+| `test/ash_typescript/manifest/plain_data_test.exs` | Plain-data arguments and `returns` (resources, unions, recursion, through NewTypes and declared custom types) |
+| `test/ash_typescript/manifest/access_invariant_test.exs` | Routes and publications leave RPC entrypoints and gates unchanged |
+| `test/support/inline_manifest.ex` | `InlineManifest.build!/1`: scoped manifests with other typed module lists |
 | `test/support/resources/session.ex` | Test typed controller module |
 | `test/support/routes_test_router.ex` | Test Phoenix router (single mount) |
-| `test/ts/generated_routes.ts` | Generated output for TS compilation validation |
 
 ### Test Fixtures
 
 - **Single-mount router** (`ControllerResourceTestRouter`): Standard route matching
 - **Multi-mount router** (`ControllerResourceMultiMountRouter`): Scope prefix generation with `as:` options
 - **Ambiguous router** (`ControllerResourceAmbiguousRouter`): Error case — multi-mount without `as:` disambiguation
+- **Single-`as:` router** (`ControllerResourceSingleAsRouter`): multi-mount with `as:` on one mount only (the other gets unprefixed names)
+- **Mismatch router** (`ControllerResourceMismatchRouter`): a route mounted with another verb than the DSL declares (route warnings)
 - **Allow nil always-present router** (`AllowNilAlwaysPresentErrorRouter`): Error case — path param always present but `allow_nil?: true`
 - **Allow nil sometimes-present router** (`AllowNilSometimesPresentErrorRouter`): Error case — path param sometimes present but `allow_nil?: false`
 
@@ -750,13 +860,13 @@ cd test/ts && npm run compileGenerated            # Verify TS compilation
 
 | Error | Cause | Solution |
 |-------|-------|----------|
-| Routes not in generated output | `routes_output_file` not configured | Add to config: `routes_output_file: "assets/js/routes.ts"` |
-| Path shows as `nil` | Router not configured or action not in router | Configure `router:` in config and add routes to Phoenix router |
-| Multi-mount ambiguity error | Same controller at multiple scopes without `as:` | Add unique `as:` option to each scope |
+| Path is `""` and codegen warns ("No router is configured" / "is not mounted by") | Router not configured, or action not in the router | Configure `router:` in config and add routes to the Phoenix router |
+| Multi-mount ambiguity error | A route mounted at several paths with the same helper name | Add `as:` to the route or its scope (unique per mount), or leave it off one scope |
+| "Typed controller routes generate the same TypeScript names" (codegen) | Routes of different controllers share a name (`TypedController.Codegen.validate_unique_route_names!/1`, over `collect_route_exports/1`) | Rename one of the routes |
 | 500 error from controller | Handler doesn't return `%Plug.Conn{}` | Ensure handler returns `%Plug.Conn{}` directly |
-| Module not in `typed_controllers` | Missing config entry | Add module to `typed_controllers: [MyApp.Session]` in config |
-| Path param without matching argument | Router path has `:param` but no DSL argument | Add `argument :param, :string` to the route definition |
-| Invalid names for TypeScript | Route or argument names contain `_1` or `?` | Rename to avoid patterns that produce awkward camelCase |
+| 500 "is not in the AshTypescript manifest", routes missing from codegen, or codegen warning "not listed in the manifest" | Controller not in the manifest module's `typed_controllers:` | Add it: `use AshTypescript.Manifest, ..., typed_controllers: [MyApp.Session]` |
+| Path param without matching argument | Router path has `:param` but no DSL argument | Add `argument :param, :string` to the route definition (with `allow_nil?: false` when it is in the path at every mount) |
+| "Invalid generated names found." (manifest compile) naming a route | A route name with `_1` or `?`, a generated name that isn't an identifier, a reserved fetch function name (`:delete`), or an argument or `returns` field name that isn't an identifier once formatted | Do what the line says: rename the route, argument or field, or change `zod_schema_name` / `valibot_schema_name` |
 | `allow_nil?: true` on always-present path param | Path param always provided by router | Set `allow_nil?: false` on the argument |
 | `allow_nil?: false` on sometimes-present path param | Path param only at some mounts | Set `allow_nil?: true` (default) on the argument |
 | Error handler not called | `typed_controller_error_handler` not configured | Add MFA tuple or module to config |

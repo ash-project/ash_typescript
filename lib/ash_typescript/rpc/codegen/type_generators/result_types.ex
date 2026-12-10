@@ -3,20 +3,22 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
-  @moduledoc """
-  Generates TypeScript result types for RPC actions.
-
-  Result types define the shape of data returned from RPC actions, including:
-  - Field selection types (which fields can be selected)
-  - Inferred result types (what the result looks like given a field selection)
-  - Pagination wrapper types (for paginated results)
-  - Metadata integration (for actions that return metadata)
-  """
+  @moduledoc false
+  # Generates TypeScript result types for RPC actions.
+  #
+  # Result types define the shape of data returned from RPC actions, including:
+  # - Field selection types (which fields can be selected)
+  # - Inferred result types (what the result looks like given a field selection)
+  # - Pagination wrapper types (for paginated results)
+  # - Metadata integration (for actions that return metadata)
 
   import AshTypescript.Codegen
-  import AshTypescript.Helpers
 
-  alias AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection
+  alias AshTypescript.Codegen.ClientNames
+  alias AshTypescript.Codegen.CustomTypeAliases
+  alias AshTypescript.Manifest.LoadPaths
+  alias AshTypescript.Rpc.Codegen.FunctionNames
+  alias AshTypescript.Rpc.Codegen.Helpers.{ActionIntrospection, EntrypointOptions}
   alias AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes
   alias AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes
   alias AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema
@@ -36,39 +38,40 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
     * `action` - The Ash action
     * `rpc_action` - The RPC action configuration
     * `rpc_action_name` - The snake_case name of the RPC action
+    * `resource_lookup` - The manifest's resource lookup
 
   ## Returns
 
   A string containing the TypeScript type definitions for this action's result.
   """
   def generate_result_type(resource, action, rpc_action, rpc_action_name, resource_lookup) do
-    rpc_action_name_pascal = snake_to_pascal_case(rpc_action_name)
+    infer_result_type_name = FunctionNames.infer_result_type(rpc_action_name)
+    fields_type_name = FunctionNames.fields_type(rpc_action_name)
+    metadata_type_name = FunctionNames.metadata_type(rpc_action_name)
 
-    # Get restricted schema if load restrictions are configured
+    # The restricted schema, over the resource the records are of (a generic
+    # action's returned resource), when the rpc_action restricts loads.
     {schema_def, schema_ref} =
-      RestrictedSchema.get_schema_and_reference(
-        resource,
-        rpc_action,
-        rpc_action_name_pascal,
-        resource_lookup
-      )
+      case LoadPaths.selection_root_resource(AshTypescript.type_lookup(), resource, action) do
+        {:ok, root} ->
+          RestrictedSchema.get_schema_and_reference(root, rpc_action, resource_lookup)
 
-    # Check both Ash's native get? and RPC's get?/get_by options
-    ash_get? = action.type == :read and Map.get(action, :get?, false)
-    rpc_get? = Map.get(rpc_action, :get?, false)
-    rpc_get_by = (Map.get(rpc_action, :get_by) || []) != []
-
-    is_get_action = ash_get? or rpc_get? or rpc_get_by
-
-    # When not_found_error? is true (default), don't add | null (errors are returned instead)
-    # If not explicitly set (nil), use the global config default
-    not_found_error? =
-      case Map.get(rpc_action, :not_found_error?) do
-        nil -> AshTypescript.Rpc.not_found_error?()
-        value -> value
+        :none ->
+          {nil, nil}
       end
 
-    null_suffix = if not_found_error?, do: "", else: " | null"
+    entrypoint = EntrypointOptions.entrypoint!(rpc_action)
+    is_get_action = EntrypointOptions.get?(entrypoint, action)
+
+    # When not_found_error? is true, a missing record is an error, not null
+    null_suffix = if EntrypointOptions.not_found_error?(entrypoint), do: "", else: " | null"
+
+    # Empty when the action exposes no metadata.
+    metadata_type =
+      MetadataTypes.generate_action_metadata_type(action, rpc_action, rpc_action_name)
+
+    has_metadata =
+      MetadataTypes.metadata_enabled?(MetadataTypes.exposed_metadata_fields(rpc_action))
 
     # Helper to prepend schema definition if it exists
     prepend_schema_def = fn result ->
@@ -81,34 +84,21 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
 
     case {action.type, is_get_action} do
       {:read, true} ->
-        metadata_type =
-          MetadataTypes.generate_action_metadata_type(
-            resource,
-            action,
-            rpc_action,
-            rpc_action_name_pascal
-          )
-
-        has_metadata =
-          MetadataTypes.metadata_enabled?(
-            MetadataTypes.exposed_metadata_fields(resource, rpc_action)
-          )
-
         result =
           if has_metadata do
             """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
-            export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields,
-              MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
-            > = (InferResult<#{schema_ref}, Fields> & Pick<#{rpc_action_name_pascal}Metadata, MetadataFields[number]>)#{null_suffix};
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name},
+              MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
+            > = (InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>)#{null_suffix};
             """
           else
             """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
-            export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields,
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name},
             > = InferResult<#{schema_ref}, Fields>#{null_suffix};
             """
           end
@@ -118,21 +108,8 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
       {:read, false} ->
         result =
           if ActionIntrospection.action_supports_pagination?(action) do
-            metadata_type =
-              MetadataTypes.generate_action_metadata_type(
-                resource,
-                action,
-                rpc_action,
-                rpc_action_name_pascal
-              )
-
-            has_metadata =
-              MetadataTypes.metadata_enabled?(
-                MetadataTypes.exposed_metadata_fields(resource, rpc_action)
-              )
-
             fields_type = """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
             """
 
@@ -141,7 +118,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
                 PaginationTypes.generate_pagination_result_type(
                   resource,
                   action,
-                  rpc_action_name_pascal,
+                  rpc_action_name,
                   schema_ref,
                   has_metadata
                 )
@@ -149,7 +126,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
                 PaginationTypes.generate_conditional_pagination_result_type(
                   resource,
                   action,
-                  rpc_action_name_pascal,
+                  rpc_action_name,
                   schema_ref,
                   has_metadata
                 )
@@ -157,33 +134,20 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
 
             fields_type <> "\n" <> pagination_type
           else
-            metadata_type =
-              MetadataTypes.generate_action_metadata_type(
-                resource,
-                action,
-                rpc_action,
-                rpc_action_name_pascal
-              )
-
-            has_metadata =
-              MetadataTypes.metadata_enabled?(
-                MetadataTypes.exposed_metadata_fields(resource, rpc_action)
-              )
-
             if has_metadata do
               """
-              export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+              export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
               #{metadata_type}
-              export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields,
-                MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
-              > = Array<InferResult<#{schema_ref}, Fields> & Pick<#{rpc_action_name_pascal}Metadata, MetadataFields[number]>>;
+              export type #{infer_result_type_name}<
+                Fields extends #{fields_type_name},
+                MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
+              > = Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>;
               """
             else
               """
-              export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
-              export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields,
+              export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+              export type #{infer_result_type_name}<
+                Fields extends #{fields_type_name},
               > = Array<InferResult<#{schema_ref}, Fields>>;
               """
             end
@@ -192,35 +156,22 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
         prepend_schema_def.(result)
 
       {action_type, _} when action_type in [:create, :update] ->
-        metadata_type =
-          MetadataTypes.generate_action_metadata_type(
-            resource,
-            action,
-            rpc_action,
-            rpc_action_name_pascal
-          )
-
-        has_metadata =
-          MetadataTypes.metadata_enabled?(
-            MetadataTypes.exposed_metadata_fields(resource, rpc_action)
-          )
-
         result =
           if has_metadata do
             """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
-            export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
-              MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name} | undefined,
+              MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
             > = InferResult<#{schema_ref}, Fields>;
             """
           else
             """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
-            export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name} | undefined,
             > = InferResult<#{schema_ref}, Fields>;
             """
           end
@@ -228,24 +179,11 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
         prepend_schema_def.(result)
 
       {:destroy, _} ->
-        metadata_type =
-          MetadataTypes.generate_action_metadata_type(
-            resource,
-            action,
-            rpc_action,
-            rpc_action_name_pascal
-          )
-
-        has_metadata =
-          MetadataTypes.metadata_enabled?(
-            MetadataTypes.exposed_metadata_fields(resource, rpc_action)
-          )
-
         if has_metadata do
           """
           #{metadata_type}
-          export type Infer#{rpc_action_name_pascal}Result<
-            MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
+          export type #{infer_result_type_name}<
+            MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
           > = {};
           """
         else
@@ -254,116 +192,81 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
 
       {:action, _} ->
         case ActionIntrospection.action_returns_field_selectable_type?(action) do
-          {:ok, type, value} when type in [:resource, :array_of_resource] ->
-            target_resource_name = build_resource_type_name(value)
+          {:ok, type, _resource} when type in [:resource, :array_of_resource] ->
+            # schema_ref is the returned resource's schema, or its restricted one.
+            result_type = "InferResult<#{schema_ref}, Fields>"
 
-            if type == :array_of_resource do
-              """
-              export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref("#{target_resource_name}ResourceSchema", rpc_action)}[];
+            prepend_schema_def.("""
+            export type #{fields_type_name} = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
 
-              export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
-              > = Array<InferResult<#{target_resource_name}ResourceSchema, Fields>>;
-              """
-            else
-              """
-              export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref("#{target_resource_name}ResourceSchema", rpc_action)}[];
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name} | undefined,
+            > = #{if type == :array_of_resource, do: "Array<#{result_type}>", else: result_type};
+            """)
 
-              export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
-              > = InferResult<#{target_resource_name}ResourceSchema, Fields>;
-              """
-            end
-
-          {:ok, type, value} when type in [:typed_map, :array_of_typed_map] ->
-            typed_map_schema = build_map_type(value)
+          {:ok, type, _fields} when type in [:typed_map, :array_of_typed_map] ->
+            typed_map_schema = return_schema(action.returns)
 
             if type == :array_of_typed_map do
               """
-              export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
+              export type #{fields_type_name} = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
-              export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
+              export type #{infer_result_type_name}<
+                Fields extends #{fields_type_name} | undefined,
               > = Array<InferResult<#{typed_map_schema}, Fields>>;
               """
             else
               """
-              export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
+              export type #{fields_type_name} = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
-              export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
+              export type #{infer_result_type_name}<
+                Fields extends #{fields_type_name} | undefined,
               > = InferResult<#{typed_map_schema}, Fields>;
               """
             end
 
-          {:ok, :typed_struct, {module, fields}} ->
-            field_name_mappings =
-              if Code.ensure_loaded?(module) and
-                   function_exported?(module, :typescript_field_names, 0) do
-                module.typescript_field_names()
-              else
-                nil
-              end
-
-            typed_map_schema = build_map_type(fields, nil, field_name_mappings)
+          {:ok, :typed_struct, _} ->
+            typed_map_schema = return_schema(action.returns)
 
             """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
+            export type #{fields_type_name} = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
-            export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name} | undefined,
             > = InferResult<#{typed_map_schema}, Fields>;
             """
 
-          {:ok, :array_of_typed_struct, {module, fields}} ->
-            field_name_mappings =
-              if Code.ensure_loaded?(module) and
-                   function_exported?(module, :typescript_field_names, 0) do
-                module.typescript_field_names()
-              else
-                nil
-              end
-
-            typed_map_schema = build_map_type(fields, nil, field_name_mappings)
+          {:ok, :array_of_typed_struct, _} ->
+            typed_map_schema = return_schema(action.returns)
 
             """
-            export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
+            export type #{fields_type_name} = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
-            export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+            export type #{infer_result_type_name}<
+              Fields extends #{fields_type_name} | undefined,
             > = Array<InferResult<#{typed_map_schema}, Fields>>;
             """
 
           {:ok, :unconstrained_map, _} ->
             """
-            export type Infer#{rpc_action_name_pascal}Result = Record<string, any>;
+            export type #{infer_result_type_name} = Record<string, any>;
             """
 
           {:ok, :array_of_unconstrained_map, _} ->
             """
-            export type Infer#{rpc_action_name_pascal}Result = Array<Record<string, any>>;
+            export type #{infer_result_type_name} = Array<Record<string, any>>;
             """
 
           _ ->
             if action.returns do
-              return_type =
-                case action.returns do
-                  %Ash.Info.Manifest.Type{} = type ->
-                    AshTypescript.Codegen.TypeMapper.map_type(type, [], :output)
-
-                  _ ->
-                    get_ts_type(%{
-                      type: action.returns,
-                      constraints: Map.get(action, :constraints, [])
-                    })
-                end
+              return_type = AshTypescript.Codegen.TypeMapper.map_type(action.returns, [], :output)
 
               """
-              export type Infer#{rpc_action_name_pascal}Result = #{return_type};
+              export type #{infer_result_type_name} = #{return_type};
               """
             else
               """
-              export type Infer#{rpc_action_name_pascal}Result = {};
+              export type #{infer_result_type_name} = {};
               """
             end
         end
@@ -375,12 +278,27 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
   # gating is flags-only, so this reads the raw enable flags rather than
   # supports_filtering/supports_sorting (which also encode the read/get gate).
   defp unified_field_selection_ref(schema_ref, rpc_action) do
-    enable_filter? = Map.get(rpc_action, :enable_filter?, true)
-    enable_sort? = Map.get(rpc_action, :enable_sort?, true)
+    entrypoint = EntrypointOptions.entrypoint!(rpc_action)
 
-    case {enable_filter?, enable_sort?} do
+    case {EntrypointOptions.filter_enabled?(entrypoint),
+          EntrypointOptions.sort_enabled?(entrypoint)} do
       {true, true} -> "UnifiedFieldSelection<#{schema_ref}>"
       {f, s} -> "UnifiedFieldSelection<#{schema_ref}, #{f}, #{s}>"
     end
   end
+
+  # The schema of the typed container an action returns (an array's item type):
+  # an aliased type's schema alias, else its inline schema.
+  defp return_schema(type) do
+    container = return_container(type)
+    CustomTypeAliases.schema_name(container) || build_map_type(container)
+  end
+
+  # The decorated typed container an action returns (an array's item type), with
+  # `:type_ref`s resolved, so field names come from its decoration. The return
+  # classification only selects the code path.
+  defp return_container(%Ash.Info.Manifest.Type{kind: :array, item_type: item}),
+    do: ClientNames.resolve_type!(item)
+
+  defp return_container(%Ash.Info.Manifest.Type{} = type), do: ClientNames.resolve_type!(type)
 end

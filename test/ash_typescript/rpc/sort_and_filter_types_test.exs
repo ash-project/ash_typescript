@@ -6,7 +6,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   use ExUnit.Case
 
   alias AshTypescript.Codegen.{FilterTypes, SortTypes}
-  alias AshTypescript.Rpc.Pipeline
 
   @moduletag :ash_typescript
 
@@ -171,99 +170,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   end
 
   # ──────────────────────────────────────────────────
-  # Pipeline — list sort input
-  # ──────────────────────────────────────────────────
-
-  describe "pipeline format_sort_string with list input" do
-    test "formats single-element list" do
-      assert Pipeline.format_sort_string(["-createdAt"], :camel_case) == "-created_at"
-    end
-
-    test "formats multi-element list" do
-      result = Pipeline.format_sort_string(["-createdAt", "+title", "id"], :camel_case)
-      assert result == "-created_at,+title,id"
-    end
-
-    test "formats list with all four prefix variants" do
-      result =
-        Pipeline.format_sort_string(
-          ["title", "+title", "-title", "++title", "--title"],
-          :camel_case
-        )
-
-      assert result == "title,+title,-title,++title,--title"
-    end
-
-    test "formats list with camelCase field names" do
-      result =
-        Pipeline.format_sort_string(
-          ["--dueDate", "++priorityScore", "-createdAt"],
-          :camel_case
-        )
-
-      assert result == "--due_date,++priority_score,-created_at"
-    end
-
-    test "formats empty list" do
-      assert Pipeline.format_sort_string([], :camel_case) == ""
-    end
-  end
-
-  describe "pipeline parse_request with list sort" do
-    test "list sort is joined and formatted" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "sort" => ["-createdAt", "+title"]
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.sort == "-created_at,+title"
-    end
-
-    test "single-element list sort" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "sort" => ["--dueDate"]
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.sort == "--due_date"
-    end
-
-    test "list sort errors when enable_sort?: false" do
-      params = %{
-        "action" => "list_todos_no_sort",
-        "fields" => ["id", "title"],
-        "sort" => ["-createdAt", "+title"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:error, {:sort_not_supported, :top_level, :disabled}} =
-               Pipeline.parse_request(:ash_typescript, conn, params)
-    end
-
-    test "string sort still works" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "sort" => "-createdAt,+title"
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.sort == "-created_at,+title"
-    end
-  end
-
-  # ──────────────────────────────────────────────────
   # isNil filter operator
   # ──────────────────────────────────────────────────
 
@@ -354,57 +260,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
     end
   end
 
-  describe "isNil filter in pipeline" do
-    test "isNil filter is passed through correctly" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"dueDate" => %{"isNil" => true}}
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{due_date: %{is_nil: true}}
-    end
-
-    test "isNil false value is passed through" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"dueDate" => %{"isNil" => false}}
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{due_date: %{is_nil: false}}
-    end
-
-    test "isNil combined with other operators" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{
-          "and" => [
-            %{"dueDate" => %{"isNil" => false}},
-            %{"completed" => %{"eq" => false}}
-          ]
-        }
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{
-               and: [
-                 %{due_date: %{is_nil: false}},
-                 %{completed: %{eq: false}}
-               ]
-             }
-    end
-  end
-
   # ──────────────────────────────────────────────────
   # Generic config interfaces
   # ──────────────────────────────────────────────────
@@ -445,63 +300,6 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   # ──────────────────────────────────────────────────
   # Combined scenarios
   # ──────────────────────────────────────────────────
-
-  describe "combined sort + filter + pagination" do
-    test "all three work together with list sort" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{
-          "completed" => %{"eq" => false},
-          "dueDate" => %{"isNil" => false}
-        },
-        "sort" => ["--dueDate", "+title"],
-        "page" => %{"limit" => 20, "offset" => 0}
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{
-               completed: %{eq: false},
-               due_date: %{is_nil: false}
-             }
-
-      assert request.sort == "--due_date,+title"
-      assert request.pagination == %{limit: 20, offset: 0}
-    end
-
-    test "filter with isNil + string sort + keyset pagination" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"description" => %{"isNil" => true}},
-        "sort" => "-createdAt",
-        "page" => %{"limit" => 10, "after" => "cursor123"}
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{description: %{is_nil: true}}
-      assert request.sort == "-created_at"
-      assert request.pagination == %{limit: 10, after: "cursor123"}
-    end
-
-    test "list sort with filter disabled" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "sort" => ["++priority", "-createdAt"]
-      }
-
-      conn = %Plug.Conn{}
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == nil
-      assert request.sort == "++priority,-created_at"
-    end
-  end
 
   # ──────────────────────────────────────────────────
   # Filter field as const arrays
@@ -580,6 +378,98 @@ defmodule AshTypescript.Rpc.SortAndFilterTypesTest do
   # ──────────────────────────────────────────────────
   # Expanded aggregate filter types
   # ──────────────────────────────────────────────────
+
+  describe "calculation arguments in filter types" do
+    setup do
+      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+      {:ok, ts_output: ts_output}
+    end
+
+    # The keys of `field` in `<resource>FilterInput`.
+    defp filter_block(ts_output, resource, field) do
+      [_, block] =
+        Regex.run(
+          ~r/export type #{resource}FilterInput = \{.*?\n  #{field}\?: \{\n(.*?)\n  \};/s,
+          ts_output
+        )
+
+      block
+    end
+
+    # The `__args` type of a calculation in `<resource>ResourceSchema`.
+    defp args_type(ts_output, resource, field) do
+      [_, schema] =
+        Regex.run(~r/export type #{resource}ResourceSchema = \{\n(.*?)\n\};/s, ts_output)
+
+      [_, args] =
+        Regex.run(
+          ~r/^  #{field}: \{ __type: "ComplexCalculation"; .*; __args: (.*); \};$/m,
+          schema
+        )
+
+      args
+    end
+
+    test "a calculation with a required argument takes its arguments under a required input key",
+         %{ts_output: ts_output} do
+      args = args_type(ts_output, "Task", "themeLabel")
+
+      assert args =~ "theme: "
+      assert filter_block(ts_output, "Task", "themeLabel") =~ "\n    input: #{args};"
+    end
+
+    test "a calculation whose arguments are all optional takes an optional input key",
+         %{ts_output: ts_output} do
+      args = args_type(ts_output, "Todo", "filteredData")
+
+      assert filter_block(ts_output, "Todo", "filteredData") =~ "\n    input?: #{args};"
+    end
+
+    test "a calculation without arguments has no input key", %{ts_output: ts_output} do
+      refute filter_block(ts_output, "Todo", "isOverdue") =~ "input"
+    end
+
+    test "the runtime needs the input key the types name" do
+      run = fn filter ->
+        AshRpc.run_action(
+          AshTypescript.RpcProfile,
+          AshTypescript.Test.TestHelpers.build_rpc_conn(),
+          %{"action" => "list_tasks", "fields" => ["id"], "filter" => filter}
+        )
+      end
+
+      assert %{"success" => true} =
+               run.(%{"themeLabel" => %{"eq" => "themed", "input" => %{"theme" => %{}}}})
+
+      assert %{"success" => false} = run.(%{"themeLabel" => %{"eq" => "themed"}})
+    end
+  end
+
+  describe "sort fields the runtime rejects" do
+    # Codegen lists the fields `AshRpc.Introspection.sortable_field?/3`
+    # accepts, the runtime's own rule. Ash still refuses a field whose type
+    # the data layer can't sort (`metadata`, an embedded resource on ETS),
+    # which the manifest doesn't record; this pins that one difference, so
+    # the test fails when it changes.
+    test "taskSortFields offers exactly these fields the runtime rejects" do
+      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+      [_, fields] = Regex.run(~r/export const taskSortFields = \[(.*)\] as const;/, ts_output)
+
+      rejected =
+        for [field] <- Regex.scan(~r/"(\w+)"/, fields, capture: :all_but_first),
+            not match?(
+              %{"success" => true},
+              AshRpc.run_action(
+                AshTypescript.RpcProfile,
+                AshTypescript.Test.TestHelpers.build_rpc_conn(),
+                %{"action" => "list_tasks", "fields" => ["id"], "sort" => field}
+              )
+            ),
+            do: field
+
+      assert rejected == ["metadata"]
+    end
+  end
 
   describe "aggregate filter types for all kinds" do
     test ":exists aggregate generates boolean filter (no isNil — :exists never nil)" do

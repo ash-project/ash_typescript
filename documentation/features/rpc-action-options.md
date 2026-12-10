@@ -23,13 +23,23 @@ rpc_action :function_name, :ash_action_name, options
 | Second | Name of the Ash action to execute |
 | Options | Keyword list of configuration options |
 
+The function name is the first argument under the `output_field_formatter`, so it
+must be a TypeScript identifier and can't be a JavaScript reserved word, and the first
+argument can't contain a `?` or an underscore before a digit. Compiling the manifest
+fails otherwise: `rpc_action :delete, :destroy` gives "Invalid generated names found."
+with the line `- function "delete", a JavaScript reserved word: rename the rpc_action,
+for example :delete_item`. Use a name like `:delete_todo`. Names that only contain a
+reserved word (`:import_users`) are fine.
+
 ## Load Restrictions
 
 Control which relationships and calculations clients can request using `allowed_loads` and `denied_loads`.
 
 Load restrictions shape the API surface of an action — they are **not** an authorization mechanism. Access control is handled by your Ash policies (including field policies), which apply to every load regardless of these options. Use load restrictions to keep an endpoint's loadable surface tight, most commonly to stop clients from requesting expensive loads (heavy aggregates, deep relationship trees) on actions that don't need them.
 
-Both lists are validated at compile time: every entry must resolve to a loadable public field (relationship, calculation, aggregate, or embedded-resource attribute), with nested keywords checked against the relationship's destination resource. Typos fail compilation instead of silently never matching.
+Both lists are checked when the manifest compiles: every entry must resolve to a loadable public field (relationship, calculation, aggregate, embedded-resource or union attribute), with nested keywords checked against the relationship's destination, the embedded resource, the resource a calculation returns, or a union's members. Calculations and aggregates that return no resource or union take no nested keywords. A typo is reported as a compile warning (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it, instead of the entry silently never matching.
+
+The paths start at the resource the action's records are of. For a generic action that returns a resource (or an array of one), that is the returned resource, in the check, in the runtime and in the generated types. A generic action that returns no records (a scalar, a typed map) takes neither option.
 
 ### allowed_loads (Whitelist)
 
@@ -75,9 +85,9 @@ const result = await listTodos({
   fields: ["id", "title", { user: ["name"] }]
 });
 
-// Error: "activity_stats" is denied
+// Error: "activityStats" is denied
 const result = await listTodos({
-  fields: ["id", "title", { activity_stats: ["total_events"] }]
+  fields: ["id", "title", { activityStats: ["totalEvents"] }]
 });
 ```
 
@@ -103,18 +113,55 @@ end
 const result = await listTodos({
   fields: [
     "id",
-    { user: ["name", { public_profile: ["bio"] }] }
+    { user: ["name", { publicProfile: ["bio"] }] }
   ]
 });
 
-// Error: user.private_settings not allowed
+// Error: user.privateSettings not allowed
 const result = await listTodos({
   fields: [
     "id",
-    { user: ["name", { private_settings: ["data"] }] }
+    { user: ["name", { privateSettings: ["data"] }] }
   ]
 });
 ```
+
+### Restrictions Through Union Members
+
+Under a union (an attribute, calculation or aggregate of an `Ash.Type.Union` type, or an array of one), the next level names the union's members, the same way field selection does. A member holding a resource takes that resource's fields under it:
+
+```elixir
+typescript_rpc do
+  resource MyApp.Todo do
+    # `content` is a union with members `text` (an embedded resource),
+    # `checklist` and `note` (a string)
+    rpc_action :list_todos, :read,
+      denied_loads: [content: [text: [:display_text]]]
+  end
+end
+```
+
+```typescript
+// Allowed: other fields of the member, and other members
+const result = await listTodos({
+  fields: ["id", { content: [{ text: ["text"] }, { checklist: ["title"] }, "note"] }]
+});
+
+// Type error, and load_denied at runtime
+const denied = await listTodos({
+  fields: ["id", { content: [{ text: ["displayText"] }] }]
+});
+```
+
+A member's own fields go under the member, never directly under the union: `content: [:display_text]` is rejected (there is no member `display_text`), and so is an entry under a scalar member (`content: [note: [:x]]`).
+
+### Attributes Are Never Restricted
+
+Load restrictions restrict loads (relationships, calculations, aggregates), never attributes, and the generated types follow the runtime:
+
+- A bare embedded or union attribute in `denied_loads` (`denied_loads: [:metadata]`), or a bare member (`content: [:text]`), denies the loads under it only: its attributes stay selectable, so the types give it its attributes only (scalar members are unchanged). A bare relationship, calculation or aggregate is a load, and is removed.
+- Under `allowed_loads`, an embedded or union attribute you don't name keeps its attributes only (each resource member of a union too): `allowed_loads: [:user]` still lets clients select `metadata: ["category"]`, but not a calculation under it. A flat allowed relationship (`allowed_loads: [:user]`) is typed with its attributes only the same way, down through its union and embedded attributes.
+- A restricted `has_many` / `many_to_many` keeps its nested query options (`page`, `filter`, `sort`), as on an unrestricted action.
 
 ### TypeScript Type Generation
 
@@ -147,7 +194,8 @@ const result = await listTodos({
 //   success: false,
 //   errors: [{
 //     type: "load_not_allowed",
-//     message: "Field 'comments' is not in the allowed loads list",
+//     message: "Loading the following fields is not allowed: %{fields}",
+//     vars: { fields: "comments" },
 //     fields: ["comments"]
 //   }]
 // }
@@ -156,7 +204,7 @@ const result = await listTodos({
 ```typescript
 // With denied_loads: [:activity_stats]
 const result = await listTodos({
-  fields: ["id", { activity_stats: ["total_events"] }]
+  fields: ["id", { activityStats: ["totalEvents"] }]
 });
 
 // Returns:
@@ -164,8 +212,9 @@ const result = await listTodos({
 //   success: false,
 //   errors: [{
 //     type: "load_denied",
-//     message: "Field 'activity_stats' is denied",
-//     fields: ["activity_stats"]
+//     message: "Loading the following fields is denied: %{fields}",
+//     vars: { fields: "activityStats" },
+//     fields: ["activityStats"]
 //   }]
 // }
 ```
@@ -198,16 +247,17 @@ end
 ```
 
 When `enable_filter?: false`:
-- The `filter` parameter is **not included** in TypeScript types
-- Filter types for this action are **not generated**
-- Any filter sent by client is **silently ignored**
+- Passing `filter` is a TypeScript error (the config types it as `never`)
+- The resource's `FilterInput` type is still generated for other actions
+- A `filter` sent by the client is rejected with a `filter_not_supported` error (`details.reason: "disabled"`)
+- The same applies to nested relationship load options of the action (`{ comments: { filter, fields } }`): their `filter` is omitted from the types too, and rejected with the same error
 
 ```typescript
 // With enable_filter?: false
 const result = await listRecentTodos({
   fields: ["id", "title"],
   input: { daysBack: 7 }  // Use action arguments for filtering
-  // filter: { ... }      // Not available in types
+  // filter: { ... }      // Type error
 });
 ```
 
@@ -228,14 +278,15 @@ end
 ```
 
 When `enable_sort?: false`:
-- The `sort` parameter is **not included** in TypeScript types
-- Any sort sent by client is **silently ignored**
+- Passing `sort` is a TypeScript error (the config types it as `never`)
+- A `sort` sent by the client is rejected with a `sort_not_supported` error (`details.reason: "disabled"`)
+- The same applies to nested relationship load options of the action (`{ comments: { sort, fields } }`): their `sort` is omitted from the types too, and rejected with the same error
 
 ```typescript
 // With enable_sort?: false
 const result = await listRankedTodos({
   fields: ["id", "title", "rank"]
-  // sort: "-rank"  // Not available in types
+  // sort: "-rank"  // Type error
 });
 ```
 
@@ -258,12 +309,14 @@ Constrain a read action to return a single record:
 ```elixir
 typescript_rpc do
   resource MyApp.User do
-    rpc_action :get_current_user, :read, get?: true
+    rpc_action :get_current_user, :current_user, get?: true
   end
 end
 ```
 
-Uses `Ash.read_one` instead of `Ash.read`, returning a single record or error.
+Uses `Ash.read_one` instead of `Ash.read`, returning a single record or error,
+so use it on a read action that yields at most one record (here, one that
+filters to the actor). To look up a record by its fields, use `get_by`.
 
 ### get_by
 
@@ -392,11 +445,12 @@ await updateUser({
 For actions that operate on the current actor:
 
 ```elixir
-# Action filters to current user
+# The action's filter scopes it to the actor's own record
 defmodule MyApp.User do
   actions do
     update :update_me do
-      change relate_actor(:id)
+      accept [:name]
+      filter expr(id == ^actor(:id))
     end
   end
 end
@@ -455,15 +509,16 @@ See [Action Metadata](action-metadata.md) for details.
 | `enable_filter?` | `boolean` | `true` | Enable client-side filtering |
 | `enable_sort?` | `boolean` | `true` | Enable client-side sorting |
 | `get?` | `boolean` | `false` | Return single record |
-| `get_by` | `list(atom)` | `nil` | Fields for single-record lookup |
-| `not_found_error?` | `boolean` | `true` | Error vs null on not found |
+| `get_by` | `list(atom)` | `[]` | Fields for single-record lookup |
+| `not_found_error?` | `boolean \| nil` | `nil` (global `not_found_error?`, default `true`) | Error vs null on not found |
 | `identities` | `list(atom)` | `[:_primary_key]` | Allowed identity lookups |
-| `show_metadata` | `list(atom) \| false \| nil` | `nil` | Metadata fields to expose |
-| `metadata_field_names` | `keyword` | `nil` | Metadata field name mappings |
-| `namespace` | `atom \| string` | `nil` | Organize action into namespace |
+| `read_action` | `atom` | `nil` | Read action used to find records for update and destroy; must be an existing `public?` read action, and only update and destroy rpc_actions take it (checked when the manifest compiles) |
+| `show_metadata` | `list(atom) \| boolean \| nil` | `nil` | Metadata fields to expose: `nil` or `true` all, `false` or `[]` none, a list those fields |
+| `metadata_field_names` | `list({atom, string})` | `[]` | Metadata field name mappings |
+| `namespace` | `string` | `nil` | Organize action into namespace |
 | `description` | `string` | `nil` | Custom JSDoc description |
 | `deprecated` | `boolean \| string` | `nil` | Mark as deprecated |
-| `see` | `list(atom)` | `nil` | Related actions for @see tags |
+| `see` | `list(atom)` | `[]` | Related actions for @see tags |
 
 ## Next Steps
 

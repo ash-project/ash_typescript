@@ -3,52 +3,51 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedChannel.Codegen do
-  @moduledoc """
-  Generates TypeScript types and functions for typed channel event subscriptions.
-
-  For each declared event in a typed channel module, introspects the matching
-  Ash PubSub publication's `returns` type (auto-derived via `transform :calc`
-  or explicitly set) and maps it to a TypeScript type.
-
-  ## Generated Output
-
-  Types (emitted into `ash_types.ts`):
-
-      // Branded channel type — only creatable via createOrgChannel
-      export type OrgChannel = {
-        readonly __channelType: "OrgChannel";
-        on(event: string, callback: (payload: unknown) => void): number;
-        off(event: string, ref: number): void;
-        join(timeout?: number): unknown;
-        leave(timeout?: number): unknown;
-      };
-
-      // Payload types
-      export type ItemCreatedPayload = string;
-
-      // Events map
-      export type OrgChannelEvents = { item_created: ItemCreatedPayload; };
-
-      // Utility types for onOrgChannelMessages / unsubscribeOrgChannel
-      export type OrgChannelHandlers = { ... };
-      export type OrgChannelRefs = { ... };
-
-  Functions (emitted into the typed channels output file, e.g. `ash_typed_channels.ts`):
-
-      // Factory — the only way to obtain an OrgChannel
-      export function createOrgChannel(socket, suffix: string): OrgChannel { ... }
-
-      // Single-event subscription
-      export function onOrgChannelMessage<E extends keyof OrgChannelEvents>(
-        channel: OrgChannel, event: E, handler: ...
-      ): number { ... }
-
-      // Multi-event subscription
-      export function onOrgChannelMessages(channel: OrgChannel, handlers: OrgChannelHandlers): OrgChannelRefs { ... }
-
-      // Cleanup
-      export function unsubscribeOrgChannel(channel: OrgChannel, refs: OrgChannelRefs): void { ... }
-  """
+  @moduledoc false
+  # Generates TypeScript types and functions for typed channel event subscriptions.
+  #
+  # For each declared event in a typed channel module, reads the matching
+  # publication's `returns` type from the manifest (auto-derived via
+  # `transform :calc` or explicitly set) and maps it to a TypeScript type.
+  #
+  # ## Generated Output
+  #
+  # Types (emitted into `ash_types.ts`):
+  #
+  #     // Branded channel type — only creatable via createOrgChannel
+  #     export type OrgChannel = {
+  #       readonly __channelType: "OrgChannel";
+  #       on(event: string, callback: (payload: unknown) => void): number;
+  #       off(event: string, ref: number): void;
+  #       join(timeout?: number): unknown;
+  #       leave(timeout?: number): unknown;
+  #     };
+  #
+  #     // Payload types
+  #     export type ItemCreatedPayload = {id: UUID, name: string | null};
+  #
+  #     // Events map
+  #     export type OrgChannelEvents = { item_created: ItemCreatedPayload; };
+  #
+  #     // Utility types for onOrgChannelMessages / unsubscribeOrgChannel
+  #     export type OrgChannelHandlers = { ... };
+  #     export type OrgChannelRefs = { ... };
+  #
+  # Functions (emitted into the typed channels output file, e.g. `ash_typed_channels.ts`):
+  #
+  #     // Factory — the only way to obtain an OrgChannel
+  #     export function createOrgChannel(socket, suffix: string): OrgChannel { ... }
+  #
+  #     // Single-event subscription
+  #     export function onOrgChannelMessage<E extends keyof OrgChannelEvents>(
+  #       channel: OrgChannel, event: E, handler: ...
+  #     ): number { ... }
+  #
+  #     // Multi-event subscription
+  #     export function onOrgChannelMessages(channel: OrgChannel, handlers: OrgChannelHandlers): OrgChannelRefs { ... }
+  #
+  #     // Cleanup
+  #     export function unsubscribeOrgChannel(channel: OrgChannel, refs: OrgChannelRefs): void { ... }
 
   alias AshTypescript.Codegen.TypeMapper
   alias AshTypescript.TypedChannel.Info
@@ -56,14 +55,18 @@ defmodule AshTypescript.TypedChannel.Codegen do
   @doc """
   Generates TypeScript type declarations for all configured typed channel modules.
 
-  Accepts a list of `{module, topic}` tuples. The topic (e.g. `"org:*"`) is used
-  to generate a branded `OrgChannel` type that prevents mixing channel instances.
+  Accepts a list of `{module, topic}` tuples. Each module gets a branded type
+  named after its last segment (`MyAppWeb.OrgChannel` → `OrgChannel`) that
+  prevents mixing channel instances.
 
   Emits:
   - Deduplicated payload type aliases
   - Per-channel branded type, events map, handlers type, and refs type
 
   Subscription helper functions are NOT included — use `generate_all_channel_functions/1`.
+
+  Throws `{:error, message}` when one payload type name maps to different types
+  across channels (`AshTypescript.Codegen.Orchestrator.generate/2` returns it).
   """
   @spec generate_all_channel_types([{module(), String.t()}]) :: String.t()
   def generate_all_channel_types(channel_entries) do
@@ -136,139 +139,68 @@ defmodule AshTypescript.TypedChannel.Codegen do
   end
 
   @doc """
-  Resolves the `returns` type of every declared event's publication across
-  the given `{module, topic}` channel entries, as `%Ash.Info.Manifest.Type{}`.
-
-  Payload types are appended to `ash_types.ts`, so the type aliases they
-  reference (`Duration`, `AshDate`, ...) are collected from these roots.
-  Events whose publication has no `returns` are skipped.
+  The decorated `returns` type of every stored publication of the given
+  `{module, topic}` channel entries. Payload types are appended to
+  `ash_types.ts`, so the aliases they reference are collected from these roots.
   """
   @spec payload_return_types([{module(), String.t()}]) :: [Ash.Info.Manifest.Type.t()]
   def payload_return_types(channel_entries) do
-    for {mod, _topic} <- channel_entries,
-        channel_resource <- Info.typed_channel(mod),
-        publications = Ash.Notifier.PubSub.Info.publications(channel_resource.module),
-        pub <- channel_resource.publications,
-        %{returns: returns} = matching_pub <-
-          [Info.find_publication(publications, to_string(pub.event))],
-        not is_nil(returns) do
-      Ash.Info.Manifest.Generator.TypeResolver.resolve(returns, matching_pub.constraints || [])
-    end
-  end
+    modules = MapSet.new(channel_entries, &elem(&1, 0))
 
-  @doc """
-  Generates TypeScript type declarations for a single typed channel module.
-
-  The optional `topic` (e.g. `"org:*"`) causes a branded `OrgChannel` type to be
-  emitted. Without a topic only payload aliases, the events map, and utility types
-  are emitted — useful for isolated unit tests.
-  """
-  @spec generate_channel_types(module(), String.t() | nil) :: String.t()
-  def generate_channel_types(channel_module, topic \\ nil) do
-    channel_resources = Info.typed_channel(channel_module)
-
-    if Enum.empty?(channel_resources) do
-      ""
-    else
-      channel_name = module_to_channel_name(channel_module)
-      event_data = collect_event_data(channel_resources)
-
-      if Enum.empty?(event_data) do
-        ""
-      else
-        comment = "// Channel types for #{inspect(channel_module)}"
-
-        payload_types =
-          event_data
-          |> Enum.sort_by(fn %{payload_type_name: name} -> name end)
-          |> Enum.map_join("\n", fn %{payload_type_name: name, ts_type: ts_type} ->
-            "export type #{name} = #{ts_type};"
-          end)
-
-        brand_type = if topic, do: build_channel_brand_type(channel_name), else: nil
-        events_map = build_events_map_type(channel_name, event_data)
-        handlers_type = build_handlers_type(channel_name)
-        refs_type = build_refs_type(channel_name)
-
-        [comment, payload_types, brand_type, events_map, handlers_type, refs_type]
-        |> Enum.reject(&(is_nil(&1) or &1 == ""))
-        |> Enum.join("\n\n")
-      end
-    end
-  end
-
-  @doc """
-  Generates TypeScript subscription helper functions for a single typed channel module.
-
-  The optional `topic` causes a `create*` factory to be emitted and function
-  signatures to use the branded channel type instead of a structural type.
-  """
-  @spec generate_channel_functions(module(), String.t() | nil) :: String.t()
-  def generate_channel_functions(channel_module, topic \\ nil) do
-    channel_resources = Info.typed_channel(channel_module)
-
-    if Enum.empty?(channel_resources) do
-      ""
-    else
-      channel_name = module_to_channel_name(channel_module)
-      event_data = collect_event_data(channel_resources)
-
-      if Enum.empty?(event_data) do
-        ""
-      else
-        fns = [
-          if(topic, do: build_channel_factory(channel_name, topic)),
-          build_subscription_function(channel_name),
-          build_on_messages_function(channel_name),
-          build_off_messages_function(channel_name)
-        ]
-
-        fns
-        |> Enum.reject(&is_nil/1)
-        |> Enum.join("\n\n")
-      end
-    end
+    for %AshTypescript.Manifest.Publication{channel_module: mod, returns: returns} <-
+          AshTypescript.Manifest.Custom.publications(),
+        MapSet.member?(modules, mod),
+        do: returns
   end
 
   defp collect_all_channel_data(channel_entries) do
     channel_entries
     |> Enum.map(fn {mod, topic} ->
       resources = Info.typed_channel(mod)
-      {mod, topic, collect_event_data(resources)}
+      {mod, topic, collect_event_data(mod, resources)}
     end)
     |> Enum.reject(fn {_, _, events} -> Enum.empty?(events) end)
   end
 
-  defp collect_event_data(channel_resources) do
+  # The declared events and their order come from the channel's DSL; each
+  # payload type comes from the channel's publication in the manifest.
+  defp collect_event_data(channel_module, channel_resources) do
     channel_resources
     |> Enum.sort_by(fn cr -> inspect(cr.module) end)
     |> Enum.flat_map(fn channel_resource ->
       resource_module = channel_resource.module
-      publications = Ash.Notifier.PubSub.Info.publications(resource_module)
 
       channel_resource.publications
       |> Enum.map(fn pub ->
         event_str = to_string(pub.event)
-        matching_pub = Info.find_publication(publications, event_str)
-
-        ts_type = resolve_payload_type(matching_pub, resource_module)
+        ts_type = payload_type(channel_module, resource_module, event_str)
 
         %{
           event: event_str,
           ts_type: ts_type,
-          payload_type_name: event_to_payload_type_name(event_str)
+          payload_type_name: payload_type_name(event_str)
         }
       end)
       |> Enum.sort_by(fn %{event: event} -> event end)
     end)
   end
 
-  defp resolve_payload_type(%{returns: returns} = pub, _resource_module)
-       when not is_nil(returns) do
-    TypeMapper.map_channel_payload_type(returns, pub.constraints || [])
-  end
+  # A channel missing from the manifest gives `unknown`. Every stored
+  # publication has a typed-map `returns` (`AshTypescript.Manifest.PlainData`).
+  defp payload_type(channel_module, resource_module, event_str) do
+    case AshTypescript.Manifest.Custom.publication(
+           nil,
+           channel_module,
+           resource_module,
+           event_str
+         ) do
+      %AshTypescript.Manifest.Publication{returns: returns} ->
+        TypeMapper.map_channel_payload_type(returns)
 
-  defp resolve_payload_type(_, _), do: "unknown"
+      nil ->
+        "unknown"
+    end
+  end
 
   defp build_channel_brand_type(channel_name) do
     """
@@ -399,7 +331,9 @@ defmodule AshTypescript.TypedChannel.Codegen do
             |> Enum.map_join("\n", fn %{event: event, ts_type: ts_type} ->
               channels =
                 channel_data
-                |> Enum.filter(fn {_, _, evts} -> Enum.any?(evts, &(&1.event == event)) end)
+                |> Enum.filter(fn {_, _, evts} ->
+                  Enum.any?(evts, &(&1.event == event and &1.ts_type == ts_type))
+                end)
                 |> Enum.map_join(", ", fn {mod, _, _} -> inspect(mod) end)
 
               "    event #{inspect(event)} (in #{channels}) → #{ts_type}"
@@ -408,16 +342,21 @@ defmodule AshTypescript.TypedChannel.Codegen do
           "  #{type_name}:\n#{variants}"
         end)
 
-      raise """
-      Payload type name conflict detected across typed channels.
+      # Thrown, not raised: `Orchestrator.generate/2` catches `{:error, message}`
+      # and the mix task reports it as a Mix error.
+      throw(
+        {:error,
+         """
+         Payload type name conflict detected across typed channels.
 
-      The following events produce the same TypeScript type name but map to different types:
+         The following events produce the same TypeScript type name but map to different types:
 
-      #{details}
+         #{details}
 
-      Rename the conflicting events so each event name maps to a unique payload type, \
-      or ensure they return the same type.
-      """
+         Rename the conflicting events so each event name maps to a unique payload type, \
+         or ensure they return the same type.
+         """}
+      )
     end
   end
 
@@ -425,7 +364,13 @@ defmodule AshTypescript.TypedChannel.Codegen do
     module |> Module.split() |> List.last()
   end
 
-  defp event_to_payload_type_name(event_str) do
+  @doc """
+  The payload type name of a typed channel event (`"item_created"` →
+  `"ItemCreatedPayload"`), which codegen emits and
+  `AshTypescript.Manifest.NameCheck` checks.
+  """
+  @spec payload_type_name(String.t()) :: String.t()
+  def payload_type_name(event_str) do
     event_str
     |> Macro.camelize()
     |> then(&"#{&1}Payload")

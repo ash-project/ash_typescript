@@ -22,7 +22,7 @@ const todo = await getTodo({
     "id", "title",
     { content: ["note", { checklist: ["title", "completedCount"] }] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -30,36 +30,31 @@ In this example:
 - `"note"` requests the `note` union member (a simple string primitive)
 - `{ checklist: ["title", "completedCount"] }` requests specific fields from the `checklist` union member (an embedded resource)
 
+The result holds only the record's active member, under its client name (`{ checklist: { title: "...", completedCount: 2 } }`). When the active member wasn't selected, the whole value is `null`. Selecting the union bare (`"content"`) fails with `requires_field_selection`, and naming something that isn't a member fails with `unknown_union_field`.
+
 ## Type Safety
 
-Union types are generated with optional properties for each member:
+The result type is inferred from the selection, with one key per selected member. At runtime only the active member's key is present, but the type says so only for primitive members, typed `T | undefined`. Embedded resource and resource members are typed as present, and typed map members as `T | null`. For the selection above, `content` is typed like this (an illustration, not a generated type):
 
 ```typescript
-// Generated types use optional properties for each union member
-type TodoContent = {
-  __type: "Union";
-  text?: { text: string; formatting: string | null };
-  checklist?: { title: string; items: ChecklistItem[]; completedCount: number };
-  note?: string;        // Primitive member
-  priorityValue?: number; // Primitive member
-};
+type SelectedContent = {
+  note: string | undefined;
+  checklist: { title: string; completedCount: number | null };
+} | null;
+```
 
-type Todo = {
-  id: string;
-  title: string;
-  content?: TodoContent | null;
-};
+So TypeScript accepts `todo.content.checklist.title` when `note` is the active member, and it throws at runtime. Check which member is active before reading one, rather than relying on the type: compare a primitive member with `undefined`, or check for a member's key or value.
 
-// TypeScript narrows types based on property checks
-if (todo.content?.checklist) {
-  console.log(todo.content.checklist.title);  // TypeScript knows this exists
-  console.log(todo.content.checklist.completedCount);
-} else if (todo.content?.note) {
-  console.log(todo.content.note); // String value
+```typescript
+if (todo.content?.note !== undefined) {
+  console.log(todo.content.note); // the note member is active
+} else if (todo.content?.checklist) {
+  // A runtime check: the type doesn't narrow, checklist is always typed present
+  console.log(todo.content.checklist.title);
 }
 
-// Or use "in" operator for explicit member checking
-if (todo.content && "checklist" in todo.content && todo.content.checklist) {
+// Or check for the member's key, which only the active member has
+if (todo.content && "checklist" in todo.content) {
   const title: string = todo.content.checklist.title;
 }
 ```
@@ -93,9 +88,35 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
+
+## Union Input
+
+A union value sent as input (an action argument or accepted attribute) is wrapped in an object with exactly one key, the member's client name. The generated input types have this shape:
+
+```typescript
+// Generated input type for the `content` attribute
+content?: { note: string } | { checklist: TodoContentChecklistInputSchema } | ... | null | undefined;
+```
+
+```typescript
+await createTodo({
+  input: { title: "Groceries", content: { note: "Milk and eggs" } },
+  fields: ["id"]
+});
+
+await createTodo({
+  input: {
+    title: "Groceries",
+    content: { checklist: { title: "Shopping", items: [] } }
+  },
+  fields: ["id"]
+});
+```
+
+An input that isn't an object, names no member, or names more than one member fails with `invalid_union_input`. Its `path` holds the input keys and array indexes down to the union value (`["content"]` for a top-level `content` input, `["items", 2, "content"]` inside the third item of a list), and each bad union input in a request gets its own error, next to any `unknown_input` errors. For an input that names no member or several, `details.suggestion` is a template whose `%{expectedMembers}` placeholder `vars.expectedMembers` fills with the member names; for one that isn't an object, it shows the `{"member_name": value}` shape.
 
 ## Next Steps
 

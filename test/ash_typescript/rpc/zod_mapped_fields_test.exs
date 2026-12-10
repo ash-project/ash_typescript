@@ -19,8 +19,18 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AshTypescript.Codegen.ZodSchemaGenerator
+  alias AshTypescript.Codegen.{SchemaCore, ZodSchemaGenerator}
   alias AshTypescript.Test.Task
+
+  # The body of TaskStats' named schema, in the custom types section.
+  defp task_stats_schema do
+    ZodSchemaGenerator
+    |> AshTypescript.Codegen.SchemaCore.generate_custom_type_schemas()
+    |> String.split("export const TaskStatsZodSchema = ")
+    |> Enum.at(1)
+    |> String.split("\n")
+    |> hd()
+  end
 
   describe "Zod schemas for create actions with mapped field names" do
     test "generate_zod_schema includes mapped field names for accepts" do
@@ -212,11 +222,11 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
   end
 
   describe "Zod schemas for embedded resources with mapped field names" do
-    test "generate_zod_schema_for_resource includes mapped field names" do
+    test "an embedded resource's Zod schema includes mapped field names" do
       embedded_resource = AshTypescript.Test.TaskMetadata
 
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # Should contain mapped field names
       assert zod_schema =~ "createdBy: z.string()"
@@ -231,7 +241,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
       embedded_resource = AshTypescript.Test.TaskMetadata
 
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # Should have proper structure
       assert zod_schema =~ "export const TaskMetadataZodSchema = z.object({"
@@ -242,7 +252,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
       embedded_resource = AshTypescript.Test.TaskMetadata
 
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # notes is allow_nil?: true, so nullable + omittable
       assert zod_schema =~ "notes: z.string().min(1).nullable().optional()"
@@ -264,7 +274,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
       embedded_resource = AshTypescript.Test.TaskMetadata
 
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # Should have mapped field names
       assert zod_schema =~ "createdBy:"
@@ -281,7 +291,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
       embedded_resource = AshTypescript.Test.TaskMetadata
 
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # Should only include public attributes with mapped names
       assert zod_schema =~ "notes:"
@@ -320,7 +330,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
       embedded_resource = AshTypescript.Test.TaskMetadata
 
       zod_schema =
-        ZodSchemaGenerator.generate_zod_schema_for_resource(embedded_resource)
+        SchemaCore.generate_schemas_for_resources(ZodSchemaGenerator, [embedded_resource])
 
       # Verify all mappings
       assert zod_schema =~ "createdBy"
@@ -330,38 +340,14 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
       refute zod_schema =~ "created_by?"
       refute zod_schema =~ "is_public?"
     end
-
-    test "validation error schemas use mapped field names" do
-      # TaskMetadata validation errors should also use mapped names
-      alias AshTypescript.Rpc.ValidationErrorSchemas
-
-      embedded_resource = AshTypescript.Test.TaskMetadata
-
-      error_schema =
-        ValidationErrorSchemas.generate_input_validation_errors_schema(embedded_resource)
-
-      # Should contain mapped field names
-      assert error_schema =~ "createdBy?"
-      assert error_schema =~ "isPublic?"
-
-      # Should NOT contain unmapped field names with question marks
-      refute error_schema =~ "created_by??"
-      refute error_schema =~ "is_public??"
-    end
   end
 
   describe "Zod schemas for typed structs with mapped field names" do
-    test "typed struct fields use mapped field names in action Zod schemas" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(Task, :update)
-
-      zod_schema = ZodSchemaGenerator.generate_zod_schema(Task, action, "update_task")
-
-      # Should contain the stats field with mapped field names
-      assert zod_schema =~ "stats:"
-      assert zod_schema =~ "z.object({"
-
-      # Extract the stats field definition
-      stats_section = String.split(zod_schema, "stats: ") |> Enum.at(1)
+    test "typed struct fields use mapped field names in the named Zod schema" do
+      # TaskStats has an alias (typescript_type_alias/0), so its fields are in
+      # its named schema, which the action schema references.
+      stats_section = task_stats_schema()
+      assert stats_section =~ "z.object({"
 
       # Should contain mapped field names
       assert stats_section =~ "completed:"
@@ -373,11 +359,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
     end
 
     test "typed struct mapped fields have correct types" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(Task, :update)
-
-      zod_schema = ZodSchemaGenerator.generate_zod_schema(Task, action, "update_task")
-
-      stats_section = String.split(zod_schema, "stats: ") |> Enum.at(1)
+      stats_section = task_stats_schema()
 
       # completed (from completed?) should be boolean
       assert stats_section =~ "completed: z.boolean()"
@@ -393,11 +375,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
     end
 
     test "typed struct nullable fields wrap with .nullable().optional()" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(Task, :update)
-
-      zod_schema = ZodSchemaGenerator.generate_zod_schema(Task, action, "update_task")
-
-      stats_section = String.split(zod_schema, "stats: ") |> Enum.at(1)
+      stats_section = task_stats_schema()
 
       # Typed-struct fields with allow_nil? true (the default in `:fields`
       # constraints) get nullable + optional wrappers.
@@ -409,11 +387,7 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
     end
 
     test "typed struct fields with allow_nil? true wrap with .nullable().optional()" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(Task, :update)
-
-      zod_schema = ZodSchemaGenerator.generate_zod_schema(Task, action, "update_task")
-
-      stats_section = String.split(zod_schema, "stats: ") |> Enum.at(1)
+      stats_section = task_stats_schema()
 
       # completed? has allow_nil? true, so nullable + optional
       assert stats_section =~ "completed: z.boolean().nullable().optional()"
@@ -430,16 +404,11 @@ defmodule AshTypescript.Rpc.ZodMappedFieldsTest do
 
       # The entire stats field is allow_nil? true on the resource attribute,
       # so it gets nullable + optional in the update accept-field path.
-      assert zod_schema =~ "stats: z.object({"
-      assert zod_schema =~ "}).nullable().optional()"
+      assert zod_schema =~ "stats: TaskStatsZodSchema.nullable().optional()"
     end
 
     test "all typed struct fields use consistent mapped names" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(Task, :update)
-
-      zod_schema = ZodSchemaGenerator.generate_zod_schema(Task, action, "update_task")
-
-      stats_section = String.split(zod_schema, "stats: ") |> Enum.at(1)
+      stats_section = task_stats_schema()
 
       # All mapped field names should appear
       assert stats_section =~ "completed:"

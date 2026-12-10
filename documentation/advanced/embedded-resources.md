@@ -29,24 +29,23 @@ const todo = await getTodo({
     "id", "title",
     { metadata: ["category", "priorityScore", "tags", "customFields"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
 ## Type Safety
 
-Embedded resources receive full type inference:
+Embedded resources receive full type inference. The result type is inferred from the selection; for the selection above, with `category` declared `allow_nil? false` and the other attributes nullable, a record is typed like this (an illustration, not a generated type):
 
 ```typescript
-// Generated types include embedded resource fields
-type Todo = {
+type SelectedTodo = {
   id: string;
   title: string;
-  metadata?: {
+  metadata: {
     category: string;
-    priorityScore: number;
-    tags: string[];
-    customFields: Record<string, any>;
+    priorityScore: number | null;
+    tags: string[] | null;
+    customFields: Record<string, any> | null;
   } | null;
 };
 ```
@@ -80,7 +79,7 @@ const todo = await getTodo({
       ]
     }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -98,18 +97,70 @@ const todo = await getTodo({
     "id",
     { comments: ["text", "createdAt", { author: ["name"] }] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
-// Result
-type Todo = {
+```
+
+For this selection, with the `comments` attribute and the `Comment` attributes
+nullable (the default), a record is typed like this (an illustration, not a
+generated type):
+
+```typescript
+type SelectedTodo = {
   id: string;
   comments: Array<{
-    text: string;
-    createdAt: string;
-    author: { name: string };
-  }>;
+    text: string | null;
+    createdAt: string | null;
+    author: { name: string | null } | null;
+  }> | null;
 };
+```
+
+## Recursive Embedded Resources
+
+An embedded resource can contain itself (or another embedded resource that
+contains it) through a `:struct` with `instance_of`:
+
+```elixir
+attribute :replies, {:array, :struct},
+  public?: true,
+  constraints: [items: [instance_of: __MODULE__]]
+```
+
+Its Zod and Valibot schemas are lazy and cast to its input type, so they can
+reference themselves:
+
+```typescript
+export const NoteZodSchema = z.lazy(() => z.object({
+  body: z.string().min(1),
+  replies: z.array(NoteZodSchema).nullable().optional(),
+})) as z.ZodType<NoteInputSchema>;
+```
+
+The schema files import those input types from the shared types file. The
+schemas compile with and without `exactOptionalPropertyTypes`.
+
+## Client Names
+
+An embedded resource's fields have client names like any resource's: the
+`output_field_formatter` applied to each name, or the `field_names` mapping of
+its `typescript` section when it uses the `AshTypescript.Resource` extension.
+An embedded resource without the extension gets the formatted names only, and
+no filter or sort types of its own.
+
+Field selection, results and input all use these names. Input sent for an
+embedded attribute or argument (at any depth) must use them, and any other key
+is an `unknown_input` error:
+
+```typescript
+await createTodo({
+  fields: ["id"],
+  input: {
+    title: "Ship it",
+    metadata: { category: "work", priorityScore: 5 }  // not priority_score
+  }
+});
 ```
 
 ## Next Steps

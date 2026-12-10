@@ -152,6 +152,32 @@ defmodule AshTypescript.Test.TsActionCallExtractorTest do
       assert call.config["fields"] == ["id"]
     end
 
+    test "keeps // inside a string" do
+      ts_code = """
+      await listTodos({
+        fields: ["id"], // a comment
+        filter: { attachments: { has: { url: "https://a.example" } } },
+      });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+
+      assert call.config["filter"] == %{
+               "attachments" => %{"has" => %{"url" => "https://a.example"}}
+             }
+    end
+
+    test "extracts calls after a non-ASCII character" do
+      ts_code = """
+      // ❌ not this — nor this
+      await listTodos({ fields: ["id"] });
+      await listTodos({ fields: ["title"] });
+      """
+
+      assert [%{config: %{"fields" => ["id"]}}, %{config: %{"fields" => ["title"]}}] =
+               TsActionCallExtractor.extract_calls(ts_code)
+    end
+
     test "strips multi-line comments" do
       ts_code = """
       await createTodo({
@@ -423,6 +449,127 @@ defmodule AshTypescript.Test.TsActionCallExtractorTest do
       assert call.config["input"]["title"] == "Test"
       assert call.config["input"]["status"] == "pending"
       assert call.config["fields"] == ["id", "title"]
+    end
+  end
+
+  describe "const bindings" do
+    test "a const bound to a literal is substituted where a call uses it as a value" do
+      ts_code = """
+      const money: Money = { currency: "NOK", amount: "10.00" };
+      const lowId: CustomIdentifier = "a1";
+      const minimal = {
+        notifications: true, // a comment
+        reminderFrequency: null,
+      } as const;
+
+      await createTask({
+        input: { title: "Priced", price: money, settings: minimal },
+        filter: { price: { in: [money, null] }, customId: { greaterThan: lowId } },
+        fields: ["id"],
+      });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+
+      assert call.config == %{
+               "input" => %{
+                 "title" => "Priced",
+                 "price" => %{"currency" => "NOK", "amount" => "10.00"},
+                 "settings" => %{"notifications" => true, "reminderFrequency" => nil}
+               },
+               "filter" => %{
+                 "price" => %{"in" => [%{"currency" => "NOK", "amount" => "10.00"}, nil]},
+                 "customId" => %{"greaterThan" => "a1"}
+               },
+               "fields" => ["id"]
+             }
+    end
+
+    test "a binding's name in a string or as a key is left as written" do
+      ts_code = """
+      const money = { amount: "1" };
+      await createTask({ input: { money: "price: money, money" }, fields: ["id"] });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+      assert call.config["input"] == %{"money" => "price: money, money"}
+    end
+
+    test "a const bound to something other than a literal is not substituted" do
+      ts_code = """
+      const money = makeMoney();
+      await createTask({ input: { price: money }, fields: ["id"] });
+      """
+
+      assert TsActionCallExtractor.extract_calls(ts_code) == []
+    end
+
+    test "a commented-out binding is not used" do
+      ts_code = """
+      // const price = { amount: "0" };
+      const price = { amount: "5" };
+      await createTask({ input: { price: price }, fields: ["id"] });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+      assert call.config["input"] == %{"price" => %{"amount" => "5"}}
+    end
+
+    test "a name bound to two different literals is not substituted" do
+      ts_code = """
+      async function a() {
+        const id = "first";
+        await updateTodo({ identity: id, fields: ["id"] });
+      }
+      async function b() {
+        const id = "second";
+        await updateTodo({ identity: id, fields: ["id"] });
+      }
+      """
+
+      assert TsActionCallExtractor.extract_calls(ts_code) == []
+    end
+
+    test "a name bound twice to the same literal is substituted" do
+      ts_code = """
+      const id = "same";
+      const id = "same";
+      await updateTodo({ identity: id, fields: ["id"] });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+      assert call.config["identity"] == "same"
+    end
+
+    test "headers whose value is a call are dropped" do
+      ts_code = """
+      await createTask({
+        headers: buildCSRFHeaders(),
+        input: { title: "T" },
+        fields: ["id"],
+        headers: buildCSRFHeaders()
+      });
+      """
+
+      assert [call] = TsActionCallExtractor.extract_calls(ts_code)
+      assert call.config == %{"input" => %{"title" => "T"}, "fields" => ["id"]}
+    end
+
+    test "another property whose value is a call is not dropped" do
+      ts_code = """
+      await createTask({ input: { title: "T", at: Date.now() }, fields: ["id"] });
+      """
+
+      assert TsActionCallExtractor.extract_calls(ts_code) == []
+    end
+
+    test "a commented-out call is not extracted" do
+      ts_code = """
+      // await getUserByEmail({ fields: ["id"] });
+      await listTodos({ fields: ["id"] });
+      """
+
+      assert [%{function_name: "listTodos"}] = TsActionCallExtractor.extract_calls(ts_code)
     end
   end
 end

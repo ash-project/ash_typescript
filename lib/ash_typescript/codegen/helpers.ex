@@ -3,9 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.Helpers do
-  @moduledoc """
-  Shared helper functions for code generation.
-  """
+  @moduledoc false
+  # Shared helper functions for code generation.
 
   @doc """
   Builds a TypeScript type name from a resource module.
@@ -23,40 +22,57 @@ defmodule AshTypescript.Codegen.Helpers do
     end
   end
 
-  defp derive_resource_type_name(resource_module) do
-    case AshTypescript.Resource.Info.typescript_type_name(resource_module) do
-      {:ok, name} ->
-        name
+  @doc """
+  The name of a resource's TypeScript input type (`XInputSchema`), which types
+  what clients send for it; its lazy validation schemas are cast to it.
+  """
+  def resource_input_type_name(resource_module),
+    do: build_resource_type_name(resource_module) <> "InputSchema"
 
-      _ ->
-        resource_module
-        |> Module.split()
-        |> then(fn [first | rest] = list ->
-          if first == "Elixir" do
-            Enum.join(rest, "")
-          else
-            Enum.join(list, "")
-          end
-        end)
+  @doc false
+  # A resource's TypeScript name, read without the configured manifest: the
+  # decorator stores it as the `type_name`, and `VerifyCustomTypeNames`
+  # verifies a manifest while it compiles.
+  def derive_resource_type_name(resource_module) do
+    case AshTypescript.Resource.Info.typescript_type_name(resource_module) do
+      {:ok, name} -> name
+      _ -> module_type_name(resource_module)
     end
   end
 
+  @doc false
+  # The default TypeScript name of a module: its segments joined
+  # (`MyApp.Blog.Post` → `MyAppBlogPost`), for resources without a
+  # `type_name` and declared custom types without a name
+  # (`AshTypescript.CustomTypes.names/2`).
+  @spec module_type_name(module()) :: String.t()
+  def module_type_name(module) do
+    module |> Module.split() |> Enum.join()
+  end
+
   @doc """
-  Determines if a return type is complex (requires special metadata handling).
+  Whether codegen emits `relationship` (in resource schemas, and so in field
+  selection, and in filter types, restricted schemas and the JSON manifest): only
+  when its destination is an exposed resource. The runtime rejects selecting or
+  filtering through any other relationship (`unknown_field`).
   """
-  def is_complex_return_type(Ash.Type.Struct, constraints) do
-    instance_of = Keyword.get(constraints, :instance_of)
-    instance_of != nil
+  def exposed_relationship?(
+        %Ash.Info.Manifest.Relationship{destination: destination},
+        resource_lookup \\ AshTypescript.resource_lookup()
+      ) do
+    resource_lookup
+    |> Ash.Info.Manifest.get_resource(destination)
+    |> AshRpc.Manifest.Custom.exposed?()
   end
 
-  def is_complex_return_type(Ash.Type.Map, constraints) do
-    fields = Keyword.get(constraints, :fields)
-    fields != nil
-  end
-
-  def is_complex_return_type(Ash.Type.Keyword, _constraints), do: true
-  def is_complex_return_type(Ash.Type.Tuple, _constraints), do: true
-  def is_complex_return_type(_, _), do: false
+  @doc """
+  Whether a resource gets filter and sort types: only exposed ones do. An
+  unexposed resource (a struct argument, or an embedded resource the mapping
+  source doesn't expose) is used only as a value, so nothing references its
+  filter or sort types.
+  """
+  def filter_and_sort_types?(%Ash.Info.Manifest.Resource{} = resource),
+    do: AshRpc.Manifest.Custom.exposed?(resource)
 
   @doc """
   Converts a PascalCase name to camelCase by lowercasing the first character.

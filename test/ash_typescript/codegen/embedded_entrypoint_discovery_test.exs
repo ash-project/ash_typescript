@@ -116,7 +116,9 @@ defmodule AshTypescript.Codegen.EmbeddedEntrypointDiscoveryTest do
   defmodule Manifest do
     use AshTypescript.Manifest,
       otp_app: :ash_typescript,
-      domains: [AshTypescript.Codegen.EmbeddedEntrypointDiscoveryTest.Domain]
+      domains: [AshTypescript.Codegen.EmbeddedEntrypointDiscoveryTest.Domain],
+      typed_controllers: [],
+      typed_channels: []
   end
 
   # Codegen resolves resources through `Ash.Info.domains/1`, so generation runs
@@ -124,7 +126,7 @@ defmodule AshTypescript.Codegen.EmbeddedEntrypointDiscoveryTest do
   @otp_app :embedded_entrypoint_discovery_test_app
 
   setup do
-    overrides = [manifest: Manifest, typed_controllers: [], typed_channels: []]
+    overrides = [manifest: Manifest]
 
     previous =
       Enum.map(overrides, fn {key, value} ->
@@ -145,11 +147,11 @@ defmodule AshTypescript.Codegen.EmbeddedEntrypointDiscoveryTest do
 
   describe "find_embedded_resources/1" do
     test "finds embedded resources reachable through exposed rpc_action entrypoints" do
-      assert ExposedEmbedded in TypeDiscovery.find_embedded_resources(@otp_app)
+      assert ExposedEmbedded in TypeDiscovery.find_embedded_resources([Domain])
     end
 
     test "ignores embedded resources reachable only through unexposed public actions" do
-      refute UnexposedEmbedded in TypeDiscovery.find_embedded_resources(@otp_app)
+      refute UnexposedEmbedded in TypeDiscovery.find_embedded_resources([Domain])
     end
   end
 

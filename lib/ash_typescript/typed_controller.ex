@@ -6,9 +6,23 @@ defmodule AshTypescript.TypedController do
   @moduledoc """
   Standalone Spark DSL for defining typed controller routes.
 
-  Generates TypeScript path helper functions and a thin Phoenix controller
+  Generates TypeScript path helpers, typed fetch functions with input and
+  result types (in the default `:full` mode), Zod/Valibot schemas for route
+  arguments (when schema generation is enabled), and a thin Phoenix controller
   from routes configured in the DSL. This is completely independent from
   `Ash.Resource` — routes contain colocated arguments and handler functions.
+
+  Register typed controllers on the manifest module, and set the Phoenix router
+  that the path helpers are read from:
+
+      defmodule MyApp.AshTypescriptManifest do
+        use AshTypescript.Manifest, otp_app: :my_app, typed_controllers: [MyApp.Session]
+      end
+
+      config :ash_typescript, router: MyAppWeb.Router
+
+  A controller missing from `typed_controllers:` is skipped by codegen, and
+  every request to it fails with a 500.
 
   ## Usage
 
@@ -18,18 +32,20 @@ defmodule AshTypescript.TypedController do
         typed_controller do
           module_name MyAppWeb.SessionController
 
-          route :login do
-            method :post
-            run fn conn, params -> Plug.Conn.send_resp(conn, 200, "OK") end
+          post :login do
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
             argument :code, :string, allow_nil?: false
           end
 
-          route :auth do
-            method :get
+          get :auth do
             run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "Auth") end
           end
         end
       end
+
+  ## Options of `use`
+
+  `use AshTypescript.TypedController` takes no options of its own.
   """
 
   use Spark.Dsl,
@@ -39,11 +55,14 @@ defmodule AshTypescript.TypedController do
   Sends `data` as the JSON response of the current route, formatted against the
   route's `returns` type.
 
-  Keys are formatted with the configured `output_field_formatter` (and any
-  `typescript_field_names` mappings) at every level, so the body matches the
-  route's generated TypeScript result type. Use it from a route handler:
+  The result type is the route's decorated `returns` type in the manifest, so
+  keys follow the manifest's client names (the configured
+  `output_field_formatter` plus any `typescript_field_names` mappings) at every
+  level, and the body matches the route's generated TypeScript result type.
+  Use it from a route handler:
 
       post :login do
+        argument :code, :string, allow_nil?: false
         returns :map
         constraints fields: [user_id: [type: :uuid, allow_nil?: false]]
 
@@ -69,20 +88,21 @@ defmodule AshTypescript.TypedController do
   """
   @spec format_result(Plug.Conn.t(), term()) :: term()
   def format_result(%Plug.Conn{private: private}, data) do
-    case Map.fetch(private, :ash_typescript_route) do
-      {:ok, %{returns: nil, name: name}} ->
+    case Map.fetch(private, :ash_typescript_manifest_route) do
+      {:ok, %AshTypescript.Manifest.Route{returns: nil, name: name}} ->
         raise ArgumentError,
               "route #{inspect(name)} does not declare `returns`, so there is no " <>
                 "result type to format against"
 
-      {:ok, route} ->
-        AshTypescript.Rpc.ValueFormatter.format(
+      {:ok, %AshTypescript.Manifest.Route{returns: returns}} ->
+        manifest = AshTypescript.manifest()
+
+        AshRpc.ValueFormatter.format(
           data,
-          route.returns,
-          route.constraints,
-          AshTypescript.output_field_formatter(),
+          returns,
+          [],
           :output,
-          AshTypescript.resource_lookup()
+          AshRpc.Runtime.from_manifest(manifest)
         )
 
       :error ->

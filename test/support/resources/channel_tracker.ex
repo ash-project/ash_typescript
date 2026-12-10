@@ -109,45 +109,45 @@ defmodule AshTypescript.Test.ChannelTracker do
     # Explicitly typed map calculation used as transform
     calculate :summary, :map, expr(%{summary: name <> " [" <> status <> "]"}) do
       constraints fields: [summary: [type: :string, allow_nil?: false]]
-      public?(true)
+      public? true
     end
 
     # :auto typed string concat — type inferred from expression
     calculate :label, :auto, expr(%{label: name <> " tracker"}) do
-      public?(true)
+      public? true
     end
 
-    # Explicitly typed map — used without returns on publication
+    # Explicitly typed map — its type becomes the publication's returns
     calculate :status_display, :map, expr(%{status: "Status: " <> status}) do
       constraints fields: [status: [type: :string, allow_nil?: false]]
-      public?(true)
+      public? true
     end
 
     # :auto typed map calc with local attribute fields
     calculate :snapshot, :auto, expr(%{id: id, name: name, status: status}) do
-      public?(true)
+      public? true
     end
 
     # :auto map calc with relationship traversal (first aggregate)
     calculate :detail,
               :auto,
               expr(%{id: id, name: name, latest_entry_body: first(entries, field: :body)}) do
-      public?(true)
+      public? true
     end
 
     # :auto count aggregate — should resolve to integer
     calculate :entry_count, :auto, expr(%{count: count(entries)}) do
-      public?(true)
+      public? true
     end
 
     # :auto boolean expression — type inferred as boolean
     calculate :is_active, :auto, expr(%{active: status == "active" and priority > 0}) do
-      public?(true)
+      public? true
     end
 
     # :auto max aggregate on related field — should resolve to integer
     calculate :top_entry_score, :auto, expr(%{score: max(entries, field: :score)}) do
-      public?(true)
+      public? true
     end
 
     # :auto map with nested relationship traversal — entries -> author -> username
@@ -160,7 +160,7 @@ defmodule AshTypescript.Test.ChannelTracker do
                 latest_body: first(entries, field: :body),
                 latest_score: first(entries, field: :score)
               }) do
-      public?(true)
+      public? true
     end
 
     # :auto map mixing different expression types in a single map
@@ -174,7 +174,7 @@ defmodule AshTypescript.Test.ChannelTracker do
                 top_score: max(entries, field: :score),
                 latest_body: first(entries, field: :body)
               }) do
-      public?(true)
+      public? true
     end
   end
 

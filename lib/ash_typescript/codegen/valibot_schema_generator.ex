@@ -3,92 +3,60 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
-  @moduledoc """
-  Generates Valibot validation schemas for Ash resources and actions.
-
-  This module is a thin formatter adapter over `AshTypescript.Codegen.SchemaCore`.
-  It implements `AshTypescript.Codegen.SchemaFormatter` with Valibot-specific output
-  syntax (`v.pipe()` composition, `v.picklist`, `v.optional(schema)`, etc.).
-  """
+  @moduledoc false
+  # Generates Valibot validation schemas for Ash resources and actions.
+  #
+  # This module is a thin formatter adapter over `AshTypescript.Codegen.SchemaCore`.
+  # It implements `AshTypescript.Codegen.SchemaFormatter` with Valibot-specific output
+  # syntax (`v.pipe()` composition, `v.picklist`, `v.optional(schema)`, etc.).
 
   @behaviour AshTypescript.Codegen.SchemaFormatter
 
-  alias AshTypescript.Codegen.SchemaCore
+  alias AshTypescript.Codegen.{SchemaCore, StringPatterns}
 
   # ─────────────────────────────────────────────────────────────────
   # Type Constants
   # ─────────────────────────────────────────────────────────────────
 
-  @aggregate_types %{
-    count: "v.pipe(v.number(), v.integer())",
-    sum: "v.number()",
-    exists: "v.boolean()",
-    avg: "v.number()",
-    min: "v.any()",
-    max: "v.any()",
-    first: "v.any()",
-    last: "v.any()",
-    list: "v.array(v.any())",
-    custom: "v.any()",
-    integer: "v.pipe(v.number(), v.integer())"
-  }
+  # Date/time and duration types share one pattern per family with the
+  # zod generator (`StringPatterns`).
+  @pattern_primitives Map.new(StringPatterns.types(), fn type ->
+                        {type, "v.pipe(v.string(), v.regex(#{StringPatterns.pattern!(type)}))"}
+                      end)
 
-  @simple_primitives %{
-    Ash.Type.Boolean => "v.boolean()",
-    Ash.Type.UUID => "v.pipe(v.string(), v.uuid())",
-    Ash.Type.UUIDv7 => "v.pipe(v.string(), v.uuid())",
-    Ash.Type.Date => "v.pipe(v.string(), v.isoDate())",
-    Ash.Type.Time => "v.pipe(v.string(), v.isoTimeSecond())",
-    Ash.Type.TimeUsec => "v.string()",
-    Ash.Type.UtcDatetime => "v.pipe(v.string(), v.isoTimestamp())",
-    Ash.Type.UtcDatetimeUsec => "v.pipe(v.string(), v.isoTimestamp())",
-    Ash.Type.DateTime => "v.pipe(v.string(), v.isoDateTime())",
-    Ash.Type.NaiveDatetime => "v.pipe(v.string(), v.isoDateTime())",
-    Ash.Type.Duration => "v.string()",
-    Ash.Type.DurationName => "v.string()",
-    Ash.Type.Decimal => "v.string()",
-    Ash.Type.Binary => "v.string()",
-    Ash.Type.UrlEncodedBinary => "v.string()",
-    Ash.Type.File => "v.any()",
-    # A function can never cross a JSON boundary, so there is nothing to
-    # validate; this matches the generated TS type (`export type Function = any`).
-    Ash.Type.Function => "v.any()",
-    Ash.Type.Term => "v.any()",
-    Ash.Type.Vector => "v.array(v.number())",
-    Ash.Type.Module => "v.string()"
-  }
-
-  @atom_primitives %{
-    map: "v.record(v.string(), v.any())",
-    sum: "v.number()",
-    count: "v.pipe(v.number(), v.integer())"
-  }
-
-  @third_party_types %{
-    AshDoubleEntry.ULID => "v.string()",
-    AshMoney.Types.Money => "v.object({ amount: v.string(), currency: v.string() })"
-  }
+  @simple_primitives Map.merge(
+                       %{
+                         Ash.Type.Boolean => "v.boolean()",
+                         Ash.Type.UUID => "v.pipe(v.string(), v.uuid())",
+                         Ash.Type.UUIDv7 => "v.pipe(v.string(), v.uuid())",
+                         Ash.Type.Date => "v.pipe(v.string(), v.isoDate())",
+                         Ash.Type.DurationName => "v.string()",
+                         Ash.Type.Decimal => "v.string()",
+                         Ash.Type.Binary => "v.string()",
+                         Ash.Type.UrlEncodedBinary => "v.string()",
+                         Ash.Type.File => "v.any()",
+                         # A function can never cross a JSON boundary, so there is nothing to
+                         # validate; this matches the generated TS type (`export type Function = any`).
+                         Ash.Type.Function => "v.any()",
+                         Ash.Type.Term => "v.any()",
+                         Ash.Type.Vector => "v.array(v.number())",
+                         Ash.Type.Module => "v.string()"
+                       },
+                       @pattern_primitives
+                     )
 
   # ─────────────────────────────────────────────────────────────────
   # SchemaFormatter callbacks
   # ─────────────────────────────────────────────────────────────────
 
   @impl true
-  def null_schema, do: "v.null()"
-  @impl true
   def any_schema, do: "v.any()"
   @impl true
-  def mapping_overrides, do: AshTypescript.Rpc.valibot_mapping_overrides()
+  def library, do: :valibot
   @impl true
   def custom_imports, do: AshTypescript.Rpc.valibot_import_into_generated()
   @impl true
-  def aggregate_types, do: @aggregate_types
-  @impl true
   def simple_primitives, do: @simple_primitives
-  @impl true
-  def atom_primitives, do: @atom_primitives
-  @impl true
-  def third_party_types, do: @third_party_types
   @impl true
   def format_array(inner, constraints) do
     pipes =
@@ -110,6 +78,10 @@ defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
   @impl true
   def wrap_nullable(schema), do: "v.nullable(#{schema})"
   @impl true
+  def wrap_lazy(schema), do: "v.lazy(() => #{schema})"
+  @impl true
+  def schema_type(type_name), do: "v.GenericSchema<#{type_name}>"
+  @impl true
   def wrap_object(fields), do: "v.object({ #{fields} })"
   @impl true
   def wrap_union(schemas), do: "v.union([#{schemas}])"
@@ -117,10 +89,6 @@ defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
   def wrap_record, do: "v.record(v.string(), v.any())"
   @impl true
   def format_enum(values), do: "v.picklist([#{values}])"
-  @impl true
-  def ltree_array, do: "v.array(v.string())"
-  @impl true
-  def ltree_union, do: "v.union([v.string(), v.array(v.string())])"
   @impl true
   def schema_suffix, do: AshTypescript.Rpc.valibot_schema_suffix()
   @impl true
@@ -163,13 +131,9 @@ defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
   # Public API (delegates to SchemaCore)
   # ─────────────────────────────────────────────────────────────────
 
-  @doc "Generates a Valibot schema definition for an RPC action's input."
+  @doc false
   def generate_valibot_schema(resource, action, rpc_action_name),
     do: SchemaCore.generate_action_schema(__MODULE__, resource, action, rpc_action_name)
-
-  @doc "Generates a Valibot schema for a single resource."
-  def generate_valibot_schema_for_resource(resource),
-    do: SchemaCore.generate_schema_for_resource(__MODULE__, resource)
 
   # ─────────────────────────────────────────────────────────────────
   # Private — string constraint builder (v.pipe style)
@@ -179,13 +143,15 @@ defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
     max_length = Keyword.get(constraints, :max_length)
     effective_min = SchemaCore.effective_min_length(constraints, require_non_empty)
 
+    match = SchemaCore.js_match(Keyword.get(constraints, :match))
+
     pipes =
       []
       |> add_pipe_if("v.minLength(#{effective_min})", not is_nil(effective_min))
       |> add_pipe_if("v.maxLength(#{max_length})", not is_nil(max_length))
-      |> add_regex_pipe(Keyword.get(constraints, :match))
+      |> add_regex_pipe(match)
 
-    build_pipe("v.string()", pipes)
+    build_pipe("v.string()", pipes) <> skipped_regex_comment(match)
   end
 
   defp number_constraint_pipes(constraints) do
@@ -208,10 +174,7 @@ defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
     )
   end
 
-  defp fmt_num(value) when is_float(value),
-    do: :erlang.float_to_binary(value, [:compact, {:decimals, 10}])
-
-  defp fmt_num(value), do: "#{value}"
+  defp fmt_num(value), do: SchemaCore.js_number(value)
 
   defp add_pipe_if(pipes, _entry, false), do: pipes
   defp add_pipe_if(pipes, entry, true), do: [entry | pipes]
@@ -223,23 +186,9 @@ defmodule AshTypescript.Codegen.ValibotSchemaGenerator do
     "v.pipe(#{base}, #{pipe_actions})"
   end
 
-  defp add_regex_pipe(pipes, nil), do: pipes
+  defp add_regex_pipe(pipes, {:ok, literal}), do: ["v.regex(#{literal})" | pipes]
+  defp add_regex_pipe(pipes, _no_regex), do: pipes
 
-  defp add_regex_pipe(pipes, regex) when is_struct(regex, Regex) do
-    source = Regex.source(regex)
-
-    if SchemaCore.regex_safe_for_js?(source) do
-      flags = SchemaCore.build_js_flags(Regex.opts(regex))
-      escaped = String.replace(source, "/", "\\/")
-      ["v.regex(/#{escaped}/#{flags})" | pipes]
-    else
-      pipes
-    end
-  end
-
-  defp add_regex_pipe(pipes, {Spark.Regex, :cache, [pattern, opts]}) do
-    add_regex_pipe(pipes, Spark.Regex.cache(pattern, opts))
-  end
-
-  defp add_regex_pipe(pipes, _other), do: pipes
+  defp skipped_regex_comment({:skip, reason}), do: " " <> SchemaCore.skipped_regex_comment(reason)
+  defp skipped_regex_comment(_match), do: ""
 end

@@ -6,7 +6,13 @@
 // enforce something, rather than being permissive shapes that accept anything.
 
 import { z } from "zod";
-import { createTodoZodSchema, createTaskZodSchema } from "../../ash_zod";
+import {
+  AshTypescriptTestCompositePointZodSchema,
+  createTodoZodSchema,
+  createTaskZodSchema,
+  LineItemZodSchema,
+  MoneyZodSchema,
+} from "../../ash_zod";
 
 function expectZodError(fn: () => unknown, message: string) {
   try {
@@ -35,29 +41,65 @@ export function testPriorityScoreStringRejected() {
   );
 }
 
-// Overrides are enforced at runtime, not merely emitted.
+// Entry schemas are enforced at runtime, not merely emitted.
 
 export function testOverriddenCustomIdTooShort() {
   return expectZodError(
     () => createTaskZodSchema.parse({ title: "T", customId: "ab" }),
-    "Should have thrown for customId shorter than the override minimum",
+    "Should have thrown for customId shorter than the entry schema's minimum",
   );
 }
 
 export function testOverriddenGeoPointOutOfRange() {
   return expectZodError(
     () => createTaskZodSchema.parse({ title: "Nowhere", geoPoint: { lat: 999, lng: 10.75 } }),
-    "Should have thrown for a latitude outside the override's range",
+    "Should have thrown for a latitude outside the entry schema's range",
   );
 }
 
-// The decisive check that the override replaced the storage-derived schema:
-// `z.record(z.string(), z.any())` would happily accept a half-built point.
+// The declared fields are required: a record schema would accept a half-built
+// point.
 
 export function testOverriddenGeoPointMissingField() {
   return expectZodError(
     () => createTaskZodSchema.parse({ title: "Partial", geoPoint: { lat: 59.91 } }),
     "Should have thrown for a geoPoint missing lng",
+  );
+}
+
+// Named schemas of declared custom types enforce their fields, and LineItem's
+// lazy reference to TaskMetadataZodSchema validates `meta`.
+
+export function testMoneyZodSchemaRejectsMissingAmount() {
+  return expectZodError(
+    () => MoneyZodSchema.parse({ currency: "NOK" }),
+    "Should have thrown for a Money without amount",
+  );
+}
+
+export function testLineItemZodSchemaRejectsBadMeta() {
+  return expectZodError(
+    () =>
+      LineItemZodSchema.parse({
+        label: "Pen",
+        price: { currency: "NOK", amount: "1.00" },
+        meta: { createdBy: 42 },
+      }),
+    "Should have thrown for a LineItem whose meta has a non-string createdBy",
+  );
+}
+
+export function testCompositePointZodSchemaRejectsMissingEntry() {
+  return expectZodError(
+    () => AshTypescriptTestCompositePointZodSchema.parse({ x: 1 }),
+    "Should have thrown for a CompositePoint without y",
+  );
+}
+
+export function testCompositePointZodSchemaRejectsFloat() {
+  return expectZodError(
+    () => createTaskZodSchema.parse({ title: "Here", position: { x: 1.5, y: 2 } }),
+    "Should have thrown for a CompositePoint with a non-integer x",
   );
 }
 

@@ -58,6 +58,37 @@ defmodule AshTypescript.Rpc.EndpointConfigurationTest do
       assert generated =~ ~r/function executeValidationRpcRequest.*?fetch.*?"\/rpc\/validate"/s
     end
 
+    test "falls back to the default endpoints when neither is set" do
+      # The codegen mix task always passes both keys, `nil` when neither the flag
+      # nor the config sets them.
+      {:ok, generated} =
+        AshTypescript.Test.CodegenTestHelper.generate_all_content(:ash_typescript,
+          run_endpoint: nil,
+          validate_endpoint: nil
+        )
+
+      assert generated =~ ~r/function executeActionRpcRequest.*?fetch.*?"\/rpc\/run"/s
+      assert generated =~ ~r/function executeValidationRpcRequest.*?fetch.*?"\/rpc\/validate"/s
+    end
+
+    test "falls back to the configured endpoints when the opts don't set them" do
+      AshTypescript.Test.TestHelpers.restore_application_env_on_exit([
+        :run_endpoint,
+        :validate_endpoint
+      ])
+
+      Application.put_env(:ash_typescript, :run_endpoint, "/api/rpc/run")
+      Application.put_env(:ash_typescript, :validate_endpoint, "/api/rpc/validate")
+
+      {:ok, generated} =
+        AshTypescript.Test.CodegenTestHelper.generate_all_content(:ash_typescript)
+
+      assert generated =~ ~r/function executeActionRpcRequest.*?fetch.*?"\/api\/rpc\/run"/s
+
+      assert generated =~
+               ~r/function executeValidationRpcRequest.*?fetch.*?"\/api\/rpc\/validate"/s
+    end
+
     test "generates correct TypeScript with runtime expression endpoints" do
       {:ok, generated} =
         AshTypescript.Test.CodegenTestHelper.generate_all_content(:ash_typescript,

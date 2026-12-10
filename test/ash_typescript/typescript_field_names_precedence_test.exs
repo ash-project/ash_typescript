@@ -13,16 +13,28 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
   maps every field (`is_active?` → "isActive", ...); `AshTypescript.Test.InputParsing.Stats`
   maps `total_count_1` and `is_complete?` but not `last_updated_at`.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
-  alias AshTypescript.Rpc
   alias AshTypescript.Test.CodegenTestHelper
   alias AshTypescript.Test.TestHelpers
 
   @moduletag :ash_typescript
 
   setup_all do
-    TestHelpers.restore_application_env_on_exit([:input_field_formatter, :output_field_formatter])
+    base = AshTypescript.manifest()
+
+    %{
+      manifests: %{
+        pascal_case:
+          AshTypescript.Manifest.redecorate(base,
+            output_formatter: :pascal_case
+          ),
+        snake_case:
+          AshTypescript.Manifest.redecorate(base,
+            output_formatter: :snake_case
+          )
+      }
+    }
   end
 
   for {formatter, total_count, last_updated_at} <- [
@@ -30,20 +42,10 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
         {:snake_case, "total_count", "last_updated_at"}
       ] do
     describe "with output_field_formatter #{inspect(formatter)}" do
-      setup do
-        for key <- [:input_field_formatter, :output_field_formatter] do
-          prev = Application.get_env(:ash_typescript, key)
-          Application.put_env(:ash_typescript, key, unquote(formatter))
-
-          on_exit(fn ->
-            if prev,
-              do: Application.put_env(:ash_typescript, key, prev),
-              else: Application.delete_env(:ash_typescript, key)
-          end)
-        end
-
-        {:ok, files} = CodegenTestHelper.generate_files()
-        %{files: files}
+      setup %{manifests: manifests} do
+        manifest = Map.fetch!(manifests, unquote(formatter))
+        {:ok, files} = CodegenTestHelper.generate_files(:ash_typescript, manifest: manifest)
+        %{files: files, manifest: manifest}
       end
 
       test "typed map types use mappings as-is and format only unmapped fields", %{files: files} do
@@ -67,8 +69,8 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
         types = CodegenTestHelper.types_content(files)
 
         assert types =~
-                 "{totalCount1: number, isComplete?: boolean | null, " <>
-                   "#{unquote(last_updated_at)}?: UtcDateTime | null}"
+                 "{totalCount1: number, isComplete?: boolean | null | undefined, " <>
+                   "#{unquote(last_updated_at)}?: UtcDateTime | null | undefined}"
       end
 
       test "validation schemas use mappings as-is", %{files: files} do
@@ -85,6 +87,28 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
         end
       end
 
+      test "metadata names equal the runtime's client metadata names", %{
+        files: files,
+        manifest: manifest
+      } do
+        rpc = CodegenTestHelper.rpc_content(files)
+
+        metadata =
+          rpc
+          |> String.split("export type ReadTasksWithMappedMetadataMetadata = {", parts: 2)
+          |> List.last()
+          |> String.split("};", parts: 2)
+          |> hd()
+
+        wire = AshRpc.Manifest.entrypoint_lookup(manifest)["read_tasks_with_mapped_metadata"]
+        clients = Map.keys(wire.client_metadata_field_names)
+        assert Enum.sort(clients) == ["field2", "isValid", "meta1"]
+
+        for client <- clients, do: assert(metadata =~ ~r/\b#{client}\??: /)
+
+        refute metadata =~ ~r/\b(Meta1|IsValid|Field2|meta_1|is_valid|field_2)\??: /
+      end
+
       test "typed controller result types use mappings as-is", %{files: files} do
         routes = CodegenTestHelper.routes_content(files)
 
@@ -92,25 +116,32 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
                  "export type UpdateProviderResult = {field1: string, isActive: boolean, line2: string | null};"
       end
 
-      test "RPC parses nested input keys named as the generated input type" do
+      test "RPC parses nested input keys named as the generated input type", %{
+        manifest: manifest
+      } do
         fmt = &AshTypescript.FieldFormatter.format_field_name(&1, unquote(formatter))
 
+        # Top-level request keys are formatter names too
+        params = %{
+          fmt.(:action) => "create_input_parsing",
+          fmt.(:input) => %{
+            fmt.(:user_name) => "user",
+            fmt.(:email_address) => "user@example.com",
+            fmt.(:stats) => %{
+              "totalCount1" => 5,
+              "isComplete" => true,
+              unquote(last_updated_at) => "2024-01-01T00:00:00Z"
+            }
+          },
+          fmt.(:fields) => [
+            %{fmt.(:stats) => ["totalCount1", "isComplete", unquote(last_updated_at)]}
+          ]
+        }
+
         result =
-          Rpc.run_action(:ash_typescript, TestHelpers.build_rpc_conn(), %{
-            "action" => "create_input_parsing",
-            "input" => %{
-              fmt.(:user_name) => "user",
-              fmt.(:email_address) => "user@example.com",
-              fmt.(:stats) => %{
-                "totalCount1" => 5,
-                "isComplete" => true,
-                unquote(last_updated_at) => "2024-01-01T00:00:00Z"
-              }
-            },
-            "fields" => [
-              %{fmt.(:stats) => ["totalCount1", "isComplete", unquote(last_updated_at)]}
-            ]
-          })
+          AshRpc.run_action(AshTypescript.RpcProfile, TestHelpers.build_rpc_conn(), params,
+            manifest: manifest
+          )
 
         assert %{"totalCount1" => 5, "isComplete" => true} =
                  stats = result |> Map.fetch!(fmt.(:data)) |> Map.fetch!(fmt.(:stats))
@@ -118,16 +149,19 @@ defmodule AshTypescript.TypescriptFieldNamesPrecedenceTest do
         assert stats[unquote(last_updated_at)]
       end
 
-      test "RPC accepts and returns the generated names" do
+      test "RPC accepts and returns the generated names", %{manifest: manifest} do
+        fmt = &AshTypescript.FieldFormatter.format_field_name(&1, unquote(formatter))
+
+        params = %{
+          fmt.(:action) => "get_task_stats",
+          fmt.(:input) => %{fmt.(:task_id) => Ash.UUID.generate()},
+          fmt.(:fields) => [unquote(total_count), "completed", "isUrgent"]
+        }
+
         result =
-          Rpc.run_action(:ash_typescript, TestHelpers.build_rpc_conn(), %{
-            "action" => "get_task_stats",
-            "input" => %{
-              AshTypescript.FieldFormatter.format_field_name(:task_id, unquote(formatter)) =>
-                Ash.UUID.generate()
-            },
-            "fields" => [unquote(total_count), "completed", "isUrgent"]
-          })
+          AshRpc.run_action(AshTypescript.RpcProfile, TestHelpers.build_rpc_conn(), params,
+            manifest: manifest
+          )
 
         data_key = AshTypescript.FieldFormatter.format_field_name(:data, unquote(formatter))
 

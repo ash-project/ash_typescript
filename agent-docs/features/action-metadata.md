@@ -40,7 +40,8 @@ For create, update, and destroy actions, metadata is returned as a separate `met
 ```typescript
 const created = await createTask({
   fields: ["id", "title"],
-  input: { title: "New Task" }
+  input: { title: "New Task" },
+  metadataFields: ["operationId", "createdAt"]  // Typed only for the requested names
 });
 
 if (created.success) {
@@ -81,7 +82,7 @@ end
 
 | Value | Behavior | Use Case |
 |-------|----------|----------|
-| `nil` (default) | Expose all metadata fields | Development, internal APIs |
+| `nil` (default) or `true` | Expose all metadata fields | Development, internal APIs |
 | `false` or `[]` | Disable metadata entirely | External APIs, simple cases |
 | `[:field1, :field2]` | Expose only specific fields | Controlled exposure, security |
 
@@ -166,7 +167,7 @@ end
 ```
 
 **Values must be strings.** The DSL schema is
-`type: {:list, {:tuple, [:atom, :string]}}` (`lib/ash_typescript/rpc.ex:162-166`) —
+`type: {:list, {:tuple, [:atom, :string]}}` (`lib/ash_typescript/rpc.ex:164-168`) —
 atom values are a schema violation and fail at compile time.
 
 ### Generated TypeScript
@@ -189,7 +190,8 @@ if (tasks.success) {
 // Mutations - metadata as separate field with mapped names
 const created = await createTask({
   fields: ["id", "title"],
-  input: { title: "New Task" }
+  input: { title: "New Task" },
+  metadataFields: ["field1", "isCached"]
 });
 
 if (created.success) {
@@ -198,106 +200,52 @@ if (created.success) {
 }
 ```
 
-### Runtime Behavior
-
-**Bidirectional mapping** is applied automatically:
-
-```elixir
-# Input mapping (TypeScript → Elixir)
-Rpc.run_action(:domain, conn, %{
-  "action" => "read_data",
-  "fields" => ["id", "title"],
-  "metadataFields" => ["field1", "isCached"]  # Mapped to [:field_1, :is_cached?]
-})
-
-# Output mapping (Elixir → TypeScript)
-result = %{
-  "success" => true,
-  "data" => [
-    %{
-      "id" => "123",
-      "title" => "Task",
-      "field1" => "value",      # Mapped from :field_1
-      "isCached" => true        # Mapped from :is_cached?
-    }
-  ]
-}
-```
+> **Runtime:** clients send and receive the mapped names (`isCached`).
 
 ## Verification System
 
-### One Verifier
+### One Check, With Every Other Name
 
-`AshTypescript.Manifest.Verifiers.VerifyMetadataFieldNames`
-(`lib/ash_typescript/manifest/verifiers/verify_metadata_field_names.ex`) performs
-**both** checks:
+`AshTypescript.Manifest.NameCheck`
+(`lib/ash_typescript/manifest/name_check.ex`) checks the client name of each metadata
+field an entrypoint exposes (`AshRpc.Manifest.Custom.entrypoint_metadata_field_names/1`),
+*after* applying `metadata_field_names`, with every other generated name when the
+manifest compiles (`DecorateManifest`). With the default `show_metadata: nil` every
+declared field is exposed and checked; with `false` or `[]` none is. A formatter-made
+name must be an identifier and its raw name can't have an underscore before a digit;
+a `metadata_field_names` value is only checked for being an identifier
+(`NameValidation.check_client_name/3`).
 
-1. **Invalid names** — each exposed metadata field, *after* applying
-   `metadata_field_names`, must be a valid TypeScript identifier (no `?`, no
-   underscore-before-digit).
-2. **Conflicts** — the resulting client name must not collide with a public
-   resource field (attribute, relationship, calculation, or aggregate), checked
-   against the **manifest's** resource field set.
+A collision between a read action's metadata client name and a public resource field
+is not this check's: ash_rpc rejects it when it decorates the manifest (see Error
+Messages below).
 
-**Where it runs (0.18):** at *manifest-module* compile time, registered in
-`lib/ash_typescript/manifest/dsl.ex`, not at domain compile time. The pre-0.18
+**Where it runs:** at *manifest-module* compile time, in the `DecorateManifest`
+transformer, not at domain compile time. The pre-0.18
 `lib/ash_typescript/rpc/verifiers/` directory no longer exists, and there is no
 separate `VerifyMetadataFieldConflicts` module.
 
 ### Error Messages
 
-All parts are wrapped in one `Spark.Error.DslError`
-(`verify_metadata_field_names.ex:102-158`):
+A metadata problem is one line of the "Invalid generated names found." report
+(`Spark.Error.DslError` at path `[:names]`), under the action's resource:
 
 ```
-Invalid metadata field names found in show_metadata configuration.
-
-<one or more parts, joined by blank lines>
-
-Metadata field names must be valid TypeScript identifiers and cannot conflict with resource fields.
+  Resource MyApp.Task:
+    - metadata :field_1 of RPC action :read_tasks → "field1" (formatted), underscore before a digit: add it to the RPC action's metadata_field_names, e.g. field_1: "field1"
 ```
 
-There are four part variants:
+A mapped name that isn't an identifier reads `- metadata :field_a of RPC action
+:read_data → "field-a" (metadata_field_names), not an identifier: change the
+metadata_field_names value`.
 
-**Invalid metadata field name** (no mapping applied):
-
-```
-Invalid metadata field name in RPC action:
-  - RPC action: read_data (action: read_with_metadata)
-  - Field: field_1
-  - Suggested: field1
-  - Reason: Contains question marks or numbers preceded by underscores
-```
-
-**Invalid metadata field name mapping** (mapping applied but still invalid):
+A separate error: **a metadata client name collides with a resource field** (read actions only, mapped or not). ash_rpc raises `AshRpc.Manifest.NameCollisionError` while decorating the manifest, so it surfaces as an exception in the `DecorateManifest` transformer, before the name check:
 
 ```
-Invalid metadata field name mapping in RPC action:
-  - RPC action: read_data (action: read_with_metadata)
-  - Original field: field_1
-  - Mapped to: field_1_new
-  - Suggested: field_1new
-  - Reason: The mapped name still contains question marks or numbers preceded by underscores
+Client name collision in metadata of entrypoint "read_data": metadata :meta_title and field :title of MyApp.Todo both map to "title"
 ```
 
-**Metadata field conflicts with resource field** (no mapping applied):
-
-```
-Metadata field conflicts with resource field:
-  - RPC action: read_data (action: read_with_metadata)
-  - Field: title
-  - Reason: This metadata field name is already used by a public resource field (attribute, relationship, calculation, or aggregate)
-```
-
-**Mapped metadata field conflicts with resource field:**
-
-```
-Mapped metadata field conflicts with resource field:
-  - RPC action: read_data (action: read_with_metadata)
-  - Original field: meta_title
-  - Mapped to: title
-  - Reason: The mapped name conflicts with a public resource field (attribute, relationship, calculation, or aggregate)
-```
+Mutation metadata is returned under its own `metadata` key and isn't checked.
 
 ## Integration Points
 
@@ -306,7 +254,7 @@ Mapped metadata field conflicts with resource field:
 Metadata mapping affects:
 
 1. **RPC Client Generation** (`lib/ash_typescript/rpc/codegen.ex`)
-   - Generates `metadataFields` parameter for read actions
+   - Generates the `metadataFields` parameter for read and mutation actions (mutation metadata is typed only for the selected names)
    - Uses mapped names in TypeScript types
    - Different return types for read vs mutation actions
 
@@ -316,43 +264,18 @@ Metadata mapping affects:
    - Type inference based on selected metadata fields
    - Entry point: `lib/ash_typescript/codegen.ex` (delegator)
 
-### RPC Pipeline
+### Runtime
 
-All metadata handling lives in `lib/ash_typescript/rpc/pipeline.ex`. Note that
-`request.ex` is a bare struct (no metadata logic) and `result_processor.ex` touches
-metadata only for keyset pagination (`__metadata__.keyset`).
-
-1. **Request Parsing** (`pipeline.ex:115-175`)
-   - Reads the `metadataFields` param (normalized to `:metadata_fields`)
-   - Maps TypeScript names → Elixir names via
-     `AshTypescript.Manifest.Custom.reverse_metadata_field_mappings/1`
-   - Filters against `Custom.exposed_metadata_fields/1` (the decorated
-     `show_metadata` resolution); result is stored on `request.show_metadata`
-   - Read actions default to `[]` when the param is absent; mutations default to all
-     exposed fields
-
-2. **Metadata Attachment** (`pipeline.ex` `add_metadata/3`, ~L1374)
-   - `:read` → `add_read_metadata/5` merges fields into each record (handles bare
-     lists, single maps, and paginated `%{results: [...]}`)
-   - `:create` / `:update` / `:destroy` → `add_mutation_metadata/5` builds the
-     separate `metadata` map
-
-3. **Name Lookup** (`lib/ash_typescript/rpc/info.ex`)
-   - `get_mapped_metadata_field_name/2` (Elixir → client) and
-     `get_original_metadata_field_name/2` (client → Elixir)
-   - Also used by the verifier
-
-4. **Output Formatting** (`pipeline.ex:982-997`)
-   - Applies the output formatter to the top-level metadata envelope keys; values were
-     already formatted by `ValueFormatter` during attachment
+`show_metadata` → `entrypoint.exposed_metadata_fields`, `metadata_field_names` → `entrypoint.metadata_field_names` ([rpc-integration.md](rpc-integration.md)).
 
 ## Testing Strategy
 
 ### Test Levels
 
-**1. Verifier Tests**
+**1. Name Check Tests** (end to end through the manifest compile; the file keeps its
+pre-0.20 name; rule rows are in `test/ash_typescript/name_validation_test.exs`)
 ```elixir
-# test/ash_typescript/rpc/verify_metadata_field_names_test.exs
+# test/ash_typescript/manifest/name_check/metadata_field_names_test.exs
 test "detects metadata fields with underscores followed by digits" do
   # Test invalid pattern detection
 end
@@ -366,33 +289,12 @@ test "allows invalid metadata field names with proper mapping" do
 end
 ```
 
-**2. RPC Integration Tests**
-```elixir
-# test/ash_typescript/rpc/rpc_metadata_test.exs
-test "read action with metadata - all fields" do
-  result = Rpc.run_action(:domain, conn, %{
-    "action" => "read_with_metadata",
-    "fields" => ["id", "title"],
-    "metadataFields" => ["someString", "someNumber"]
-  })
+**2. Configuration on the entrypoint**
 
-  assert result["success"] == true
-  task = List.first(result["data"])
-  assert task["someString"] == "default_value"
-  assert task["someNumber"] == 123
-end
-
-test "create action with metadata - separate field" do
-  result = Rpc.run_action(:domain, conn, %{
-    "action" => "create_task",
-    "input" => %{"title" => "New"},
-    "fields" => ["id", "title"]
-  })
-
-  assert result["success"] == true
-  assert result["metadata"]["operationId"]
-end
-```
+`test/ash_typescript/rpc_mapping_source_test.exs` checks that `show_metadata` (unset, `nil`,
+`false`, `[]`, a list) becomes the wire entrypoint's `exposed_metadata_fields`, and that
+`metadata_field_names` becomes its client metadata names. How the runtime merges metadata into
+read results and returns it beside mutation results is ash_rpc's (`action_metadata_test.exs`).
 
 **3. TypeScript Compilation Tests**
 ```typescript
@@ -473,14 +375,13 @@ end
 | File | Purpose |
 |------|---------|
 | `lib/ash_typescript/rpc.ex` | DSL definition for show_metadata and metadata_field_names |
-| `lib/ash_typescript/manifest/verifiers/verify_metadata_field_names.ex` | Metadata name **and** conflict verification (runs at manifest-module compile) |
-| `lib/ash_typescript/manifest/custom.ex` | `exposed_metadata_fields/1`, `metadata_field_mappings/1`, `reverse_metadata_field_mappings/1` |
-| `lib/ash_typescript/rpc/codegen/type_generators/metadata_types.ex` | `get_exposed_metadata_fields/2`, `metadata_enabled?/1`, metadata TS types |
-| `lib/ash_typescript/rpc/info.ex` | `get_mapped_metadata_field_name/2` / `get_original_metadata_field_name/2` |
+| `lib/ash_typescript/manifest/name_check.ex` | Metadata name check, with every other client name (runs at manifest-module compile; collisions are ash_rpc's) |
+| `lib/ash_typescript/rpc/codegen/helpers/entrypoint_options.ex` | `exposed_metadata_fields/1`: the wire entrypoint's exposed fields, for codegen |
+| `lib/ash_typescript/rpc/codegen/type_generators/metadata_types.ex` | `exposed_metadata_fields/1` (reads the wire entrypoint), `generate_action_metadata_type/3`, metadata TS types |
 | `lib/ash_typescript/rpc/codegen.ex` | RPC client generation with metadata support |
-| `lib/ash_typescript/rpc/pipeline.ex` | metadataFields parsing, merging (`add_metadata/3`), envelope formatting |
-| `test/ash_typescript/rpc/verify_metadata_field_names_test.exs` | Verifier tests |
-| `test/ash_typescript/rpc/rpc_metadata_test.exs` | End-to-end metadata tests |
+| `test/ash_typescript/manifest/name_check/metadata_field_names_test.exs` | Metadata name check and collision tests, end to end |
+| `test/ash_typescript/rpc/metadata_types_test.exs` | The generated metadata types of resource, union and recursive metadata |
+| `test/ash_typescript/rpc_mapping_source_test.exs` | `show_metadata` and `metadata_field_names` on the wire entrypoint |
 | `test/ts/shouldPass/metadata.ts` | TypeScript compilation tests |
 
 ## Best Practices
@@ -605,9 +506,9 @@ if (tasks.success) {
 
 ## Troubleshooting
 
-### Verifier Errors Won't Clear
+### Name Errors Won't Clear
 
-**Problem**: Added metadata mapping but still get verifier errors
+**Problem**: Added metadata mapping but still get "Invalid generated names found."
 
 **Solution**: Ensure mapping is in correct DSL section:
 ```elixir
@@ -637,13 +538,14 @@ Also check the value type: mapped names must be **strings**, not atoms.
 
 **Solution**:
 1. Verify `show_metadata` is configured (not `false` or `[]`)
-2. For read actions: ensure `metadataFields` parameter is provided
-3. Check action actually sets metadata values
-4. Verify metadata field names match action definition
+2. Verify metadata field names match action definition
+3. Verify `metadata_field_names` is correctly configured in the `rpc_action`
+
+> **Runtime:** read actions return metadata only for names listed in `metadataFields`, and only values the action actually sets.
 
 ### Metadata Conflicts with Resource Fields
 
-**Problem**: "Metadata field conflicts with resource field" error
+**Problem**: "Client name collision in metadata of entrypoint" error (read actions)
 
 **Solution**:
 1. Rename metadata field in action definition
@@ -664,13 +566,3 @@ rpc_action :read_data, :read_with_metadata,
 2. Check `show_metadata` is not `false` or `[]`
 3. Ensure TypeScript project imports latest generated code
 4. Verify metadata fields are in exposed list
-
-### Runtime Mapping Not Working
-
-**Problem**: Response uses Elixir names instead of mapped names
-
-**Solution**:
-1. Verify resource has `AshTypescript.Resource` extension
-2. Check metadata field exists in action metadata definitions
-3. Ensure using RPC pipeline (`Rpc.run_action/3`)
-4. Verify mapping is correctly configured in rpc_action

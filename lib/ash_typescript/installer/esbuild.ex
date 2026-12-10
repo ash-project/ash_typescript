@@ -110,11 +110,6 @@ if Code.ensure_loaded?(Igniter) do
 
     def get_inertia_entry_file(_), do: "js/index.ts"
 
-    def get_inertia_ssr_entry_file("react"),
-      do: "ssr.tsx"
-
-    def get_inertia_ssr_entry_file(_), do: "ssr.ts"
-
     # -- Private --
 
     defp npm_install_task(use_bun) do
@@ -239,6 +234,7 @@ if Code.ensure_loaded?(Igniter) do
       end)
     end
 
+    # sobelow_skip ["DOS.ModuleConcat"]
     defp update_dev_watcher_for_build_script(igniter, app_name, use_bun) do
       runner = if use_bun, do: "bun", else: "node"
 

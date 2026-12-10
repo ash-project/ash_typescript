@@ -8,6 +8,55 @@ SPDX-License-Identifier: MIT
 
 Key architectural decisions and their reasoning for AI assistant context.
 
+## 2026-12: The Manifest Is the Only Source of Domains
+
+**Change**: `BuildManifest` stores the domains it built the manifest from (the manifest module's `domains:`, else `Ash.Info.domains(otp_app)`) under `custom.ash_typescript.domains`, read through `AshTypescript.Manifest.Custom.domains/1`. Codegen (`Orchestrator`, `TypeDiscovery`, `RpcConfigCollector`) and the manifest verifiers read domains from there; nothing else calls `Ash.Info.domains/1`.
+**Why**: Codegen still walked `Ash.Info.domains(otp_app)` in seven places. A manifest built with `domains:` (the merged multi-app manifest of the 2026-08 entry) got its RPC functions but no resource schemas or filter types when its domains weren't the app's, and codegen crashed ("resource … not found in resource_lookup") when the app had other domains.
+**Decisions**:
+- **`otp_app` is not a codegen scope.** `Orchestrator.generate/2` keeps it only to name the app whose modules the unlisted-typed-module warning scans; `TypeDiscovery` functions take a domain list.
+- **Resource `type_name` uniqueness is a manifest verifier** (`AshTypescript.Manifest.Verifiers.VerifyUniqueTypeNames`), over the manifest's resources and embedded resources. The resource verifier it replaces walked the otp_app's domains, and a resource verifier can't read the manifest, which depends on the resources.
+- **Guarded**: `test/ash_typescript/manifest_domains_source_guard_test.exs` fails on any `Ash.Info.domains` call in `lib/` outside `BuildManifest`.
+**Key Files**: `lib/ash_typescript/manifest/transformers/build_manifest.ex`, `lib/ash_typescript/manifest/custom.ex` (`domains/1`), `lib/ash_typescript/codegen/type_discovery.ex`, `lib/ash_typescript/manifest/verifiers/verify_unique_type_names.ex`
+
+## 2026-11: Runtime Tests Live in ash_rpc
+
+**Change**: ash_typescript's copies of the runtime tests are gone: about 4,000 tests became about 2,800. What stays tests what ash_typescript owns: codegen, the manifest and its verifiers, `RpcMappingSource` and `RpcProfile`, the DSL → `%AshRpc.Entrypoint{}` conversion, typed queries, typed controllers and channels, and the agreement between the generated client and the runtime.
+**Why**: The runtime tests stayed behind when the runtime moved (2026-10), and ash_rpc's suite was ported from them. Keeping both doubled the work of every runtime change, and the copies called ash_rpc internals with atom names, so they couldn't reach anything ash_typescript owns.
+**Decisions**:
+- **ash_rpc's suite covers the runtime by itself.** Before anything was deleted, the known gaps were ported to ash_rpc and a line-coverage comparison showed no ash_rpc line reached only by ash_typescript's suite.
+- **A test is deleted only when all three hold**: the ash_rpc test it duplicates asserts the same behaviour (checked at delete time, not by name); the coverage comparison is still clean; and ash_typescript's own `lib/` coverage doesn't drop. A line that loses coverage marks a test of ash_typescript code, which is converted, not deleted.
+- **Config is checked on the decoration and the entrypoint**, not through `run_action` round trips (`rpc_mapping_source_test.exs`). Round trips stay only where the round trip is the point: the exhaustive input test, the `read_action` regression, the mapped-name round trips (the pascal-case `redecorate/2` test among them), the global `not_found_error?` config and the `{M, F, A}` error handler.
+- **The cleanup only removes.** Making the generated-client agreement checks stronger is separate work, except that `ts_runtime_validation_test.exs` now forwards `filter`, `sort` and `page` and runs every call of the shouldPass files it lists.
+- **Behaviour that looks wrong in a ported test is reported, not pinned.**
+**Key Files**: `test/ash_typescript/rpc_mapping_source_test.exs`, `test/ash_typescript/rpc/ts_runtime_validation_test.exs`, `test/support/ts_action_call_extractor.ex`, `agent-docs/features/rpc-integration.md` (Integration Tests)
+
+## 2026-11: Generated Selection Agreement
+
+**Change**: A test that checks the generated field-selection types accept exactly the selections ash_rpc accepts, with the cases generated from the manifest instead of written by hand.
+**Why**: Line coverage and hand-written `shouldPass`/`shouldFail` samples miss combinations nobody wrote. After the ash_rpc `741a855` bump, the types still accepted calculations under typed-map fields and in an aggregate's union member, which the runtime rejects as `invalid_field_selection`. Every line involved was covered.
+**Decisions**:
+- **Field selection only in the first pass.** Each probe is checked as `[...] satisfies XFields`, the constraint every RPC function puts on `fields`, so no inputs, identities, `getBy` or pages are generated. Filters, sorts and calculation argument values need generated values and the `Config` types; they are a later step on the same harness.
+- **The runtime decides, the generator only enumerates.** `AshTypescript.Test.SelectionAgreement` walks each rpc_action's selection space in the manifest and emits single-path probes in client names; `Pipeline.parse_request/3` classifies them, so the rules are not copied into the generator.
+- **`tsc` gives the types' verdict per probe.** Every probe is one line of the gitignored `test/ts/agreement/probes.ts`, and each `tsc` error line names its probe. (The first design put rejected probes under `@ts-expect-error`. That only checks single probes, and the first run found over 3,000 disagreements in six categories, so the verdicts are read in Elixir and judged by rules.)
+- **Disagreements are judged by rules, one per category.** `known_bugs/0` (each names whether its fix belongs in the types or in ash_rpc) only shrinks: a rule explaining no disagreement fails the check, so a fix removes its rule. `intended_differences/0` holds deliberate differences, and only where the types are stricter than the runtime, the harmless direction. `stated_exceptions/0` names the few deliberate exceptions where the types are looser (`fields: []`, since a `Fields` type is an array). An unexplained disagreement and a probe two rules explain fail too. `mix test.agreement` runs it, in `mix check`.
+- **A breadth guard.** `selection_agreement_test.exs` asserts the probes reach every kind of position, so fixture changes can't silently shrink what is checked.
+- **End-to-end execution is separate work.** A real server with Postgres and the generated client checks response agreement and data-layer behaviour. It is decided on its own.
+**First run** (31,960 probes over 75 rpc_action groups, 3,522 disagreeing; `parse_request` 0.5 s, `tsc` 8 s): known bugs `empty_nested_list` (types accept `[]`), `defaulted_calculation_args` (`args: {}` on all-defaulted arguments, ash_rpc), `loads_under_aggregate_values`, `loads_under_typed_values`, `restricted_union_member_typed_fields`; intended difference `bare_complex_typed_fields` (the types require nested selection of a typed value's complex field, the runtime also takes it bare).
+**Out of scope**: `ts_runtime_validation_test.exs`'s file list is kept by hand. (It forwards `filter`, `sort` and `page` since 2026-11-30, and runs every call of each file outside comments: the extractor substitutes the file's literal `const` bindings and drops `headers: buildCSRFHeaders()`.)
+**Key Files**: `test/support/selection_agreement.ex`, `test/ash_typescript/selection_agreement_test.exs`, `test/ts/agreement/tsconfig.json`
+
+## 2026-10: Runtime Extracted to ash_rpc
+
+**Change**: The server-side RPC runtime (pipeline, field selection, input/output formatting, errors, HTTP and channel transports) moved to the separate `ash_rpc` package (`AshRpc.*`). ash_typescript keeps the DSL, the manifest and codegen.
+**Why**: The runtime is generic over Ash and doesn't need TypeScript codegen; splitting it gives one runtime contract that ash_typescript plugs into.
+**Impact** (⚠️ **breaking**):
+- **Plug-in modules**: `AshTypescript.RpcMappingSource` (an `AshRpc.MappingSource`: client names, output formatter and one `%AshRpc.Entrypoint{}` per `rpc_action`, read at decoration) and `AshTypescript.RpcProfile` (an `AshRpc.Profile`: manifest, per-domain error handler, `show_raised_errors?`, policy breakdowns, read per request).
+- **Entry points**: `AshRpc.Plug.run/2` / `validate/2`, `AshRpc.run_action/4` / `validate_action/4` (`AshTypescript.RpcProfile` first) and `use AshRpc.Channel, profile: AshTypescript.RpcProfile` replace the old `AshTypescript.Rpc` run/validate functions.
+- **Decoration**: the manifest is decorated twice, `custom.ash_rpc` (by `AshRpc.Manifest.Decorator` from `RpcMappingSource`) and `custom.ash_typescript`. Codegen reads every client name from `custom.ash_rpc` through `AshTypescript.Codegen.ClientNames` (no formatter fallback), so generated names equal the names the runtime accepts.
+- **Typed queries are server-side only**: `RpcMappingSource.entrypoint/1` returns `nil` for them, so they aren't wire entrypoints; `AshTypescript.run_typed_query/4` runs them with the `entrypoint:` option.
+- **`input_field_formatter` removed**: wire request keys must be the `output_field_formatter` client names, matched exactly. A leftover config key warns when the manifest compiles.
+**Key Files**: `lib/ash_typescript/rpc_mapping_source.ex`, `lib/ash_typescript/rpc_profile.ex`, `lib/ash_typescript/manifest/transformers/decorate_manifest.ex`, `lib/ash_typescript/codegen/client_names.ex`, `lib/ash_typescript.ex` (`run_typed_query/4`)
+
 ## 2026-08: 0.18 Release Hardening
 
 **Change**: Post-migration correctness work landed while preparing 0.18 — compile-dependency wiring for the manifest module, a compile-time unmappable-type verifier, and unification of typed-controller argument semantics with Ash.
@@ -19,7 +68,7 @@ Key architectural decisions and their reasoning for AI assistant context.
 - **Non-empty string enforcement is constraint-driven**: a string gets an effective `min(1)`/`minLength(1)` iff its folded constraints carry `allow_empty?: false`, via shared `SchemaCore.effective_min_length/2` — applied uniformly, including nested typed-container fields.
 - **Scoped-manifest resolution threaded through field processing**: `Custom.resolve_resource/2` plus `manifest` params on `Atomizer`/`FieldSelector`, so verifiers running against an inline test manifest resolve resources correctly.
 - **Non-RPC-references warning regained attribution**: each warned module lists its one-hop referencers (`Referenced by: - MyApp.Todo (relationship :thing)`).
-- **`otp_app` is no longer a discovery scope (documented, not removed)**: the manifest migration replaced `Ash.Info.domains(otp_app)` discovery with a lookup against the single configured manifest, and `Rpc.find_typed_query/2` — the last holdout still walking `Ash.Info.domains(otp_app)` — was converted too. The `otp_app` argument on `run_action/3`, `validate_action/3`, `run_typed_query/4` and `Pipeline.parse_request/4` is therefore inert for resolution; it is **retained deliberately for API compatibility** and its docs now say so. Consequence: one manifest per BEAM node, so a repo of several Elixir apps cannot yet generate independent clients (all ash_typescript config is single-valued under `:ash_typescript`). The supported multi-app shape today is one *merged* manifest via `use AshTypescript.Manifest, otp_app: :x, domains: [AppA.Domain, AppB.Domain]`. Do not reintroduce partial `otp_app` scoping — an argument that reads like a boundary but only scopes some lookups is worse than one that scopes none. If independent per-app clients are wanted, the scope key should be the manifest module with its own config namespace.
+- **`otp_app` is no longer a discovery scope (documented, not removed)**: the manifest migration replaced `Ash.Info.domains(otp_app)` discovery with a lookup against the single configured manifest, and `Rpc.find_typed_query/2` — the last holdout still walking `Ash.Info.domains(otp_app)` — was converted too. The `otp_app` argument on `run_action/3`, `validate_action/3`, `run_typed_query/4` and `Pipeline.parse_request/4` is therefore inert for resolution; it is **retained deliberately for API compatibility** and its docs now say so. Consequence: one manifest per BEAM node, so a repo of several Elixir apps cannot yet generate independent clients (all ash_typescript config is single-valued under `:ash_typescript`). The supported multi-app shape today is one *merged* manifest via `use AshTypescript.Manifest, otp_app: :x, domains: [AppA.Domain, AppB.Domain]`. Do not reintroduce partial `otp_app` scoping — an argument that reads like a boundary but only scopes some lookups is worse than one that scopes none. If independent per-app clients are wanted, the scope key should be the manifest module with its own config namespace. (Superseded: the runtime moved to ash_rpc, and `AshRpc.run_action/4`, `AshTypescript.run_typed_query/4` and `AshRpc.Pipeline.parse_request/4` take no `otp_app`.)
 **Key Files**: `lib/ash_typescript/manifest.ex` (`handle_opts/1`), `lib/ash_typescript/manifest/verifiers/verify_mappable_types.ex`, `lib/ash_typescript/codegen/type_mapper.ex` (`unknown_module_mapping/1`), `lib/ash_typescript/typed_controller/transformers/fold_argument_constraints.ex`, `lib/ash_typescript/typed_controller/request_handler.ex`, `lib/ash_typescript/codegen/schema_core.ex` (`compose_input_field/5`, `effective_min_length/2`), `lib/ash_typescript/manifest/custom.ex` (`resolve_resource/2`)
 
 ## 2026-07: Ash.Info.Manifest as Single Source of Truth
@@ -29,9 +78,9 @@ Key architectural decisions and their reasoning for AI assistant context.
 **Impact** (⚠️ **breaking** — requires consumer migration):
 - **New required config + module**: every project must declare `config :ash_typescript, manifest: MyApp.AshTypescriptManifest` and define `defmodule MyApp.AshTypescriptManifest do use AshTypescript.Manifest, otp_app: :my_app end`. `AshTypescript.manifest_module/0` raises with setup instructions if unset.
 - **Ash floor raised** to `~> 3.27` (lock at 3.32.0); `Ash.Info.Manifest` is the backbone. Note the new systemic coupling: filter operators, `required?`, aggregate nullability, sortable flags, and embedded-resource placement all come from ash's manifest generator — an ash bump alone can change generated TypeScript.
-- **Custom decoration**: ash_typescript-owned data (name mappings, `type_name`, exposed metadata, bulk auth strategy) is persisted under `custom.ash_typescript` on the manifest and read via `AshTypescript.Manifest.Custom` accessors — runtime never re-walks DSL state.
-- **O(1) entrypoint lookups**: `AshTypescript.action_lookup/0`, `resource_lookup/0`, `type_lookup/0`, `rpc_action_lookup/0`, `typed_query_lookup/0` back both codegen and the runtime pipeline.
-- **Verifiers split**: RPC-extension verifiers moved to `lib/ash_typescript/manifest/verifiers/`; resource-scoped name/type verifiers remain in `lib/ash_typescript/resource/verifiers/`. They now run **when the manifest module compiles, not when the domain compiles** — error/warning site and timing changed, and the 7 old `AshTypescript.Rpc.Verifier*` modules no longer exist. RPC-config warnings likewise emit once at manifest-module compile and are no longer re-printed by `mix ash_typescript.codegen`.
+- **Custom decoration**: ash_typescript-owned data (type names and alias names, rpc_action and typed query config, routes, publications) is persisted under `custom.ash_typescript` on the manifest and read via `AshTypescript.Manifest.Custom` accessors — runtime never re-walks DSL state.
+- **O(1) entrypoint lookups**: `AshTypescript.action_lookup/0`, `resource_lookup/0`, `type_lookup/0` back codegen, and `typed_query_lookup/0` maps typed-query names to entrypoints; the runtime reads its own `custom.ash_rpc` lookups.
+- **Verifiers split**: RPC-extension verifiers moved to `lib/ash_typescript/manifest/verifiers/`; resource-scoped name/type verifiers remain in `lib/ash_typescript/resource/verifiers/`. They now run **when the manifest module compiles, not when the domain compiles** — error/warning site and timing changed, and the 7 old `AshTypescript.Rpc.Verifier*` modules no longer exist. RPC-config warnings likewise emit at manifest-module compile, and again on every codegen run (the Orchestrator re-runs the manifest verifiers).
 - **Reachability** moved to `Ash.Info.Manifest.Generator.Reachability` (ash core).
 **Behavioral notes**: generated TypeScript is **not** 1:1 with 0.17.3. The manifest now drives filter/sort operators, `required?`, aggregate nullability, and struct-calc classification, so the output changed in several places (filter operator sets, optional update `input?:`, `T | null` aggregates, `__type: "Relationship"` for struct-returning calcs, TypedMap `__primitiveFields` tightening, Zod/Valibot structural schemas). Field ordering also became alphabetical throughout. Confirm any codegen or runtime diff against these known changes before treating it as a regression.
 **Key Files**: `lib/ash_typescript/manifest.ex` (Spark DSL module), `lib/ash_typescript/manifest/custom.ex` (accessors), `lib/ash_typescript/manifest/decorator.ex` + `transformers/` (decoration), `lib/ash_typescript/manifest/verifiers/`, `lib/ash_typescript/rpc/codegen/helpers/action_introspection.ex`
@@ -42,7 +91,7 @@ Key architectural decisions and their reasoning for AI assistant context.
 **Change**: Unified multi-file codegen orchestration, HTTP verb shortcuts for TypedController DSL, controller namespace support, and shared ImportResolver
 **Why**: Simplify codegen coordination, improve DSL ergonomics, and enable route namespacing
 **Impact**:
-- **Orchestrator** (`codegen/orchestrator.ex`) now coordinates all file generation in a single pass, replacing the previous sequential approach in the mix task. It emits types, Zod, Valibot, RPC, routes, typed channels, the Markdown + JSON manifests, and namespace re-exports
+- **Orchestrator** (`codegen/orchestrator.ex`) now coordinates all file generation in a single pass, replacing the previous sequential approach in the mix task. It emits types, Zod, Valibot, RPC, routes, typed channels and namespace re-exports; the mix task adds the Markdown + JSON manifests
 - **HTTP verb shortcuts**: `get :auth do`, `post :login do` etc. — cleaner syntax using Spark `auto_set_fields`. Positional method arg also supported: `route :auth, :post do`. Default method is `:get` when omitted.
 - **Controller namespaces**: `namespace "auth"` at controller and route level, with route-level overriding controller-level. Generates `namespace/*.ts` re-export files.
 - **ImportResolver** extracted as shared utility for import path resolution and namespace re-export generation (used by both RPC and controller codegen)
@@ -93,7 +142,7 @@ Key architectural decisions and their reasoning for AI assistant context.
 **Key Changes**:
 - Deleted: `formatter_core.ex`, `field_classifier.ex`, `field_processor.ex`, `validator.ex`, `utilities.ex`, 6 type processors
 - Created: `value_formatter.ex` (unified formatting), `field_selector.ex` (unified field selection)
-- `InputFormatter` and `OutputFormatter` now delegate to `ValueFormatter.format/6` (`value, type, constraints, formatter, direction, resource_lookups`) with `:input`/`:output` direction; the arity-7 head adds an optional `type_index`
+- `InputFormatter` and `OutputFormatter` now delegate to a unified `ValueFormatter` with `:input`/`:output` direction (today `AshRpc.ValueFormatter`, whose `format/5` takes `value, type, constraints, direction, runtime`; there is no `OutputFormatter` module any more)
 **Benefits**: Single dispatch pattern across codebase, easier to reason about, fewer files to maintain
 
 ## 2025-11-07: Comprehensive Codebase Refactoring
@@ -110,8 +159,8 @@ Key architectural decisions and their reasoning for AI assistant context.
 **Key Modules Created**:
 - `lib/ash_typescript/type_system/introspection.ex` - Centralized type introspection
 - `lib/ash_typescript/codegen/` - focused modules (type_discovery, type_aliases, type_mapper, resource_schemas, helpers, schema_core, schema_formatter, filter_types); reachability in `Ash.Info.Manifest.Generator.Reachability` (ash core)
-- `lib/ash_typescript/rpc/value_formatter.ex` - Unified type-aware value formatting
-- `lib/ash_typescript/rpc/field_processing/` - 3 specialized modules (atomizer, field_selector, field_selector/validation)
+- `AshRpc.ValueFormatter` - Unified type-aware value formatting
+- `AshRpc.FieldProcessing.*` - 3 specialized modules (atomizer, field_selector, field_selector/validation)
 - `lib/ash_typescript/resource/verifiers/` - Organized verifier modules
 **Benefits**: Single source of truth, better separation of concerns, improved maintainability, zero breaking changes
 
@@ -137,7 +186,7 @@ Key architectural decisions and their reasoning for AI assistant context.
 **Why**: Performance issues, unclear separation of concerns, difficult debugging
 **Impact**: 50%+ performance improvement, clean separation, fail-fast validation
 **Pipeline Stages**: parse_request → execute_ash_action → process_result → format_output
-**Key Files**: `lib/ash_typescript/rpc/pipeline.ex`, `lib/ash_typescript/rpc/requested_fields_processor.ex`
+**Key Files**: `AshRpc.Pipeline`, `AshRpc.RequestedFieldsProcessor`
 
 ## 2025-08-01: Tidewave MCP Integration
 

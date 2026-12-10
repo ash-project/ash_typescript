@@ -122,23 +122,18 @@ defmodule AshTypescript.Codegen.NestedTypeAliasesTest do
   defmodule Manifest do
     use AshTypescript.Manifest,
       otp_app: :ash_typescript,
-      domains: [AshTypescript.Codegen.NestedTypeAliasesTest.Domain]
+      domains: [AshTypescript.Codegen.NestedTypeAliasesTest.Domain],
+      typed_controllers: [],
+      typed_channels: []
   end
 
   @otp_app :nested_type_aliases_test_app
 
   setup_all do
-    AshTypescript.Test.TestHelpers.restore_application_env_on_exit([
-      :manifest,
-      :typed_controllers,
-      :typed_channels
-    ])
-
+    AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:manifest])
     AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:ash_domains], @otp_app)
 
     Application.put_env(:ash_typescript, :manifest, Manifest)
-    Application.put_env(:ash_typescript, :typed_controllers, [])
-    Application.put_env(:ash_typescript, :typed_channels, [])
     Application.put_env(@otp_app, :ash_domains, [Domain])
 
     {:ok, files} = AshTypescript.Codegen.Orchestrator.generate(@otp_app, [])

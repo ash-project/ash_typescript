@@ -15,23 +15,26 @@ Complete the [Installation](installation.md) guide first.
 
 ## Understanding the Generated Code
 
-After running `mix ash.codegen`, you'll have a TypeScript file (e.g., `assets/js/ash_rpc.ts`) containing:
+After running `mix ash.codegen`, you'll have two TypeScript files next to each other:
 
-- **Type definitions** for your Ash resources
-- **RPC functions** for each exposed action
-- **Field selection types** for type-safe queries
-- **Helper utilities** like `buildCSRFHeaders()`
+- `assets/js/ash_rpc.ts` (your `output_file`): the **RPC functions** for each exposed action and **helper utilities** like `buildCSRFHeaders()`
+- `assets/js/ash_types.ts`: the **type definitions** for your Ash resources and the **field selection types** for type-safe queries
+
+`ash_rpc.ts` re-exports the types from `ash_types.ts` (`export type *`), so you can import the types from `./ash_rpc`. The values `ash_types.ts` exports, such as the `<resource>FilterFields` and `<resource>SortFields` arrays, aren't re-exported: import those from `./ash_types`.
 
 ## Making Your First Call
+
+The installer adds the RPC routes to your router's `scope "/"`, which in a generated Phoenix app pipes through `:browser`. That pipeline checks a CSRF token on every POST, so calls from the browser pass it with `buildCSRFHeaders()`. Without it the server answers 403 and the call returns a `network_error`.
 
 ### List Records
 
 ```typescript
-import { listTodos } from './ash_rpc';
+import { listTodos, buildCSRFHeaders } from './ash_rpc';
 
 async function fetchTodos() {
   const result = await listTodos({
-    fields: ["id", "title", "completed"]
+    fields: ["id", "title", "completed"],
+    headers: buildCSRFHeaders()
   });
 
   if (result.success) {
@@ -52,14 +55,15 @@ The `fields` parameter specifies exactly which fields you want returned. This pr
 ### Create a Record
 
 ```typescript
-import { createTodo } from './ash_rpc';
+import { createTodo, buildCSRFHeaders } from './ash_rpc';
 
 async function addTodo(title: string) {
   const result = await createTodo({
     fields: ["id", "title", "completed"],
     input: {
       title: title
-    }
+    },
+    headers: buildCSRFHeaders()
   });
 
   if (result.success) {
@@ -77,12 +81,13 @@ async function addTodo(title: string) {
 The `get_todo` action was declared with `get_by: [:id]`, so the generated function takes a `getBy` parameter:
 
 ```typescript
-import { getTodo } from './ash_rpc';
+import { getTodo, buildCSRFHeaders } from './ash_rpc';
 
 async function fetchTodo(id: string) {
   const result = await getTodo({
     fields: ["id", "title", "completed"],
-    getBy: { id }
+    getBy: { id },
+    headers: buildCSRFHeaders()
   });
 
   if (result.success) {
@@ -105,12 +110,13 @@ const result = await getTodo({
       tags: ["name", "color"]
     }
   ],
-  getBy: { id: "123" }
+  getBy: { id: "123" },
+  headers: buildCSRFHeaders()
 });
 
 if (result.success) {
   console.log("Todo:", result.data.title);
-  console.log("Created by:", result.data.user.name);
+  console.log("Created by:", result.data.user?.name); // a belongs_to is nullable unless allow_nil? false
   console.log("Tags:", result.data.tags.map(t => t.name).join(", "));
 }
 ```
@@ -124,7 +130,8 @@ All RPC functions return a discriminated union with `success: true` or `success:
 ```typescript
 const result = await createTodo({
   fields: ["id", "title"],
-  input: { title: "New Todo" }
+  input: { title: "New Todo" },
+  headers: buildCSRFHeaders()
 });
 
 if (result.success) {
@@ -134,7 +141,8 @@ if (result.success) {
 } else {
   // TypeScript knows result.errors exists here
   result.errors.forEach(error => {
-    console.error(`${error.message}`);
+    // message is a template (%{field}); fill it in from error.vars
+    console.error(interpolateMessage(error));
 
     // Field-specific errors include the field name
     if (error.fields.length > 0) {
@@ -144,29 +152,31 @@ if (result.success) {
 }
 ```
 
-## Adding Authentication
+`interpolateMessage` is a small helper of your own; [Message Interpolation](../guides/error-handling.md#message-interpolation) shows one.
 
-For requests that require authentication, pass headers:
+## CSRF and Authentication Headers
+
+Every RPC function takes a `headers` option. Routes behind the `:browser` pipeline need the CSRF token on every call, whether or not the user is signed in; other headers, such as a Bearer token, go next to it:
 
 ```typescript
 import { listTodos, buildCSRFHeaders } from './ash_rpc';
 
 // With CSRF protection (for browser-based apps)
-const result = await listTodos({
+const csrfResult = await listTodos({
   fields: ["id", "title"],
   headers: buildCSRFHeaders()
 });
 
-// With Bearer token authentication
-const result = await listTodos({
+// With Bearer token authentication (routes in a pipeline without CSRF protection, such as :api)
+const bearerResult = await listTodos({
   fields: ["id", "title"],
   headers: {
     "Authorization": "Bearer your-token-here"
   }
 });
 
-// Combining both
-const result = await listTodos({
+// Combining both (routes behind :browser)
+const combinedResult = await listTodos({
   fields: ["id", "title"],
   headers: {
     ...buildCSRFHeaders(),
@@ -189,48 +199,50 @@ import {
   buildCSRFHeaders
 } from './ash_rpc';
 
-const headers = buildCSRFHeaders();
+async function crudDemo() {
+  const headers = buildCSRFHeaders();
 
-// CREATE
-const createResult = await createTodo({
-  fields: ["id", "title"],
-  input: { title: "Learn AshTypescript" },
-  headers
-});
+  // CREATE
+  const createResult = await createTodo({
+    fields: ["id", "title"],
+    input: { title: "Learn AshTypescript" },
+    headers
+  });
 
-if (!createResult.success) {
-  console.error("Create failed:", createResult.errors);
-  return;
+  if (!createResult.success) {
+    console.error("Create failed:", createResult.errors);
+    return;
+  }
+
+  const todoId = createResult.data.id;
+
+  // READ (single)
+  const getResult = await getTodo({
+    fields: ["id", "title", "completed"],
+    getBy: { id: todoId },
+    headers
+  });
+
+  // READ (list)
+  const listResult = await listTodos({
+    fields: ["id", "title", "completed"],
+    headers
+  });
+
+  // UPDATE
+  const updateResult = await updateTodo({
+    fields: ["id", "title", "completed"],
+    identity: todoId,
+    input: { title: "Mastered AshTypescript" },
+    headers
+  });
+
+  // DELETE
+  const deleteResult = await destroyTodo({
+    identity: todoId,
+    headers
+  });
 }
-
-const todoId = createResult.data.id;
-
-// READ (single)
-const getResult = await getTodo({
-  fields: ["id", "title", "completed"],
-  getBy: { id: todoId },
-  headers
-});
-
-// READ (list)
-const listResult = await listTodos({
-  fields: ["id", "title", "completed"],
-  headers
-});
-
-// UPDATE
-const updateResult = await updateTodo({
-  fields: ["id", "title", "completed"],
-  identity: todoId,
-  input: { title: "Mastered AshTypescript" },
-  headers
-});
-
-// DELETE
-const deleteResult = await destroyTodo({
-  identity: todoId,
-  headers
-});
 ```
 
 ## What's Next?

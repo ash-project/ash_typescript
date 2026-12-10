@@ -125,35 +125,4 @@ defmodule AshTypescript.Rpc.OptionalTenantForAllActionsTest do
              "Channel function should conditionally include tenant in payload"
     end
   end
-
-  describe "optional tenant - pipeline behavior" do
-    alias AshTypescript.Rpc.Pipeline
-
-    test "tenant from params is used when provided for non-multitenancy resource" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "tenant" => "org_123"
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.tenant == "org_123"
-    end
-
-    test "tenant is nil when not provided for non-multitenancy resource" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.tenant == nil
-    end
-  end
 end

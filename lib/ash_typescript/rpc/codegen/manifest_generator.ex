@@ -3,27 +3,26 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
-  @moduledoc """
-  Generates a Markdown manifest of all RPC actions for discoverability.
-
-  The manifest provides an overview of all available RPC functions, their types,
-  and associated TypeScript artifacts (validation functions, Zod schemas, channel functions).
-
-  Supports grouping by namespace when namespaces are configured, and includes
-  detailed information like descriptions, deprecation notices, and related action references.
-  """
+  @moduledoc false
+  # Generates a Markdown manifest of all RPC actions and typed controller
+  # routes for discoverability.
+  #
+  # The manifest provides an overview of all available RPC functions, their types,
+  # and associated TypeScript artifacts (validation functions, Zod schemas, channel functions).
+  #
+  # Supports grouping by namespace when namespaces are configured, and includes
+  # detailed information like descriptions, deprecation notices, and related action references.
 
   @tc_mutation_methods [:post, :patch, :put, :delete]
 
   alias AshTypescript.Codegen.SchemaCore
   alias AshTypescript.Codegen.ValibotSchemaGenerator
   alias AshTypescript.Codegen.ZodSchemaGenerator
-  alias AshTypescript.Helpers
   alias AshTypescript.Rpc.Codegen.FunctionNames
   alias AshTypescript.Rpc.Codegen.RpcConfigCollector
 
   @doc """
-  Generates a Markdown manifest of all RPC actions.
+  Generates a Markdown manifest of all RPC actions and typed controller routes.
 
   Returns a string containing the complete manifest in Markdown format.
 
@@ -40,8 +39,6 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
     has_namespaces? = has_meaningful_namespaces?(namespaced_actions)
 
-    date = Date.utc_today() |> Date.to_string()
-
     content =
       if has_namespaces? do
         generate_namespace_grouped_content(namespaced_actions, include_internals?)
@@ -53,8 +50,6 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
     """
     # RPC Action Manifest
-
-    Generated: #{date}
 
     #{content}
     #{tc_section}
@@ -102,7 +97,7 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
     resource_sections =
       actions_by_resource
-      |> Enum.map_join("\n", fn {resource, resource_actions} ->
+      |> Enum.map_join("\n\n", fn {resource, resource_actions} ->
         generate_resource_actions_section(resource, resource_actions, include_internals?)
       end)
 
@@ -167,7 +162,7 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
     resource_sections =
       sorted_resources
-      |> Enum.map_join("\n", fn resource_config ->
+      |> Enum.map_join("\n\n", fn resource_config ->
         generate_resource_section(domain, resource_config, include_internals?)
       end)
 
@@ -265,17 +260,13 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
       |> Enum.reject(&is_nil/1)
       |> Enum.join("\n")
 
-    table = """
+    # Every action has details (at least its description), and a resource
+    # is only listed for its rpc_actions.
+    """
     #{headers}
     #{separator}
     #{rows}
-    """
-
-    if details != "" do
-      table <> "\n" <> details
-    else
-      table
-    end
+    """ <> "\n" <> details
   end
 
   defp generate_actions_table_from_tuples(actions, include_internals?) do
@@ -315,17 +306,13 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
       |> Enum.reject(&is_nil/1)
       |> Enum.join("\n")
 
-    table = """
+    # Every action has details (at least its description), and a namespace
+    # section only exists for its actions.
+    """
     #{headers}
     #{separator}
     #{rows}
-    """
-
-    if details != "" do
-      table <> "\n" <> details
-    else
-      table
-    end
+    """ <> "\n" <> details
   end
 
   defp build_headers(show_validation, schema_flags, show_channel, include_internals?) do
@@ -430,8 +417,7 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
   defp get_deprecated_text(rpc_action) do
     case Map.get(rpc_action, :deprecated) do
-      nil -> nil
-      false -> nil
+      unset when unset in [nil, false] -> nil
       true -> "⚠️ **Deprecated**"
       message when is_binary(message) -> "⚠️ **Deprecated:** #{message}"
     end
@@ -469,13 +455,8 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
     items =
       typed_queries
       |> Enum.map_join("\n", fn typed_query ->
-        const_name =
-          typed_query.ts_fields_const_name || Helpers.format_output_field(typed_query.name)
-
-        # Type names are always PascalCase in TypeScript
-        type_name =
-          typed_query.ts_result_type_name ||
-            "#{Helpers.snake_to_pascal_case(typed_query.name)}Result"
+        const_name = FunctionNames.typed_query_const(typed_query)
+        type_name = FunctionNames.typed_query_result_type(typed_query)
 
         description = Map.get(typed_query, :description)
 
@@ -501,7 +482,7 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
 
   defp generate_typed_controller_manifest_section do
     routes_config =
-      AshTypescript.TypedController.Codegen.RouteConfigCollector.get_typed_controllers()
+      AshTypescript.TypedController.Codegen.RouteConfigCollector.manifest_routes_config()
 
     if routes_config == [] do
       ""
@@ -559,8 +540,7 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
     path_param_set = MapSet.new(info.path_params)
 
     input_args =
-      info.route.arguments
-      |> Enum.reject(fn arg -> MapSet.member?(path_param_set, arg.name) end)
+      Enum.reject(info.manifest_route.inputs, &MapSet.member?(path_param_set, &1.name))
 
     # The named input type only exists for mutation fetch functions (so not in
     # :paths_only mode); validation schemas are rendered for any route with
@@ -587,7 +567,9 @@ defmodule AshTypescript.Rpc.Codegen.ManifestGenerator do
       end
 
     schema_cell = fn name_fun ->
-      if input_args == [], do: "-", else: "`#{name_fun.(info.route, info.scope_prefix)}`"
+      if input_args == [],
+        do: "-",
+        else: "`#{name_fun.(info.manifest_route, info.scope_prefix)}`"
     end
 
     "| #{method} | #{path} | `#{function_name}` | #{input_type} | #{result_type} |"

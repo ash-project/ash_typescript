@@ -5,8 +5,6 @@
 defmodule AshTypescript.Rpc.EnableFilterTest do
   use ExUnit.Case
 
-  alias AshTypescript.Rpc.Pipeline
-
   @moduletag :ash_typescript
 
   # Snapshot the global config this module mutates so it cannot leak into
@@ -18,50 +16,6 @@ defmodule AshTypescript.Rpc.EnableFilterTest do
   setup do
     Application.put_env(:ash_typescript, :enable_namespace_files, false)
     :ok
-  end
-
-  describe "enable_filter? option - pipeline behavior" do
-    test "filter errors when enable_filter? is false" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "filter" => %{"status" => %{"eq" => "active"}}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:error, {:filter_not_supported, :top_level, :disabled}} =
-               Pipeline.parse_request(:ash_typescript, conn, params)
-    end
-
-    test "filter is preserved when enable_filter? is true (default)" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"status" => %{"eq" => "active"}}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{status: %{eq: "active"}}
-    end
-
-    test "sort is not affected by enable_filter?" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "sort" => "-createdAt"
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == nil
-      assert request.sort == "-created_at"
-    end
   end
 
   describe "enable_filter? option - TypeScript codegen" do
@@ -104,65 +58,18 @@ defmodule AshTypescript.Rpc.EnableFilterTest do
     end
   end
 
-  describe "enable_filter? - pagination independence" do
-    test "pagination works with enable_filter?: false" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "page" => %{"limit" => 10, "offset" => 0}
-      }
+  describe "enable_filter? - a disabled filter is never in the exported config" do
+    # The function takes `Config extends <Name>Config`, which skips TypeScript's
+    # excess-property check, so a missing key alone doesn't reject it.
+    test "enable_filter?: false types filter as never" do
+      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
-      conn = %Plug.Conn{}
+      [config] =
+        Regex.run(~r/^export type ListTodosNoFilterConfig = \{\n.*?^\};$/ms, ts_output)
 
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.pagination == %{limit: 10, offset: 0}
-      assert request.filter == nil
-    end
-  end
-
-  describe "enable_filter? - edge cases" do
-    test "nil filter is handled correctly when enable_filter?: false" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"]
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-      assert request.filter == nil
-    end
-
-    test "complex nested filter errors when enable_filter?: false" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "filter" => %{
-          "and" => [
-            %{"status" => %{"eq" => "active"}},
-            %{"priority" => %{"greaterThan" => 5}}
-          ]
-        }
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:error, {:filter_not_supported, :top_level, :disabled}} =
-               Pipeline.parse_request(:ash_typescript, conn, params)
-    end
-
-    test "empty map filter errors when enable_filter?: false" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "filter" => %{}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:error, {:filter_not_supported, :top_level, :disabled}} =
-               Pipeline.parse_request(:ash_typescript, conn, params)
+      assert config =~ "\n  filter?: never;\n"
+      refute config =~ "TodoFilterInput"
+      refute config =~ "sort?: never"
     end
   end
 
@@ -188,6 +95,28 @@ defmodule AshTypescript.Rpc.EnableFilterTest do
       assert function_body =~ "config.sort", "Function body should reference config.sort"
     end
 
+    test "channel function with enable_filter?: false takes and sends no filter", %{
+      ts_output: ts_output
+    } do
+      function = channel_function(ts_output, "listTodosNoFilterChannel")
+
+      refute function =~ "filter?:"
+      refute function =~ "config.filter"
+      assert function =~ "sort?:"
+      assert function =~ "config.sort"
+    end
+
+    test "channel function with filter and sort enabled (default) takes and sends both", %{
+      ts_output: ts_output
+    } do
+      function = channel_function(ts_output, "listTodosChannel")
+
+      assert function =~ "filter?: TodoFilterInput;"
+      assert function =~ "...(config.filter && { filter: config.filter })"
+      assert function =~ "sort?:"
+      assert function =~ "config.sort"
+    end
+
     test "action with enable_filter?: false still has pagination in config", %{
       ts_output: ts_output
     } do
@@ -204,84 +133,9 @@ defmodule AshTypescript.Rpc.EnableFilterTest do
     end
   end
 
-  describe "enable_filter? - channel function generation" do
-    setup do
-      {:ok, ts_output} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
-      {:ok, ts_output: ts_output}
-    end
-
-    test "channel function with enable_filter?: false doesn't have filter in config", %{
-      ts_output: ts_output
-    } do
-      assert ts_output =~ "listTodosNoFilterChannel",
-             "Channel function should exist for listTodosNoFilter"
-
-      channel_match =
-        Regex.named_captures(
-          ~r/export function listTodosNoFilterChannel[^{]*\{(?<body>[\s\S]*?)\n\}/,
-          ts_output
-        )
-
-      if channel_match do
-        channel_body = channel_match["body"]
-
-        refute channel_body =~ "config.filter",
-               "Channel function body should not reference config.filter"
-      end
-    end
-  end
-
-  describe "enable_filter? - input preservation" do
-    test "action input is preserved when enable_filter?: false" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "input" => %{"filterCompleted" => true}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.input == %{filter_completed: true}
-      assert request.filter == nil
-    end
-  end
-
-  describe "enable_filter? - combinations with sort and pagination" do
-    test "sort only (filter disabled) with pagination" do
-      params = %{
-        "action" => "list_todos_no_filter",
-        "fields" => ["id", "title"],
-        "sort" => "-createdAt",
-        "page" => %{"limit" => 10}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == nil
-      assert request.sort == "-created_at"
-      assert request.pagination == %{limit: 10}
-    end
-
-    test "both filter and sort enabled (default) with pagination" do
-      params = %{
-        "action" => "list_todos",
-        "fields" => ["id", "title"],
-        "filter" => %{"status" => %{"eq" => "active"}},
-        "sort" => "-createdAt",
-        "page" => %{"limit" => 10}
-      }
-
-      conn = %Plug.Conn{}
-
-      assert {:ok, request} = Pipeline.parse_request(:ash_typescript, conn, params)
-
-      assert request.filter == %{status: %{eq: "active"}}
-      assert request.sort == "-created_at"
-      assert request.pagination == %{limit: 10}
-    end
+  # The whole channel function: its inline config type and its payload.
+  defp channel_function(ts_output, name) do
+    [_, rest] = String.split(ts_output, "export async function #{name}<", parts: 2)
+    rest |> String.split("\n}\n", parts: 2) |> hd()
   end
 end

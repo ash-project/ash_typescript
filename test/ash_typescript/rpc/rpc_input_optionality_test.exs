@@ -43,7 +43,7 @@ defmodule AshTypescript.RpcInputOptionalityTest do
 
       # heroImageUrl is omittable AND nullable via allow_nil_input, even though
       # the attribute has allow_nil?: false. So the TS type permits `null` too.
-      assert input_type =~ "heroImageUrl?: string | null;"
+      assert input_type =~ "heroImageUrl?: string | null | undefined;"
     end
 
     test "attribute not in allow_nil_input remains required when allow_nil?: false", %{
@@ -58,7 +58,7 @@ defmodule AshTypescript.RpcInputOptionalityTest do
       input_type = List.first(input_type_match)
 
       assert input_type =~ "heroImageAlt: string;"
-      refute input_type =~ "heroImageAlt?: string;"
+      refute input_type =~ "heroImageAlt?:"
 
       assert input_type =~ "summary: string;"
       assert input_type =~ "body: string;"
@@ -79,7 +79,7 @@ defmodule AshTypescript.RpcInputOptionalityTest do
       input_type = List.first(input_type_match)
 
       assert input_type =~ "heroImageAlt: string;"
-      refute input_type =~ "heroImageAlt?: string;"
+      refute input_type =~ "heroImageAlt?:"
     end
 
     test "attribute not in require_attributes is optional for update action", %{
@@ -93,9 +93,9 @@ defmodule AshTypescript.RpcInputOptionalityTest do
 
       input_type = List.first(input_type_match)
 
-      assert input_type =~ "heroImageUrl?: string;"
-      assert input_type =~ "summary?: string;"
-      assert input_type =~ "body?: string;"
+      assert input_type =~ "heroImageUrl?: string | undefined;"
+      assert input_type =~ "summary?: string | undefined;"
+      assert input_type =~ "body?: string | undefined;"
     end
   end
 end

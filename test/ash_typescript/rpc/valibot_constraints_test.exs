@@ -16,7 +16,7 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AshTypescript.Codegen.ValibotSchemaGenerator
+  alias AshTypescript.Codegen.{SchemaCore, ValibotSchemaGenerator}
   alias AshTypescript.Test.NestedArrayConstraints
   alias AshTypescript.Test.OrgTodo
   alias AshTypescript.Test.Todo
@@ -123,14 +123,17 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
     end
 
     test "applies nested array cardinality constraints at the correct level" do
-      action = AshTypescript.Test.SpecHelpers.spec_action(NestedArrayConstraints, :validate)
-
+      # NestedArrayConstraints is outside the app's manifest
       schema =
-        ValibotSchemaGenerator.generate_valibot_schema(
-          NestedArrayConstraints,
-          action,
-          "array_constraints"
-        )
+        AshTypescript.with_manifest(AshTypescript.Test.SchemaFixtures.Domain.manifest(), fn ->
+          action = AshTypescript.Test.SpecHelpers.spec_action(NestedArrayConstraints, :validate)
+
+          ValibotSchemaGenerator.generate_valibot_schema(
+            NestedArrayConstraints,
+            action,
+            "array_constraints"
+          )
+        end)
 
       assert schema =~
                "boundedMatrix: v.pipe(v.array(v.pipe(v.array(v.pipe(v.number(), v.integer())), v.minLength(2), v.maxLength(3))), v.minLength(1), v.maxLength(2))"
@@ -164,7 +167,7 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
       schema = ValibotSchemaGenerator.generate_valibot_schema(OrgTodo, action, "create_org_todo")
 
       # temperature has constraints [greater_than: -273.15, less_than: 1_000_000.0]
-      assert schema =~ "temperature: v.pipe(v.number(), v.gtValue(-273.15), v.ltValue(1000000.0))"
+      assert schema =~ "temperature: v.pipe(v.number(), v.gtValue(-273.15), v.ltValue(1.0e6))"
     end
 
     test "generates min and max constraints for percentage" do
@@ -172,6 +175,17 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
       schema = ValibotSchemaGenerator.generate_valibot_schema(OrgTodo, action, "create_org_todo")
 
       assert schema =~ "percentage: v.pipe(v.number(), v.minValue(0.0), v.maxValue(100.0))"
+    end
+
+    test "float bounds keep every digit, as zod's do" do
+      constraints = [greater_than: 1.0e-11, less_than: 1.0e21, min: 0.1, max: 123_456.789_012_345]
+
+      assert ValibotSchemaGenerator.format_float(constraints) ==
+               "v.pipe(v.number(), v.minValue(0.1), v.maxValue(123456.789012345), " <>
+                 "v.gtValue(1.0e-11), v.ltValue(1.0e21))"
+
+      assert AshTypescript.Codegen.ZodSchemaGenerator.format_float(constraints) ==
+               "z.number().min(0.1).max(123456.789012345).gt(1.0e-11).lt(1.0e21)"
     end
 
     test "float without constraints generates plain v.number()" do
@@ -384,7 +398,9 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
   describe "Regex constraint handling (safe conversion only)" do
     test "simple regex patterns are converted to JavaScript" do
       embedded_resource = AshTypescript.Test.TodoContent.LinkContent
-      schema = ValibotSchemaGenerator.generate_valibot_schema_for_resource(embedded_resource)
+
+      schema =
+        SchemaCore.generate_schemas_for_resources(ValibotSchemaGenerator, [embedded_resource])
 
       assert schema =~ "v.regex(/^https?:\\/\\//)"
     end
@@ -455,7 +471,9 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
 
     test "complex PCRE patterns are skipped to avoid incorrect validation" do
       embedded_resource = AshTypescript.Test.TodoContent.LinkContent
-      schema = ValibotSchemaGenerator.generate_valibot_schema_for_resource(embedded_resource)
+
+      schema =
+        SchemaCore.generate_schemas_for_resources(ValibotSchemaGenerator, [embedded_resource])
 
       assert schema =~ "v.regex("
     end
@@ -490,12 +508,26 @@ defmodule AshTypescript.Rpc.ValibotConstraintsTest do
     end
   end
 
-  describe "third-party type schemas" do
-    test "AshMoney.Types.Money maps to object matching the TS Money alias" do
-      # Must stay in sync with type_aliases.ex:
-      #   export type Money = { amount: string; currency: string };
-      assert ValibotSchemaGenerator.third_party_types()[AshMoney.Types.Money] ==
-               "v.object({ amount: v.string(), currency: v.string() })"
+  describe "the built-in Money entry" do
+    test "AshMoney.Types.Money references its named schema" do
+      action = AshTypescript.Test.SpecHelpers.spec_action(AshTypescript.Test.Task, :create)
+
+      schema =
+        ValibotSchemaGenerator.generate_valibot_schema(
+          AshTypescript.Test.Task,
+          action,
+          "create_task"
+        )
+
+      assert schema =~ "price: v.optional(v.nullable(MoneyValibotSchema)),"
+    end
+
+    test "the named Money schema is an object of its declared fields" do
+      section =
+        AshTypescript.Codegen.SchemaCore.generate_custom_type_schemas(ValibotSchemaGenerator)
+
+      assert section =~
+               "export const MoneyValibotSchema = v.object({ currency: v.string(), amount: v.string() });"
     end
   end
 

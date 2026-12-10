@@ -44,7 +44,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
 
       input_type = List.first(input_type_match)
 
-      assert input_type =~ "isArchived?: boolean;"
+      assert input_type =~ "isArchived?: boolean | undefined;"
       refute input_type =~ "archived?"
     end
 
@@ -69,7 +69,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       input_type = List.first(input_type_match)
 
       assert input_type =~ "isCompleted: boolean;"
-      refute input_type =~ "isCompleted?: boolean;"
+      refute input_type =~ "isCompleted?:"
       refute input_type =~ "completed?"
     end
 
@@ -77,7 +77,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       input_type_match = Regex.run(~r/export type UpdateTaskInput = \{[^}]+\}/s, generated)
       input_type = List.first(input_type_match)
 
-      assert input_type =~ "isArchived?: boolean;"
+      assert input_type =~ "isArchived?: boolean | undefined;"
       refute input_type =~ "archived?"
     end
   end
@@ -98,7 +98,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
     test "AshRpcError declares every key the runtime can emit", %{generated: generated} do
       assert generated =~ "export type AshRpcError"
 
-      # Each of these is produced by AshTypescript.Rpc.Errors / ErrorBuilder;
+      # Each of these is produced by AshRpc.Errors / ErrorBuilder;
       # an undeclared key is unreachable from a --strict client.
       for field <- ~w(type: message: shortMessage: vars: fields: path: details?: errorId?:) do
         assert generated =~ field
@@ -180,7 +180,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       update_input =
         Regex.run(~r/export type UpdateTaskInput = \{[^}]+\}/s, generated) |> List.first()
 
-      assert update_input =~ "isArchived?: boolean;"
+      assert update_input =~ "isArchived?: boolean | undefined;"
       refute update_input =~ "archived?"
 
       mark_input =
@@ -209,7 +209,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       update_input_type =
         Regex.run(~r/export type UpdateTaskInput = \{[^}]+\}/s, generated) |> List.first()
 
-      assert update_input_type =~ "isArchived?: boolean;"
+      assert update_input_type =~ "isArchived?: boolean | undefined;"
       refute update_input_type =~ "archived?"
     end
 
@@ -236,7 +236,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       input_type =
         Regex.run(~r/export type UpdateTaskInput = \{[^}]+\}/s, generated) |> List.first()
 
-      assert input_type =~ "isArchived?: boolean;"
+      assert input_type =~ "isArchived?: boolean | undefined;"
       refute input_type =~ "archived?"
     end
   end
@@ -251,8 +251,8 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       update_input_type =
         Regex.run(~r/export type UpdateTaskInput = \{[^}]+\}/s, generated) |> List.first()
 
-      assert update_input_type =~ "title?: string;"
-      assert update_input_type =~ "isArchived?: boolean;"
+      assert update_input_type =~ "title?: string | undefined;"
+      assert update_input_type =~ "isArchived?: boolean | undefined;"
       refute update_input_type =~ "archived?"
     end
   end
@@ -269,7 +269,7 @@ defmodule AshTypescript.RpcFunctionGenerationMappedFieldsTest do
       assert input_schema =~ "createdBy: string;"
       refute input_schema =~ "created_by?:"
 
-      assert input_schema =~ "isPublic?: boolean;"
+      assert input_schema =~ "isPublic?: boolean | undefined;"
       refute input_schema =~ "is_public?:"
     end
   end

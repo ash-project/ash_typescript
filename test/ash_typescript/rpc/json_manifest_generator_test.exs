@@ -2,6 +2,47 @@
 #
 # SPDX-License-Identifier: MIT
 
+defmodule AshTypescript.Rpc.JsonManifestGeneratorTest.Paged do
+  @moduledoc false
+  # Its type name isn't its module's last segment.
+  use Ash.Resource,
+    domain: nil,
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [AshTypescript.Resource]
+
+  typescript do
+    type_name "JsonPagedThing"
+  end
+
+  attributes do
+    uuid_primary_key :id
+  end
+
+  actions do
+    defaults [:read]
+
+    read :list_required do
+      pagination offset?: true, required?: true, default_limit: 10
+    end
+  end
+end
+
+defmodule AshTypescript.Rpc.JsonManifestGeneratorTest.PagedDomain do
+  @moduledoc false
+  use Ash.Domain, otp_app: :ash_typescript, extensions: [AshTypescript.Rpc]
+
+  typescript_rpc do
+    resource AshTypescript.Rpc.JsonManifestGeneratorTest.Paged do
+      rpc_action :list_paged_things, :list_required
+      rpc_action :get_paged_thing, :list_required, get?: true
+    end
+  end
+
+  resources do
+    resource AshTypescript.Rpc.JsonManifestGeneratorTest.Paged
+  end
+end
+
 defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
   @moduledoc """
   Tests for the JSON manifest generator.
@@ -12,6 +53,7 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
   use ExUnit.Case, async: false
 
   alias AshTypescript.Rpc.Codegen.JsonManifestGenerator
+  alias AshTypescript.Test.CodegenTestHelper
 
   @moduletag :ash_typescript
 
@@ -25,7 +67,8 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
   end
 
   setup_all do
-    json = JsonManifestGenerator.generate_json_manifest(:ash_typescript)
+    {:ok, files} = CodegenTestHelper.generate_files()
+    json = JsonManifestGenerator.generate_json_manifest(:ash_typescript, Map.keys(files))
     manifest = Jason.decode!(json)
     {:ok, manifest: manifest, json: json}
   end
@@ -46,8 +89,8 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
       assert Map.has_key?(manifest, "typedControllerRoutes")
     end
 
-    test "version is 1.1", %{manifest: manifest} do
-      assert manifest["version"] == "1.1"
+    test "version is 1.2", %{manifest: manifest} do
+      assert manifest["version"] == "1.2"
     end
 
     test "generatedAt is an ISO date", %{manifest: manifest} do
@@ -602,6 +645,19 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
       refute Map.has_key?(rels, "user")
       refute Map.has_key?(rels, "notExposedItems")
     end
+
+    test "relationship keys follow the with_manifest/2 manifest" do
+      snake =
+        AshTypescript.Manifest.redecorate(AshTypescript.manifest(), output_formatter: :snake_case)
+
+      rels =
+        AshTypescript.with_manifest(snake, &generate_manifest/0)["resources"]["Todo"][
+          "relationships"
+        ]
+
+      assert Map.has_key?(rels, "unfilterable_comments")
+      refute Map.has_key?(rels, "unfilterableComments")
+    end
   end
 
   describe "typed controller routes - :paths_only mode" do
@@ -626,9 +682,40 @@ defmodule AshTypescript.Rpc.JsonManifestGeneratorTest do
     end
   end
 
-  defp generate_manifest do
-    :ash_typescript
-    |> JsonManifestGenerator.generate_json_manifest()
-    |> Jason.decode!()
+  describe "actions of a resource whose type name isn't its module's last segment" do
+    setup do
+      manifest =
+        AshTypescript.Test.InlineManifest.build!(
+          domains: [AshTypescript.Rpc.JsonManifestGeneratorTest.PagedDomain]
+        )
+
+      json = CodegenTestHelper.json_manifest(:json_manifest_paged_app, manifest: manifest)
+      %{actions: Map.new(json["actions"], &{&1["functionName"], &1}), json: json}
+    end
+
+    test "name it by its type name, the key of resources", %{actions: actions, json: json} do
+      assert actions["listPagedThings"]["resource"] == "JsonPagedThing"
+      assert Map.has_key?(json["resources"], "JsonPagedThing")
+    end
+
+    test "a get action over a read with required pagination doesn't require it", %{
+      actions: actions
+    } do
+      assert actions["getPagedThing"]["pagination"]["supported"] == false
+      assert actions["getPagedThing"]["pagination"]["required"] == false
+      assert actions["listPagedThings"]["pagination"]["required"] == true
+    end
   end
+
+  test "every action's resource is a key of resources", %{manifest: manifest} do
+    keys = Map.keys(manifest["resources"])
+
+    assert for(
+             action <- manifest["actions"],
+             action["resource"] not in keys,
+             do: action["resource"]
+           ) == []
+  end
+
+  defp generate_manifest, do: CodegenTestHelper.json_manifest()
 end

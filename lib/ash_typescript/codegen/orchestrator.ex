@@ -8,46 +8,88 @@ defmodule AshTypescript.Codegen.Orchestrator do
 
   Each piece of generated code lives in exactly one file:
   - `ash_types.ts` — type aliases, resource schemas, filter types, utility types, custom imports,
-                      channel payload type aliases and events maps
+    channel payload type aliases and events maps. Without RPC output
+    (no `output_file`), only what the routes and channels files reference
+    (`SharedTypesGenerator.generate_standalone/1`), and no file when
+    that is nothing: those files then neither import nor re-export it
   - `ash_zod.ts` — ALL Zod schemas: resource-level + per-action RPC + per-route controller
   - `ash_valibot.ts` — ALL Valibot schemas: resource-level + per-action RPC + per-route controller
   - `ash_rpc.ts` — imports types from ash_types.ts (no Zod), hook types, helper functions,
-                    per-action input types, per-action result types, per-action RPC functions
-  - `routes.ts` — imports types from ash_types.ts (no Zod), static code, per-route path
-                   helpers, per-route input types, per-route action functions
+    per-action input types, per-action result types, per-action RPC functions
+  - `ash_routes.ts` — imports types from ash_types.ts (no Zod) and the custom imports, static
+    code, per-route path helpers, per-route input and result types, per-route action functions
   - `ash_typed_channels.ts` — imports types from ash_types.ts, channel subscription helper functions
-  - `namespace/*.ts` — re-exports: functions + types from ash_rpc.ts, Zod schemas from ash_zod.ts
+  - `<namespace>.ts` (in `namespace_output_dir`, default the RPC file's directory) — re-exports:
+    functions + types from ash_rpc.ts, Zod schemas from ash_zod.ts, Valibot schemas from
+    ash_valibot.ts. With `enable_controller_namespace_files`, `<namespace>.ts` route
+    re-exports from the routes file (in `controller_namespace_output_dir`, default the
+    routes file's directory)
 
-  Returns a map of `%{file_path => content}` for all generated files.
+  `generate/2` returns these files as a map of `%{file_path => content}`.
+  `mix ash_typescript.codegen` adds the Markdown and JSON manifests, keeps the
+  custom content below the marker line of existing namespace files, and writes
+  or checks the files.
   """
 
   alias AshTypescript.Codegen.{
+    CustomTypeAliases,
+    Helpers,
     ImportResolver,
+    ScalarAliases,
     SchemaCore,
     SharedSchemaGenerator,
     SharedTypesGenerator,
+    TypeAliases,
     TypeDiscovery,
     ValibotSchemaGenerator,
     ZodSchemaGenerator
   }
 
+  alias AshTypescript.CustomTypes
+  alias AshTypescript.Manifest.TypedRoutes
   alias AshTypescript.Rpc.Codegen, as: RpcCodegen
   alias AshTypescript.Rpc.Codegen.RpcConfigCollector
   alias AshTypescript.TypedChannel.Codegen, as: ChannelCodegen
   alias AshTypescript.TypedController.Codegen, as: ControllerCodegen
 
   @doc """
-  Generates all TypeScript files for the application.
+  Generates the TypeScript files for the configured manifest (its domains,
+  resources and actions), without writing them. `otp_app` only names the app
+  whose modules are scanned for unlisted typed controllers and channels.
 
-  ## Parameters
+  Which files are generated, and where, comes from the `:ash_typescript`
+  config (`output_file`, `types_output_file`, `routes_output_file`, …), as for
+  `mix ash_typescript.codegen`.
 
-    * `otp_app` - The OTP application name
-    * `opts` - Options keyword list including hook configuration and endpoints
+  ## Options
+
+  Each option overrides its config key of the same name. An option that is
+  unset or `nil` falls back to that config key, and the endpoints then to
+  `"/rpc/run"` and `"/rpc/validate"`.
+
+    * `:run_endpoint`, `:validate_endpoint` - The RPC endpoints the generated
+      client calls: a path string, or `{:runtime_expr, "expression"}`.
+    * `:rpc_action_before_request_hook`, `:rpc_action_after_request_hook`,
+      `:rpc_validation_before_request_hook`, `:rpc_validation_after_request_hook`,
+      `:rpc_action_hook_context_type`, `:rpc_validation_hook_context_type` - The
+      HTTP lifecycle hooks and their context types.
+    * `:rpc_action_before_channel_push_hook`,
+      `:rpc_action_after_channel_response_hook`,
+      `:rpc_validation_before_channel_push_hook`,
+      `:rpc_validation_after_channel_response_hook`,
+      `:rpc_action_channel_hook_context_type`,
+      `:rpc_validation_channel_hook_context_type` - The channel lifecycle hooks
+      and their context types.
 
   ## Returns
 
-    * `{:ok, %{path => content}}` - Map of file paths to generated content
-    * `{:error, message}` - Error message if generation fails
+    * `{:ok, %{path => content}}` - The generated files. The Markdown and JSON
+      manifests (`manifest_file`, `json_manifest_file`) are not among them, and
+      a namespace file's content is only the generated part: the custom
+      content `mix ash_typescript.codegen` keeps below the marker line of an
+      existing namespace file is added by the task.
+    * `{:error, message}` - Generation failed (a failed verifier, an invalid
+      generated name, colliding type names, …).
   """
   def generate(otp_app, opts \\ []) do
     rpc_output_file = Application.get_env(:ash_typescript, :output_file)
@@ -59,35 +101,101 @@ defmodule AshTypescript.Codegen.Orchestrator do
     zod_enabled? = AshTypescript.Rpc.generate_zod_schemas?()
     valibot_enabled? = AshTypescript.Rpc.generate_valibot_schemas?()
 
-    rpc_resources = TypeDiscovery.get_rpc_resources(otp_app)
-    channel_entries = collect_typed_channel_entries()
+    # The manifest is the only source of domains; `otp_app` only names the
+    # app whose modules the unlisted-typed-module warning scans.
+    domains = AshTypescript.Manifest.Custom.domains()
+    rpc_resources = TypeDiscovery.get_rpc_resources(domains)
+    channel_entries = channel_entries()
 
     # Spark only reports per-module verifier failures as compile warnings, so
     # re-run them here to fail codegen. Typed controllers and channels are
-    # checked whether or not RPC output is configured.
-    rpc_modules = if rpc_output_file, do: rpc_resources ++ Ash.Info.domains(otp_app), else: []
+    # checked whether or not RPC output is configured. Every listed channel
+    # is checked, also one none of whose events exist (it stores no
+    # publication, so it isn't among `channel_entries`).
+    rpc_modules = if rpc_output_file, do: rpc_resources ++ domains, else: []
+
+    # The typed controller route set comes from the manifest
+    routes_config = ControllerCodegen.RouteConfigCollector.manifest_routes_config()
+    typed_controller_modules = Enum.map(routes_config, &elem(&1, 0))
 
     verifier_modules =
-      rpc_modules ++ AshTypescript.typed_controllers() ++ AshTypescript.typed_channels()
+      rpc_modules ++ typed_controller_modules ++ AshTypescript.Manifest.Custom.typed_channels()
 
     with :ok <- AshTypescript.VerifierChecker.check_all_verifiers(verifier_modules),
-         :ok <- run_manifest_verifiers(rpc_output_file) do
+         :ok <- run_manifest_verifiers() do
       :ok
     else
       {:error, error_message} -> throw({:error, error_message})
     end
 
-    embedded_resources = TypeDiscovery.find_embedded_resources(otp_app)
-    struct_argument_resources = TypeDiscovery.find_struct_argument_resources(otp_app)
-    controller_resources = collect_typed_controller_resources()
+    # Before any alias or schema is rendered: expanding a recursive declared
+    # type doesn't terminate.
+    CustomTypeAliases.check_recursive_types!()
+
+    struct_argument_resources =
+      TypeDiscovery.find_struct_argument_resources(AshTypescript.manifest())
+
+    route_types = TypedRoutes.types(AshTypescript.Manifest.Custom.routes(), [])
+    channel_payload_types = ChannelCodegen.payload_return_types(channel_entries)
+
+    # The aliases the types file emits: over the RPC roots with RPC output,
+    # else over the standalone file's roots (what the routes and channels
+    # files reach, `SharedTypesGenerator.generate_standalone/1`).
+    {alias_roots, alias_definitions} =
+      if rpc_output_file do
+        roots =
+          TypeAliases.roots(rpc_resources, AshTypescript.resource_lookup(), channel_payload_types,
+            route_types: route_types,
+            struct_argument_resources: struct_argument_resources
+          )
+
+        {roots, CustomTypeAliases.definitions()}
+      else
+        roots = route_types ++ channel_payload_types
+        definitions = CustomTypeAliases.reachable(roots)
+        {Enum.uniq(roots ++ definitions), definitions}
+      end
+
+    alias_owners = alias_owners(ScalarAliases.aliases(alias_roots), alias_definitions)
+
+    # `{name, module}` for every schema alias (`MoneyTypedMapSchema`); they are
+    # emitted with RPC output only. A list, so a name two types share keeps
+    # both owners.
+    schema_aliases =
+      for definition <- alias_definitions,
+          rpc_output_file,
+          name = CustomTypeAliases.schema_name(definition),
+          do: {name, definition.module}
+
+    validate_alias_import_names!(alias_owners, schema_aliases)
+
+    schema_formatters =
+      for {formatter, true} <- [
+            {ZodSchemaGenerator, zod_enabled?},
+            {ValibotSchemaGenerator, valibot_enabled?}
+          ],
+          do: formatter
+
+    Enum.each(schema_formatters, &validate_schema_import_names!/1)
+
+    Enum.each(
+      schema_formatters,
+      &validate_schema_alias_names!(&1, schema_aliases, types_output_file)
+    )
+
+    name_hints = custom_type_name_hints(alias_owners, schema_aliases, schema_formatters)
+
+    emit_unlisted_typed_modules_warning(otp_app)
+
+    embedded_resources = TypeDiscovery.find_embedded_resources(domains)
 
     all_resources =
-      (rpc_resources ++ embedded_resources ++ struct_argument_resources ++ controller_resources)
+      (rpc_resources ++ embedded_resources ++ struct_argument_resources)
       |> Enum.uniq()
       |> Enum.sort_by(&inspect/1)
 
     schema_resources =
-      (embedded_resources ++ struct_argument_resources ++ controller_resources)
+      (embedded_resources ++ struct_argument_resources)
       |> Enum.uniq()
       |> Enum.sort_by(&inspect/1)
 
@@ -103,7 +211,8 @@ defmodule AshTypescript.Codegen.Orchestrator do
             rpc_resources: rpc_resources,
             struct_argument_resources: struct_argument_resources,
             types_output_file: types_output_file,
-            extra_alias_types: ChannelCodegen.payload_return_types(channel_entries)
+            extra_alias_types: channel_payload_types,
+            route_types: route_types
           )
 
         channel_types = generate_channel_types_content(channel_entries)
@@ -115,20 +224,35 @@ defmodule AshTypescript.Codegen.Orchestrator do
             types_content <> "\n" <> channel_types
           end
 
-        type_names = extract_exported_type_names(full_types_content)
+        type_names =
+          extract_exported_type_names(full_types_content, types_output_file, name_hints)
+
         {Map.put(files, types_output_file, full_types_content), type_names}
       else
-        {files, []}
+        types_content =
+          SharedTypesGenerator.generate_standalone(
+            route_types: route_types,
+            extra_alias_types: channel_payload_types,
+            channel_types: generate_channel_types_content(channel_entries),
+            types_output_file: types_output_file
+          )
+
+        if types_content == "" do
+          {files, []}
+        else
+          type_names = extract_exported_type_names(types_content, types_output_file, name_hints)
+          {Map.put(files, types_output_file, types_content), type_names}
+        end
       end
+
+    # Without a types file, the routes and channels files neither import nor
+    # re-export one.
+    shared_types_file = if Map.has_key?(files, types_output_file), do: types_output_file
 
     files =
       if zod_enabled? do
         controller_zod_schemas =
-          if routes_output_file do
-            ControllerCodegen.collect_route_zod_schemas(router: AshTypescript.router())
-          else
-            []
-          end
+          ControllerCodegen.collect_route_zod_schemas(router: AshTypescript.router())
 
         generate_schema_file(
           files,
@@ -147,11 +271,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
     files =
       if valibot_enabled? do
         controller_valibot_schemas =
-          if routes_output_file do
-            ControllerCodegen.collect_route_valibot_schemas(router: AshTypescript.router())
-          else
-            []
-          end
+          ControllerCodegen.collect_route_valibot_schemas(router: AshTypescript.router())
 
         generate_schema_file(
           files,
@@ -188,27 +308,17 @@ defmodule AshTypescript.Codegen.Orchestrator do
         files
       end
 
+    routes_content =
+      ControllerCodegen.generate_controller_content(
+        router: AshTypescript.router(),
+        import_paths: %{types: types_import_path(routes_output_file, shared_types_file)},
+        shared_type_names: shared_type_names
+      )
+
     files =
-      if routes_output_file do
-        router = AshTypescript.router()
-
-        types_import_path =
-          ImportResolver.resolve_import_path(routes_output_file, types_output_file)
-
-        import_paths = %{types: types_import_path}
-
-        routes_content =
-          ControllerCodegen.generate_controller_content(
-            router: router,
-            import_paths: import_paths,
-            shared_type_names: shared_type_names
-          )
-
-        if routes_content != "" do
-          Map.put(files, routes_output_file, routes_content)
-        else
-          files
-        end
+      if routes_content != "" do
+        emit_route_warnings(routes_config)
+        Map.put(files, routes_output_file, routes_content)
       else
         files
       end
@@ -223,10 +333,9 @@ defmodule AshTypescript.Codegen.Orchestrator do
           if body == "" do
             files
           else
-            types_import_path =
-              ImportResolver.resolve_import_path(typed_channels_output_file, types_output_file)
-
-            import_paths = %{types: types_import_path}
+            import_paths = %{
+              types: types_import_path(typed_channels_output_file, shared_types_file)
+            }
 
             imports =
               ImportResolver.build_shared_type_imports(import_paths, shared_type_names, body)
@@ -244,6 +353,20 @@ defmodule AshTypescript.Codegen.Orchestrator do
       else
         files
       end
+
+    validate_generated_names!(
+      files,
+      [
+        types_output_file,
+        zod_output_file,
+        valibot_output_file,
+        rpc_output_file,
+        routes_output_file,
+        typed_channels_output_file
+      ],
+      types_output_file,
+      name_hints
+    )
 
     files =
       if rpc_output_file && AshTypescript.Rpc.enable_namespace_files?() do
@@ -264,7 +387,7 @@ defmodule AshTypescript.Codegen.Orchestrator do
       end
 
     files =
-      if routes_output_file && AshTypescript.enable_controller_namespace_files?() do
+      if AshTypescript.enable_controller_namespace_files?() do
         grouped = ControllerCodegen.get_routes_by_namespace(router: AshTypescript.router())
 
         output_dir =
@@ -289,6 +412,11 @@ defmodule AshTypescript.Codegen.Orchestrator do
     {:error, error_message} -> {:error, error_message}
   end
 
+  defp types_import_path(_output_file, nil), do: nil
+
+  defp types_import_path(output_file, types_output_file),
+    do: ImportResolver.resolve_import_path(output_file, types_output_file)
+
   defp generate_namespace_files(files, grouped, output_dir, content_fn) do
     namespace_files =
       grouped
@@ -312,33 +440,55 @@ defmodule AshTypescript.Codegen.Orchestrator do
          rpc_output_file,
          controller_schemas
        ) do
-    rpc_schemas =
+    # Without RPC output nothing references a resource schema (route
+    # arguments are plain data), so the file holds none.
+    {rpc_schemas, schema_resources} =
       if rpc_output_file do
-        RpcCodegen.generate_rpc_schemas(formatter, resources_and_actions)
+        {RpcCodegen.generate_rpc_schemas(formatter, resources_and_actions), schema_resources}
       else
-        []
+        {[], []}
       end
 
     additional_schemas = rpc_schemas ++ controller_schemas
 
+    custom_type_schemas =
+      SchemaCore.generate_custom_type_schemas(formatter, resources?: rpc_output_file != nil)
+
     resource_schemas_str =
       SchemaCore.generate_schemas_for_resources(formatter, schema_resources)
 
-    all_schema_strings = [resource_schemas_str | additional_schemas]
-    validate_unique_schema_names!(formatter, all_schema_strings)
+    all_schema_strings = [custom_type_schemas, resource_schemas_str | additional_schemas]
+
+    validate_unique_schema_names!(
+      formatter,
+      all_schema_strings,
+      SchemaCore.custom_type_schema_names(formatter)
+    )
 
     content =
       SharedSchemaGenerator.generate(formatter,
+        custom_type_schemas: custom_type_schemas,
         resource_schemas: resource_schemas_str,
         types_output_file: types_output_file,
         schema_output_file: output_file,
-        additional_schemas: additional_schemas
+        additional_schemas: additional_schemas,
+        type_imports: lazy_schema_type_imports(formatter, schema_resources)
       )
 
     Map.put(files, output_file, content)
   end
 
-  defp validate_unique_schema_names!(formatter, schema_strings) do
+  # The input types the lazy schemas of recursive resources are cast to.
+  defp lazy_schema_type_imports(formatter, schema_resources) do
+    formatter
+    |> SchemaCore.recursive_resources(schema_resources)
+    |> Enum.map(&Helpers.resource_input_type_name/1)
+    |> Enum.sort()
+  end
+
+  # `custom_type_names` maps the named custom-type schemas to their modules,
+  # so a duplicate among them says how to rename the type's alias.
+  defp validate_unique_schema_names!(formatter, schema_strings, custom_type_names) do
     all_names =
       schema_strings
       |> Enum.flat_map(fn schema ->
@@ -357,34 +507,322 @@ defmodule AshTypescript.Codegen.Orchestrator do
       library_name = formatter.library_name()
       names_list = Enum.map_join(duplicates, "\n  - ", & &1)
 
+      {custom_type_duplicates, other_duplicates} =
+        Enum.split_with(duplicates, &Map.has_key?(custom_type_names, &1))
+
+      custom_type_hints =
+        Enum.map(custom_type_duplicates, fn name ->
+          "`#{name}` is the generated schema of the type " <>
+            "#{inspect(Map.fetch!(custom_type_names, name))}, named after its alias: " <>
+            "rename the alias #{CustomTypes.rename_hint(:map)}.\n"
+        end)
+
+      route_hint =
+        if other_duplicates != [],
+          do: [
+            "This usually happens when an RPC action and a typed controller route share the same name.\n",
+            "To fix this, add a custom schema name to the typed controller route definition.\n"
+          ],
+          else: []
+
       throw(
         {:error,
          """
          Duplicate #{library_name} schema names detected:
            - #{names_list}
 
-         This usually happens when an RPC action and a typed controller route share the same name.
-         To fix this, add a custom schema name to the typed controller route definition.
+         #{Enum.join(custom_type_hints ++ route_hint)}\
          """}
       )
     end
   end
 
-  defp extract_exported_type_names(typescript_content) do
+  # The names the shared types file exports, after checking that none is
+  # exported twice (a type's alias equal to a channel payload type, or
+  # anything else `VerifyCustomTypeNames` can't see).
+  defp extract_exported_type_names(typescript_content, types_output_file, name_hints) do
+    duplicates =
+      ~r/^export type (\w+)/m
+      |> Regex.scan(typescript_content)
+      |> Enum.map(fn [_, name] -> name end)
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_name, count} -> count > 1 end)
+      |> Enum.map(fn {name, _count} -> name end)
+      |> Enum.sort()
+
+    if duplicates != [] do
+      throw(
+        {:error,
+         """
+         Duplicate exported type names in #{types_output_file}:
+           - #{Enum.join(duplicates, "\n  - ")}
+
+         #{hints_for(duplicates, name_hints)}\
+         Each type must be exported once: rename one of the declarations.
+         """}
+      )
+    end
+
     Regex.scan(~r/export type (\w+)/, typescript_content)
     |> Enum.map(fn [_, name] -> name end)
     |> Enum.uniq()
     |> Enum.sort()
   end
 
-  defp collect_typed_channel_entries do
-    AshTypescript.typed_channels()
+  # Each generated file binds every name once. It declares each name once
+  # (a backstop for clashes no specific check names). A name it imports from the
+  # shared types file (it imports the shared types it mentions by name) must
+  # not be one it declares itself (`ListTodosInput` in the RPC file, TS2440),
+  # and neither may be a name it imports from elsewhere (`Channel` from
+  # phoenix, `z` from zod, `v` from valibot, an `import * as` hooks module).
+  defp validate_generated_names!(files, paths, types_output_file, name_hints) do
+    for path <- Enum.uniq(paths), content = path && Map.get(files, path) do
+      types_import_path =
+        if path != types_output_file,
+          do: ImportResolver.resolve_import_path(path, types_output_file)
+
+      validate_file_names!(path, content, types_import_path, name_hints)
+    end
+
+    :ok
+  end
+
+  defp validate_file_names!(file, content, types_import_path, name_hints) do
+    {from_types, foreign} =
+      content
+      |> imported_names()
+      |> Enum.split_with(fn {_name, from} -> from == types_import_path end)
+
+    imported = MapSet.new(from_types, &elem(&1, 0))
+
+    declarations =
+      ~r/^export (?:type|interface|const|function|async function) (\w+)/m
+      |> Regex.scan(content)
+      |> Enum.map(fn [_, name] -> name end)
+
+    declared = MapSet.new(declarations)
+
+    declared_twice =
+      declarations
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_name, count} -> count > 1 end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+
+    if declared_twice != [] do
+      throw(
+        {:error,
+         """
+         #{file} declares these names more than once:
+           - #{Enum.join(declared_twice, "\n  - ")}
+
+         #{hints_for(declared_twice, name_hints)}\
+         A file can declare each name once: rename what generates the repeated name.
+         """}
+      )
+    end
+
+    redeclared = imported |> MapSet.intersection(declared) |> Enum.sort()
+
+    if redeclared != [] do
+      throw(
+        {:error,
+         """
+         #{file} imports types from #{AshTypescript.types_output_file()} that it also declares:
+           - #{Enum.join(redeclared, "\n  - ")}
+
+         #{hints_for(redeclared, name_hints)}\
+         """}
+      )
+    end
+
+    clashes =
+      foreign
+      |> Enum.filter(fn {name, _from} ->
+        MapSet.member?(imported, name) or MapSet.member?(declared, name)
+      end)
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    if clashes != [] do
+      names = Enum.map(clashes, &elem(&1, 0))
+
+      throw(
+        {:error,
+         """
+         #{file} imports names that it also imports from #{AshTypescript.types_output_file()} \
+         or declares:
+           - #{Enum.map_join(clashes, "\n  - ", fn {name, from} -> ~s(#{name} (imported from "#{from}"\)) end)}
+
+         #{hints_for(names, name_hints)}\
+         A file can bind each name once: rename what generates the clashing name.
+         """}
+      )
+    end
+  end
+
+  # `{local_name, from}` for every name a file's import lines bind
+  # (`import { a, b as c }`, `import type { … }`, `import * as X`,
+  # `import X`).
+  defp imported_names(content) do
+    named =
+      for [_, specs, from] <-
+            Regex.scan(~r/^import (?:type )?\{([^}]*)\} from "([^"]+)";/m, content),
+          spec <- String.split(specs, ",", trim: true),
+          spec = String.trim(spec),
+          spec != "",
+          do: {spec |> String.split(~r/\s+as\s+/) |> List.last() |> local_name(), from}
+
+    bound =
+      for [_, name, from] <-
+            Regex.scan(~r/^import (?:type )?(?:\* as )?(\w+) from "([^"]+)";/m, content),
+          do: {name, from}
+
+    named ++ bound
+  end
+
+  defp local_name(name), do: String.trim(name)
+
+  # An alias equal to an `import_name` clashes with the `import * as` of the
+  # files that config imports into.
+  defp validate_alias_import_names!(alias_owners, schema_aliases) do
+    errors =
+      for key <- [:import_into_generated, :typed_controller_import_into_generated],
+          name <- import_names(Application.get_env(:ash_typescript, key, [])),
+          error <- alias_import_name_errors(name, key, alias_owners, schema_aliases),
+          do: error
+
+    throw_errors!(errors)
+  end
+
+  defp alias_import_name_errors(name, key, alias_owners, schema_aliases) do
+    alias_errors =
+      for {^name, module, kind} <- alias_owners do
+        "The TypeScript alias `#{name}` of the type #{inspect(module)} is an " <>
+          "`import_name` in the `#{inspect(key)}` config: rename it " <>
+          "#{CustomTypes.rename_hint(kind)}, or change the `import_name`."
+      end
+
+    schema_errors =
+      for {^name, module} <- schema_aliases do
+        "The TypeScript schema alias `#{name}` of the type #{inspect(module)} is an " <>
+          "`import_name` in the `#{inspect(key)}` config: rename its alias " <>
+          "#{CustomTypes.rename_hint(:map)}, or change the `import_name`."
+      end
+
+    alias_errors ++ schema_errors
+  end
+
+  # A named zod/valibot schema (alias plus `*_schema_suffix`) equal to a schema
+  # alias (alias plus `TypedMapSchema`, in the types file): the const and the
+  # type would share a name. Its own (the suffix `"TypedMapSchema"`), or another
+  # type's (the suffix `"Schema"` with the aliases `GeoPoint` and
+  # `GeoPointTypedMap`).
+  # The key comes from the schema formatter's library name, not request input.
+  # sobelow_skip ["DOS.BinToAtom"]
+  defp validate_schema_alias_names!(formatter, schema_aliases, types_output_file) do
+    key = :"#{formatter.library()}_schema_suffix"
+
+    errors =
+      for {name, module} <- SchemaCore.custom_type_schema_names(formatter),
+          {^name, alias_module} <- schema_aliases do
+        owner =
+          if alias_module == module,
+            do: "its TypeScript schema alias",
+            else: "the TypeScript schema alias of the type #{inspect(alias_module)}"
+
+        "The #{formatter.library_name()} schema `#{name}` of the type #{inspect(module)} " <>
+          "has the name of #{owner} in #{types_output_file}: change the `#{inspect(key)}` " <>
+          "config, or rename the alias #{CustomTypes.rename_hint(:map)}."
+      end
+
+    throw_errors!(errors)
+  end
+
+  # The key comes from the schema formatter's library name, not request input.
+  # sobelow_skip ["DOS.BinToAtom"]
+  defp validate_schema_import_names!(formatter) do
+    schema_modules = SchemaCore.custom_type_schema_names(formatter)
+    key = :"#{formatter.library()}_import_into_generated"
+
+    errors =
+      for name <- import_names(formatter.custom_imports()),
+          module = Map.get(schema_modules, name) do
+        "The #{formatter.library_name()} schema `#{name}` of the type " <>
+          "#{inspect(module)} is an `import_name` in the `#{inspect(key)}` config: rename " <>
+          "its alias #{CustomTypes.rename_hint(:map)}, or change the `import_name`."
+      end
+
+    throw_errors!(errors)
+  end
+
+  defp import_names(imports), do: Enum.map(imports, &(&1[:import_name] || &1["import_name"]))
+
+  defp throw_errors!([]), do: :ok
+  defp throw_errors!(errors), do: throw({:error, Enum.join(errors, "\n")})
+
+  # `{alias name, aliased type, kind}` for every alias: the map-like aliases
+  # of `definitions` (plain and input, `:map`) and the `scalar_aliases`
+  # (`:scalar`, `ScalarAliases.aliases/1`). The kind picks the rename hint.
+  defp alias_owners(scalar_aliases, definitions) do
+    map_like =
+      for definition <- definitions,
+          name <- [
+            CustomTypeAliases.plain_name(definition),
+            CustomTypeAliases.input_name(definition)
+          ],
+          name,
+          do: {name, definition.module, :map}
+
+    scalars = for {name, _body, module} <- scalar_aliases, do: {name, module, :scalar}
+
+    Enum.uniq(map_like ++ scalars)
+  end
+
+  # Generated name => the hints naming the type it belongs to and how
+  # to rename its alias: aliases, and the named schemas (named after the
+  # alias) of the enabled schema libraries.
+  defp custom_type_name_hints(alias_owners, schema_aliases, schema_formatters) do
+    alias_hints =
+      for {name, module, kind} <- alias_owners do
+        {name,
+         "`#{name}` is the TypeScript alias of the type #{inspect(module)}: " <>
+           "rename it #{CustomTypes.rename_hint(kind)}.\n"}
+      end
+
+    schema_alias_hints =
+      for {name, module} <- schema_aliases do
+        {name,
+         "`#{name}` is the TypeScript schema alias of the type #{inspect(module)}: " <>
+           "rename its alias #{CustomTypes.rename_hint(:map)}.\n"}
+      end
+
+    schema_hints =
+      for formatter <- schema_formatters,
+          {name, module} <- SchemaCore.custom_type_schema_names(formatter) do
+        {name,
+         "`#{name}` is the #{formatter.library_name()} schema of the type " <>
+           "#{inspect(module)}, named after its alias: rename the alias " <>
+           "#{CustomTypes.rename_hint(:map)}.\n"}
+      end
+
+    Enum.group_by(alias_hints ++ schema_alias_hints ++ schema_hints, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp hints_for(names, name_hints),
+    do: Enum.map_join(names, &Enum.join(Map.get(name_hints, &1, [])))
+
+  @doc false
+  # Typed channels with at least one stored publication, with their DSL topic.
+  # The set comes from the manifest (`nil` source honours `with_manifest/2`).
+  def channel_entries do
+    AshTypescript.Manifest.Custom.publications()
+    |> Enum.map(& &1.channel_module)
+    |> Enum.uniq()
     |> Enum.map(fn mod ->
-      Code.ensure_loaded(mod)
-      topic = AshTypescript.TypedChannel.Info.typed_channel_topic!(mod)
-      {mod, topic}
+      Code.ensure_loaded!(mod)
+      {mod, AshTypescript.TypedChannel.Info.typed_channel_topic!(mod)}
     end)
-    |> Enum.uniq_by(fn {mod, _topic} -> mod end)
     |> Enum.sort_by(fn {mod, _topic} -> inspect(mod) end)
   end
 
@@ -396,15 +834,29 @@ defmodule AshTypescript.Codegen.Orchestrator do
     end
   end
 
-  defp collect_typed_controller_resources do
-    router = AshTypescript.router()
-    routes_config = ControllerCodegen.RouteConfigCollector.get_typed_controllers()
+  # Codegen takes typed controllers and channels only from the manifest, so a
+  # typed module left out of the manifest options would be skipped silently.
+  # Uses `IO.puts(:stderr, ...)` like the RPC warnings (see `VerifyRpcWarnings`):
+  # the warning is informational and must not register as a compiler
+  # diagnostic or carry a stacktrace.
+  defp emit_unlisted_typed_modules_warning(otp_app) do
+    case TypeDiscovery.build_unlisted_typed_modules_warning(otp_app) do
+      nil -> :ok
+      message -> IO.puts(:stderr, message)
+    end
+  end
 
-    if routes_config == [] do
-      []
-    else
-      route_infos = ControllerCodegen.resolve_route_infos(router, routes_config)
-      ControllerCodegen.collect_referenced_resources(route_infos)
+  # Where the router and the typed controller DSL disagree, the generated code
+  # follows the router; say so (stderr, as above).
+  defp emit_route_warnings(routes_config) do
+    router = AshTypescript.router()
+
+    router
+    |> ControllerCodegen.resolve_route_infos(routes_config)
+    |> ControllerCodegen.route_warnings(router)
+    |> case do
+      nil -> :ok
+      message -> IO.puts(:stderr, message)
     end
   end
 
@@ -412,10 +864,8 @@ defmodule AshTypescript.Codegen.Orchestrator do
   # etc.) against the configured manifest module's persisted Spark DSL state.
   # These run `VerifyRpcWarnings`, which already emits the RPC-configuration
   # warnings (gated by the same config flags), so they aren't emitted again here.
-  # Only relevant when RPC output is configured.
-  defp run_manifest_verifiers(nil), do: :ok
-
-  defp run_manifest_verifiers(_rpc_output_file) do
+  # Run without RPC output too: the types file's aliases are checked here.
+  defp run_manifest_verifiers do
     AshTypescript.Manifest.run_verifiers(AshTypescript.manifest_module())
   end
 end

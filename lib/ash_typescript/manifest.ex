@@ -4,17 +4,35 @@
 
 defmodule AshTypescript.Manifest do
   @moduledoc """
-  Standalone Spark DSL module for building a unified app-wide Ash.Info.Manifest.
+  The app-wide manifest that codegen and the RPC runtime read all action,
+  resource and type shape from.
 
-  When the same resource appears in multiple domains' `typescript_rpc` blocks
-  with different RPC actions, this module ensures all actions are merged into
-  a single unified spec rather than each domain overwriting the previous one.
+  Every application declares one manifest module and registers it in config;
+  `mix ash_typescript.codegen` and the runtime raise without it.
 
   ## Usage
 
+      # lib/my_app/ash_typescript_manifest.ex
       defmodule MyApp.AshTypescriptManifest do
-        use AshTypescript.Manifest, otp_app: :my_app
+        use AshTypescript.Manifest,
+          otp_app: :my_app,
+          typed_controllers: [MyApp.Session],
+          typed_channels: [MyAppWeb.OrgChannel]
       end
+
+      # config/config.exs
+      config :ash_typescript, manifest: MyApp.AshTypescriptManifest
+
+  `otp_app` is the application whose domains the manifest walks
+  (`Ash.Info.domains(otp_app)`). `typed_controllers` and `typed_channels`
+  (default `[]`) are the only source of typed controllers and typed channels:
+  a module missing from them gets no generated code. `domains` replaces the
+  walk with an explicit list. All options are listed below; see also the
+  [Manifest Module section of the configuration reference](configuration.md#manifest-module-required).
+
+  When the same resource appears in multiple domains' `typescript_rpc` blocks
+  with different RPC actions, the manifest merges all of them into one spec
+  rather than each domain overwriting the previous one.
 
   ## Scoped manifests (testing)
 
@@ -27,6 +45,16 @@ defmodule AshTypescript.Manifest do
           otp_app: :ash_typescript,
           domains: [MyTest.InlineDomain]
       end
+
+  ## Custom types
+
+  The `custom_types` section declares fields (`map`) or TypeScript mappings
+  (`scalar`) for custom types AshTypescript can't type by itself, yours or a
+  dependency's. Decoration also reads a
+  type's own `typescript_fields/0`, `composite_types/1` and
+  `typescript_type_alias/0`, and the manifest recompiles when such a type
+  module changes. Type modules consulted for fields or names must never read
+  the manifest at compile time: it depends on them.
   """
 
   use Spark.Dsl,
@@ -37,14 +65,39 @@ defmodule AshTypescript.Manifest do
         default: nil,
         doc:
           "Explicit list of domain modules to build the manifest from. When nil, walks `Ash.Info.domains(otp_app)`."
+      ],
+      typed_controllers: [
+        type: {:list, :atom},
+        default: [],
+        doc:
+          "Typed controller modules (`use AshTypescript.TypedController`) whose routes the manifest stores. The only source of typed controllers."
+      ],
+      typed_channels: [
+        type: {:list, :atom},
+        default: [],
+        doc:
+          "Typed channel modules (`use AshTypescript.TypedChannel`) whose declared events the manifest stores. The only source of typed channels."
       ]
     ]
 
   @impl Spark.Dsl
   def handle_opts(opts) do
+    warn_on_legacy_config()
+    typed_controllers = opts[:typed_controllers] || []
+    typed_channels = opts[:typed_channels] || []
+
     quote do
       @persist {:domains, unquote(opts[:domains])}
+      @persist {:typed_controllers, unquote(typed_controllers)}
+      @persist {:typed_channels, unquote(typed_channels)}
+      # AshTypescript.RpcMappingSource reads these while the manifest compiles;
+      # tracking them recompiles the manifest when the config changes.
+      _ = Application.compile_env(:ash_typescript, :output_field_formatter, :camel_case)
+      _ = Application.compile_env(:ash_typescript, :not_found_error?, true)
+      # NameCheck checks a route's fetch function name only when it's generated.
+      _ = Application.compile_env(:ash_typescript, :typed_controller_mode, :full)
       unquote_splicing(compile_dependency_asts(opts[:otp_app], opts[:domains]))
+      unquote_splicing(typed_module_dependency_asts(typed_controllers ++ typed_channels))
     end
   end
 
@@ -79,32 +132,94 @@ defmodule AshTypescript.Manifest do
     config_tracking ++ domain_deps
   end
 
+  # The lists live on the manifest module, so editing them recompiles it.
+  # Each listed module gets a compile-time edge, so editing a route or a
+  # channel declaration recompiles the manifest too. Those modules must never
+  # read the manifest at compile time: it depends on them.
+  defp typed_module_dependency_asts(modules) do
+    for module <- Enum.uniq(modules), do: quote(do: _ = unquote(module).module_info(:md5))
+  end
+
+  # Config keys that were removed, with what replaces each. Nothing reads them,
+  # so a leftover setting would silently drop typed controllers or channels
+  # from the manifest, change the generated types, or stop doing what it did.
+  # The read happens at macro-expansion time on purpose: it feeds a warning only.
+  @legacy_config_keys [
+    typed_controllers:
+      "List the modules on the manifest module instead: " <>
+        "use AshTypescript.Manifest, typed_controllers: [...]",
+    typed_channels:
+      "List the modules on the manifest module instead: " <>
+        "use AshTypescript.Manifest, typed_channels: [...]",
+    type_mapping_overrides:
+      "Declare these types in your manifest module's `custom_types` section: " <>
+        "`scalar MyType, :string, ts_type: \"<ts type>\"`",
+    zod_mapping_overrides:
+      "Give these types a `zod` schema in your manifest module's `custom_types` section: " <>
+        "`scalar MyType, :string, zod: \"<zod schema>\"` (or `map MyType do ... zod ... end`)",
+    valibot_mapping_overrides:
+      "Give these types a `valibot` schema in your manifest module's `custom_types` section: " <>
+        "`scalar MyType, :string, valibot: \"<valibot schema>\"` (or `map MyType do ... valibot ... end`)",
+    warn_on_missing_channel_returns:
+      "A typed channel publication without `returns` is now a compile error.",
+    input_field_formatter:
+      "Request keys must now be the client names `output_field_formatter` produces, " <>
+        "matched exactly. Remove the setting, and if it differed from " <>
+        "`output_field_formatter`, update clients to send the generated names."
+  ]
+
+  defp warn_on_legacy_config do
+    for {key, instead} <- @legacy_config_keys,
+        not is_nil(Application.get_env(:ash_typescript, key)) do
+      IO.warn(
+        "config :ash_typescript, #{inspect(key)} is no longer read and is ignored. " <> instead,
+        []
+      )
+    end
+  end
+
   @doc """
-  Runs every manifest verifier against `manifest_module`'s persisted DSL state.
-
-  Returns `:ok` when all verifiers pass, or `{:error, formatted_message}`
-  aggregating every failure.
-
-  Used by tests to drive the same verifier code path that compile-time runs.
+  Re-decorates `manifest` with a different `:output_formatter` (for tests).
+  Runs `AshRpc.Manifest.redecorate/2`, then rebuilds the stored typed
+  controller routes and typed channel publications, so their client names and
+  decorated types follow the new formatter.
   """
+  @spec redecorate(Ash.Info.Manifest.t(), keyword()) :: Ash.Info.Manifest.t()
+  def redecorate(%Ash.Info.Manifest{} = manifest, opts) do
+    manifest
+    |> AshRpc.Manifest.redecorate(opts)
+    |> AshTypescript.Manifest.TypedRoutes.redecorate()
+  end
+
+  @doc false
+  # Runs every manifest verifier against `manifest_module`'s persisted DSL state.
+  #
+  # Returns `:ok` when all verifiers pass, or `{:error, formatted_message}`
+  # aggregating every failure. Generated-name problems aren't among them: they
+  # fail the manifest module's compile (`AshTypescript.Manifest.NameCheck`), so
+  # a manifest module that compiled has none.
+  #
+  # Used by tests to drive the same verifier code path that compile-time runs.
   def run_verifiers(manifest_module) when is_atom(manifest_module) do
     run_verifiers_on_dsl(manifest_module.spark_dsl_config())
   end
 
-  @doc """
-  Convenience wrapper for tests: compiles a one-shot inline manifest module
-  scoped to `domains`, then runs all manifest verifiers against it.
-
-  Returns `:ok` or `{:error, formatted_message}` — same shape as `run_verifiers/1`.
-
-  The generated module name is deterministic from the domains list (via
-  `:erlang.phash2/1`), so repeated calls with the same arguments reuse the same
-  compiled module instead of triggering a redefinition warning. Each unique
-  call creates one real `AshTypescript.Manifest`-using module at runtime —
-  which means field-selector reads (`Spark.Dsl.Extension.get_persisted/3`)
-  resolve against that module's persisted state, exactly like the production
-  path does.
-  """
+  @doc false
+  # Convenience wrapper for tests: compiles a one-shot inline manifest module
+  # scoped to `domains`, then runs all manifest verifiers against it.
+  #
+  # Returns `:ok` or `{:error, formatted_message}` — same shape as `run_verifiers/1`.
+  # Generated-name problems raise `Spark.Error.DslError` (path `[:names]`)
+  # instead, while the inline module compiles.
+  #
+  # The generated module name is deterministic from the domains list and
+  # `:otp_app` (via `:erlang.phash2/1`), so repeated calls with the same arguments
+  # reuse the same compiled module instead of triggering a redefinition warning.
+  # Each unique call creates one real `AshTypescript.Manifest`-using module at
+  # runtime — which means manifest reads (`Spark.Dsl.Extension.get_persisted/3`)
+  # resolve against that module's persisted state, exactly like the production
+  # path does.
+  # sobelow_skip ["DOS.ModuleConcat"]
   def verify_for_domains(domains, opts \\ []) when is_list(domains) do
     otp_app = Keyword.get(opts, :otp_app, :ash_typescript)
     suffix = :erlang.phash2({domains, otp_app})
@@ -130,14 +245,9 @@ defmodule AshTypescript.Manifest do
       AshTypescript.Manifest.Dsl.verifiers()
       |> Enum.filter(&ash_typescript_verifier?/1)
       |> Enum.flat_map(fn verifier ->
-        try do
-          case verifier.verify(dsl) do
-            :ok -> []
-            {:error, error} -> [{verifier, error}]
-          end
-        rescue
-          e -> [{verifier, e}]
-        end
+        verifier
+        |> AshTypescript.VerifierChecker.run_verifier(dsl)
+        |> Enum.map(&{verifier, &1})
       end)
 
     case errors do
@@ -150,7 +260,7 @@ defmodule AshTypescript.Manifest do
           |> Enum.map_join("\n\n", fn {verifier, error} ->
             """
             Verifier: #{inspect(verifier)}
-            Error: #{format_error(error)}
+            Error: #{AshTypescript.VerifierChecker.format_error(error)}
             """
             |> String.trim()
           end)
@@ -158,10 +268,6 @@ defmodule AshTypescript.Manifest do
         {:error, message}
     end
   end
-
-  defp format_error(%Spark.Error.DslError{message: message}), do: message
-  defp format_error(error) when is_binary(error), do: error
-  defp format_error(error), do: Exception.message(error)
 
   # Skip Spark-injected generic verifiers (`VerifyEntityUniqueness` etc.) that
   # expect full DSL section data. We only run ash_typescript-owned ones, which

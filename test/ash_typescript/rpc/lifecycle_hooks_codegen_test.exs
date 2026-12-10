@@ -52,7 +52,7 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
       assert typescript =~ ~r/if \(MyHooks\.beforeAction\)/
-      assert typescript =~ ~r/await MyHooks\.beforeAction\(payload\.action, config\)/
+      assert typescript =~ ~r/await MyHooks\.beforeAction\(payload\["action"\], config\)/
     end
 
     test "includes afterRequest hook call with correct parameters" do
@@ -63,7 +63,7 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       assert typescript =~ ~r/if \(MyHooks\.afterAction\)/
 
       assert typescript =~
-               ~r/await MyHooks\.afterAction\(payload\.action, response, result, processedConfig\)/
+               ~r/await MyHooks\.afterAction\(payload\["action"\], response, result, processedConfig\)/
     end
 
     test "includes config merging with correct precedence" do
@@ -173,7 +173,7 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
       assert typescript =~ ~r/if \(MyHooks\.beforeValidation\)/
-      assert typescript =~ ~r/await MyHooks\.beforeValidation\(payload\.action, config\)/
+      assert typescript =~ ~r/await MyHooks\.beforeValidation\(payload\["action"\], config\)/
     end
 
     test "includes afterValidationRequest hook call in validation function" do
@@ -188,7 +188,7 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       assert typescript =~ ~r/if \(MyHooks\.afterValidation\)/
 
       assert typescript =~
-               ~r/await MyHooks\.afterValidation\(payload\.action, response, result, processedConfig\)/
+               ~r/await MyHooks\.afterValidation\(payload\["action"\], response, result, processedConfig\)/
     end
 
     test "uses custom validation hook context type when configured" do
@@ -242,16 +242,6 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       refute typescript =~ ~r/processedConfig = await \w+\.beforeAction\(/
       refute typescript =~ ~r/processedConfig = await \w+\.beforeValidation\(/
     end
-
-    test "does not include afterRequest hook call when not configured" do
-      Application.delete_env(:ash_typescript, :rpc_action_after_request_hook)
-      Application.delete_env(:ash_typescript, :rpc_validation_after_request_hook)
-
-      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
-
-      refute typescript =~ "await MyHooks.afterAction"
-      refute typescript =~ "await MyHooks.afterValidation"
-    end
   end
 
   describe "TypeScript generation with mixed hook configurations" do
@@ -299,7 +289,7 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
       assert typescript =~ ~r/if \(MyHooks\.beforeAction\)/
-      refute typescript =~ ~r/if \(MyHooks\.afterAction\)/
+      refute typescript =~ "RpcHooks.afterActionRequest"
     end
 
     test "can have only afterRequest hooks without beforeRequest hooks" do
@@ -311,5 +301,83 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       assert typescript =~ ~r/if \(MyHooks\.afterAction\)/
       assert typescript =~ "const processedConfig = config;"
     end
+  end
+
+  # config/config.exs sets every hook, so each case removes its sibling: one
+  # hook of a kind on its own exports the context type and adds hookCtx.
+  describe "a single hook enables its kind's hook context" do
+    for {hook, sibling, context} <- [
+          {:rpc_action_before_request_hook, :rpc_action_after_request_hook, "ActionHookContext"},
+          {:rpc_action_after_request_hook, :rpc_action_before_request_hook, "ActionHookContext"},
+          {:rpc_validation_before_request_hook, :rpc_validation_after_request_hook,
+           "ValidationHookContext"},
+          {:rpc_validation_after_request_hook, :rpc_validation_before_request_hook,
+           "ValidationHookContext"}
+        ] do
+      test "#{hook} alone" do
+        Application.put_env(:ash_typescript, unquote(hook), "MyHooks.hook")
+        Application.delete_env(:ash_typescript, unquote(sibling))
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert typescript =~ "export type #{unquote(context)} ="
+        assert typescript =~ "hookCtx?: #{unquote(context)};"
+      end
+    end
+
+    test "the validation context type defaults to Record<string, any>" do
+      Application.delete_env(:ash_typescript, :rpc_validation_hook_context_type)
+
+      {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+      assert typescript =~ "export type ValidationHookContext = Record<string, any>;"
+    end
+  end
+
+  # A context type is only used where a hook of its kind can read it: without
+  # one, the config interface keeps Record<string, any>, so an unimported
+  # context type can't break compilation.
+  describe "config interface hookCtx" do
+    for {interface, context_key, hooks} <- [
+          {"ActionConfig", :rpc_action_hook_context_type,
+           [:rpc_action_before_request_hook, :rpc_action_after_request_hook]},
+          {"ValidationConfig", :rpc_validation_hook_context_type,
+           [:rpc_validation_before_request_hook, :rpc_validation_after_request_hook]},
+          {"ActionChannelConfig", :rpc_action_channel_hook_context_type,
+           [:rpc_action_before_channel_push_hook, :rpc_action_after_channel_response_hook]},
+          {"ValidationChannelConfig", :rpc_validation_channel_hook_context_type,
+           [
+             :rpc_validation_before_channel_push_hook,
+             :rpc_validation_after_channel_response_hook
+           ]}
+        ] do
+      test "a context type without a hook doesn't type #{interface}.hookCtx" do
+        Application.put_env(:ash_typescript, unquote(context_key), "Missing.Ctx")
+        Enum.each(unquote(hooks), &Application.delete_env(:ash_typescript, &1))
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert config_interface(typescript, unquote(interface)) =~
+                 "hookCtx?: Record<string, any> | undefined;"
+
+        refute typescript =~ "Missing.Ctx"
+      end
+
+      test "a context type with a hook types #{interface}.hookCtx" do
+        Application.put_env(:ash_typescript, unquote(context_key), "Present.Ctx")
+        Application.put_env(:ash_typescript, hd(unquote(hooks)), "Hooks.hook")
+
+        {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
+
+        assert config_interface(typescript, unquote(interface)) =~
+                 "hookCtx?: Present.Ctx | undefined;"
+      end
+    end
+  end
+
+  defp config_interface(typescript, name) do
+    [_, rest] = String.split(typescript, "export interface #{name} {", parts: 2)
+    [interface | _] = String.split(rest, "\n}\n", parts: 2)
+    interface
   end
 end

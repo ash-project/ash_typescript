@@ -28,7 +28,8 @@ AshTypescript provides comprehensive lifecycle hooks for both HTTP and Phoenix C
   - [Channel Hook Function Signatures](#channel-hook-function-signatures)
   - [beforeChannelPush Hook](#beforechannelpush-hook)
   - [afterChannelResponse Hook](#afterchannelresponse-hook)
-  - [Channel Config Precedence Rules](#channel-config-precedence-rules)
+  - [What beforeChannelPush Can Change](#what-beforechannelpush-can-change)
+  - [Channel Exception Handling](#channel-exception-handling)
   - [Complete Channel Working Example](#complete-channel-working-example)
 - [Troubleshooting](#troubleshooting)
 
@@ -46,7 +47,7 @@ Lifecycle hooks provide a centralized way to:
 - **Handle errors globally** - Track errors in Sentry, Datadog, etc.
 - **Add correlation IDs** - Track requests across distributed systems
 - **Add default headers** - Set client version, request IDs, etc.
-- **Transform requests** - Modify config before sending
+- **Customize requests** - Add headers, fetch options or a custom fetch before sending (the request payload is already built, so the hook can't change it)
 
 ### HTTP Configuration
 
@@ -68,10 +69,11 @@ config :ash_typescript,
   rpc_validation_hook_context_type: "RpcHooks.ValidationHookContext",
 
   # Import the module containing your hook functions
+  # (`file` is relative to the project root)
   import_into_generated: [
     %{
       import_name: "RpcHooks",
-      file: "./rpcHooks"
+      file: "assets/js/rpcHooks.ts"
     }
   ]
 ```
@@ -104,6 +106,10 @@ This separation allows you to:
 
 Both `beforeRequest` and `afterRequest` hooks receive the full config object and can access the optional `hookCtx` from it.
 
+The first argument, `actionName`, is the rpc_action name as sent on the wire, not the TypeScript function name: `createTodo` calls its hooks with `"create_todo"`.
+
+The functions are called by the names in the config strings (`RpcHooks.beforeRequest` above), so the exported names must match them.
+
 **Important:** AshTypescript exports `ActionConfig` and `ValidationConfig` types from the generated file. These types automatically include your custom `hookCtx` types based on your configuration settings.
 
 #### Configuring Custom Hook Context Types
@@ -117,6 +123,8 @@ config :ash_typescript,
   rpc_action_hook_context_type: "RpcHooks.ActionHookContext",
   rpc_validation_hook_context_type: "RpcHooks.ValidationHookContext"
 ```
+
+Generated functions accept `hookCtx` (and the generated file exports the `ActionHookContext` / `ValidationHookContext` aliases) only when at least one hook of that kind is configured; a context type on its own has no effect.
 
 With this configuration, the generated `ActionConfig` and `ValidationConfig` types will have properly typed `hookCtx` fields:
 
@@ -155,7 +163,7 @@ export interface ValidationHookContext {
 import type { ActionConfig, ValidationConfig } from './ash_rpc';
 
 // Implement your hook functions - the hookCtx is already properly typed!
-export async function beforeActionRequest(
+export async function beforeRequest(
   actionName: string,
   config: ActionConfig
 ): Promise<ActionConfig> {
@@ -175,7 +183,7 @@ export async function beforeActionRequest(
   };
 }
 
-export async function afterActionRequest(
+export async function afterRequest(
   actionName: string,
   response: Response,
   result: any | null,
@@ -275,13 +283,13 @@ export interface ValidationConfig {
 **Key Points:**
 - Hooks receive the entire `config` object as a parameter
 - Hook context is accessed via `config.hookCtx` (optional)
-- `beforeRequest` returns a modified config object
+- `beforeRequest` returns a modified config object. The request payload (`input`, `fields`, `filter`, `sort`, `page`, `tenant`, …) is built before the hook runs, so only `headers`, `fetchOptions` and `customFetch` from the returned config affect the request; the whole returned config, `hookCtx` included, is passed to `afterRequest`
 - `afterRequest` returns nothing (void) - it's for side effects only
 - Hooks run unconditionally when configured (not gated by `hookCtx` presence)
 
 ### beforeRequest Hook
 
-The `beforeRequest` hook runs **before the HTTP request** and can modify the request configuration. Common use cases:
+The `beforeRequest` hook runs **before the HTTP request** and can add headers, fetch options or a custom fetch, and set `hookCtx` values for `afterRequest`. Common use cases:
 
 #### Adding Authentication Tokens
 
@@ -368,14 +376,8 @@ export interface ActionHookContext {
 }
 
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
-  const ctx = config.hookCtx;
-
-  // Store request start time in context for afterRequest hook
-  if (ctx) {
-    ctx.startTime = Date.now();
-  }
-
-  return config;
+  // Store request start time in a new context for the afterRequest hook
+  return { ...config, hookCtx: { ...config.hookCtx, startTime: Date.now() } };
 }
 ```
 
@@ -398,7 +400,7 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 
 ### afterRequest Hook
 
-The `afterRequest` hook runs **after the HTTP request completes** (both success and error) and is used for side effects. It receives three parameters:
+The `afterRequest` hook runs **after a response is received** (any HTTP status) and is used for side effects. If `fetch` itself rejects (a network failure or an aborted request), the error propagates to the caller and `afterRequest` doesn't run. After the action name, it receives three parameters:
 
 1. `response: Response` - The raw HTTP response object
 2. `result: any | null` - Parsed JSON result (null when `response.ok` is false)
@@ -557,6 +559,8 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 
 This ensures that per-request customizations always override hook defaults.
 
+Typed controller route functions have their own hooks (see [Typed Controllers](../guides/typed-controllers.md#lifecycle-hooks)). Their `actionName` is the route name under `output_field_formatter` (`"updateProvider"`), and their `afterRequest` receives `(actionName, response, config)`, without a parsed result. They also follow the opposite rule: a route request uses only the config the hook returns for `headers`, `fetchOptions` and `customFetch`, so a route hook that doesn't spread the caller's config drops the caller's values.
+
 ### Exception Handling
 
 Hooks **do not catch exceptions** - any errors thrown by hooks will propagate to the caller:
@@ -622,7 +626,7 @@ export interface ValidationHookContext {
 }
 
 // Action hooks - directly use ActionConfig (no generics needed!)
-export async function beforeActionRequest(
+export async function beforeRequest(
   actionName: string,
   config: ActionConfig
 ): Promise<ActionConfig> {
@@ -655,7 +659,7 @@ function generateRequestId(): string {
   return `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 }
 
-export async function afterActionRequest(
+export async function afterRequest(
   actionName: string,
   response: Response,
   result: any | null,
@@ -744,8 +748,8 @@ Channel lifecycle hooks provide a centralized way to:
 - **Measure performance** - Time channel operations and track latency
 - **Send telemetry** - Report metrics to monitoring services
 - **Handle errors globally** - Track channel errors in Sentry, Datadog, etc.
-- **Add default configuration** - Set default timeouts or other options
-- **Transform messages** - Modify config before pushing to channel
+- **Set defaults** - Set a default timeout, or wrap the result, error and timeout handlers
+- **Carry context** - Set `hookCtx` values (such as a start time) for `afterChannelResponse`
 
 ### Key Differences from HTTP Hooks
 
@@ -778,10 +782,11 @@ config :ash_typescript,
   rpc_validation_channel_hook_context_type: "ChannelHooks.ValidationChannelHookContext",
 
   # Import the module containing your channel hook functions
+  # (`file` is relative to the project root)
   import_into_generated: [
     %{
       import_name: "ChannelHooks",
-      file: "./channelHooks"
+      file: "assets/js/channelHooks.ts"
     }
   ]
 ```
@@ -801,6 +806,8 @@ config :ash_typescript,
 
 Channel hooks receive the full config object and can access the optional `hookCtx` from it.
 
+The first argument, `actionName`, is the rpc_action name as sent on the wire, not the TypeScript function name: `listTodosChannel` calls its hooks with `"list_todos"`.
+
 **Important:** AshTypescript exports `ActionChannelConfig` and `ValidationChannelConfig` types from the generated file. These types automatically include your custom `hookCtx` types based on your configuration settings.
 
 #### Configuring Custom Channel Hook Context Types
@@ -814,6 +821,8 @@ config :ash_typescript,
   rpc_action_channel_hook_context_type: "ChannelHooks.ActionChannelHookContext",
   rpc_validation_channel_hook_context_type: "ChannelHooks.ValidationChannelHookContext"
 ```
+
+Generated channel functions accept `hookCtx` (and the generated file exports the `ActionChannelHookContext` / `ValidationChannelHookContext` aliases) only when at least one channel hook of that kind is configured; a context type on its own has no effect.
 
 With this configuration, the generated `ActionChannelConfig` and `ValidationChannelConfig` types will have properly typed `hookCtx` fields:
 
@@ -869,7 +878,7 @@ export async function beforeChannelPush(
 export async function afterChannelResponse(
   actionName: string,
   responseType: "ok" | "error" | "timeout",
-  data: any,  // result (for ok), error (for error), or null (for timeout)
+  data: any,  // result (for ok), error (for error), or undefined (for timeout)
   config: ActionChannelConfig
 ): Promise<void> {
   const ctx = config.hookCtx;
@@ -910,7 +919,7 @@ The generated `ActionChannelConfig` and `ValidationChannelConfig` interfaces inc
 // Generated ActionChannelConfig interface (in your generated file)
 export interface ActionChannelConfig {
   // Channel connection (required)
-  channel: Channel;
+  channel: any; // Phoenix Channel
 
   // Request parameters (varies by action)
   input?: Record<string, any>;
@@ -943,55 +952,15 @@ export interface ActionChannelConfig {
 
 **Key Points:**
 - Channel hooks support async operations (Promise-based)
-- `beforeChannelPush` receives action name and config, returns modified config
+- `beforeChannelPush` receives action name and config, and returns the config the push uses for its timeout and handlers; it is also passed to `afterChannelResponse`
 - `afterChannelResponse` receives action name, response type, data, and config
 - Response type distinguishes between three channel outcomes: "ok", "error", "timeout"
-- Return a modified config object from `beforeChannelPush` to change settings
+- The payload is built from the caller's config before the hook runs, so changing `input`, `fields` and the other request data in `beforeChannelPush` has no effect (see [What beforeChannelPush Can Change](#what-beforechannelpush-can-change))
 - Your custom `hookCtx` type is automatically included when you configure context type settings
 
 ### beforeChannelPush Hook
 
-The `beforeChannelPush` hook runs **before the channel.push()** call and can modify the channel message configuration. Common use cases:
-
-#### Setting Default Timeout
-
-```typescript
-// channelHooks.ts
-export interface ActionChannelHookContext {
-  useDefaultTimeout?: boolean;
-  customTimeout?: number;
-}
-
-export async function beforeChannelPush(
-  actionName: string,
-  config: ChannelActionConfig
-): Promise<ChannelActionConfig> {
-  const ctx = config.hookCtx;
-
-  // Set default timeout if not specified
-  if (ctx?.useDefaultTimeout && !config.timeout) {
-    return {
-      ...config,
-      timeout: ctx.customTimeout || 10000  // 10 second default
-    };
-  }
-
-  return config;
-}
-```
-
-```typescript
-// Usage: Pass timeout preferences via hook context
-listTodosChannel({
-  channel: myChannel,
-  fields: ["id", "title"],
-  hookCtx: {
-    useDefaultTimeout: true,
-    customTimeout: 15000
-  },
-  resultHandler: (result) => console.log(result)
-});
-```
+The `beforeChannelPush` hook runs **before the channel.push()** call. The message payload is already built, but the push takes its timeout and its `resultHandler`, `errorHandler` and `timeoutHandler` from the config the hook returns. Use it for side effects, defaults, and `hookCtx` values that `afterChannelResponse` reads. Common use cases:
 
 #### Logging Channel Messages
 
@@ -1004,14 +973,9 @@ export interface ActionChannelHookContext {
 
 export async function beforeChannelPush(
   actionName: string,
-  config: ChannelActionConfig
-): Promise<ChannelActionConfig> {
+  config: ActionChannelConfig
+): Promise<ActionChannelConfig> {
   const ctx = config.hookCtx;
-
-  // Setup timing
-  if (ctx?.trackPerformance && ctx) {
-    ctx.startTime = Date.now();
-  }
 
   console.log(`[Channel] Pushing to channel:`, {
     action: actionName,
@@ -1019,7 +983,22 @@ export async function beforeChannelPush(
     timestamp: new Date().toISOString()
   });
 
-  return config;
+  // Setup timing in a new context
+  return ctx?.trackPerformance
+    ? { ...config, hookCtx: { ...ctx, startTime: Date.now() } }
+    : config;
+}
+```
+
+#### Setting a Default Timeout
+
+```typescript
+export async function beforeChannelPush(
+  actionName: string,
+  config: ActionChannelConfig
+): Promise<ActionChannelConfig> {
+  // The caller's timeout wins; pushes without one wait 10 seconds
+  return { ...config, timeout: config.timeout ?? 10000 };
 }
 ```
 
@@ -1027,10 +1006,10 @@ export async function beforeChannelPush(
 
 The `afterChannelResponse` hook runs **after the channel response is received** (ok, error, or timeout) and is used for side effects. It receives four parameters:
 
-1. `actionName: string` - The name of the action being executed
+1. `actionName: string` - The rpc_action name as sent on the wire (`"list_todos"` for `listTodosChannel`)
 2. `responseType: "ok" | "error" | "timeout"` - The type of channel response
-3. `data: any` - Response data (result for "ok", error for "error", null for "timeout")
-4. `config: ChannelActionConfig` - The config used for the request
+3. `data: any` - Response data (result for "ok", error for "error", undefined for "timeout")
+4. `config: ActionChannelConfig` - The config used for the request
 
 #### Logging All Channel Responses
 
@@ -1039,14 +1018,14 @@ export async function afterChannelResponse(
   actionName: string,
   responseType: "ok" | "error" | "timeout",
   data: any,
-  config: ChannelActionConfig
+  config: ActionChannelConfig
 ): Promise<void> {
   const ctx = config.hookCtx;
 
   console.log(`[Channel] Response received:`, {
     action: actionName,
     responseType,
-    hasData: data !== null,
+    hasData: data != null,
     correlationId: ctx?.correlationId,
     timestamp: new Date().toISOString()
   });
@@ -1073,7 +1052,7 @@ export async function afterChannelResponse(
   actionName: string,
   responseType: "ok" | "error" | "timeout",
   data: any,
-  config: ChannelActionConfig
+  config: ActionChannelConfig
 ): Promise<void> {
   const ctx = config.hookCtx;
 
@@ -1105,7 +1084,7 @@ export async function afterChannelResponse(
   actionName: string,
   responseType: "ok" | "error" | "timeout",
   data: any,
-  config: ChannelActionConfig
+  config: ActionChannelConfig
 ): Promise<void> {
   // Send telemetry to monitoring service
   sendTelemetry({
@@ -1134,7 +1113,7 @@ export async function afterChannelResponse(
   actionName: string,
   responseType: "ok" | "error" | "timeout",
   data: any,
-  config: ChannelActionConfig
+  config: ActionChannelConfig
 ): Promise<void> {
   // Track errors in error monitoring service
   if (responseType === "error" || responseType === "timeout") {
@@ -1159,28 +1138,49 @@ export async function afterChannelResponse(
 }
 ```
 
-### Channel Config Precedence Rules
+### What beforeChannelPush Can Change
 
-When using `beforeChannelPush` hooks, the **original config always takes precedence** over the modified config:
+Like `beforeRequest`, whose returned `headers`, `fetchOptions` and `customFetch` are applied to the request, `beforeChannelPush` can change how the message is pushed, but not the message:
+
+- The push uses the returned config's `timeout`
+- The response goes to the returned config's `resultHandler`, `errorHandler` and `timeoutHandler`
+- The message payload (`input`, `fields`, `filter`, `sort`, `page`, `tenant`, …) is built before the hook runs, so changing it has no effect
+
+The returned config is also passed to `afterChannelResponse`, so use it to carry `hookCtx` values. Spread the caller's config and only fill in what's missing (`timeout: config.timeout ?? 10000`) so the caller's own values win. A wrapped handler should call the caller's:
 
 ```typescript
 export async function beforeChannelPush(
   actionName: string,
-  config: ChannelActionConfig
-): Promise<ChannelActionConfig> {
+  config: ActionChannelConfig
+): Promise<ActionChannelConfig> {
   return {
     ...config,
-    timeout: config.timeout ?? 10000  // ← Original timeout takes precedence
+    errorHandler: (error) => {
+      console.error(`[Channel] ${actionName} failed:`, error);
+      config.errorHandler?.(error);
+    }
   };
 }
 ```
 
-**Precedence order:**
-1. Original `config` values (highest priority)
-2. Modified config from `beforeChannelPush` hook
-3. No default timeout (lowest priority)
+### Channel Exception Handling
 
-This ensures that per-request customizations always override hook defaults.
+Channel functions return a promise that settles once the message is pushed, so an error thrown in `beforeChannelPush` rejects it: `await` the call (or add a `.catch`) to handle it. `afterChannelResponse` runs later, inside the reply callback, so a throw there doesn't reach the caller: it becomes an unhandled promise rejection, and the result, error or timeout handler isn't called. Catch errors inside that hook:
+
+```typescript
+export async function afterChannelResponse(
+  actionName: string,
+  responseType: "ok" | "error" | "timeout",
+  data: any,
+  config: ActionChannelConfig
+): Promise<void> {
+  try {
+    reportToTelemetry(actionName, responseType, data);
+  } catch (error) {
+    console.error(`[Channel] hook failed for ${actionName}:`, error);
+  }
+}
+```
 
 ### Complete Channel Working Example
 
@@ -1336,14 +1336,14 @@ return {
 
 **Performance timing not working:**
 ```typescript
-// ❌ Wrong: Context is read-only, modifications lost
+// ❌ Wrong: throws when the caller passed no hookCtx
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
   const ctx = config.hookCtx;
-  ctx.startTime = Date.now();  // Lost!
+  ctx.startTime = Date.now();  // TypeError if hookCtx is undefined
   return config;
 }
 
-// ✅ Correct: Return modified context
+// ✅ Correct: Return a new context, which works with or without one
 export function beforeRequest(actionName: string, config: ActionConfig): ActionConfig {
   const ctx = config.hookCtx || {};
   return {
@@ -1358,6 +1358,7 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 - Check that `import_into_generated` includes the hooks module
 - Regenerate types with `mix ash.codegen --dev`
 - Ensure hook function names match the configuration exactly
+- For validation hooks, verify that `generate_validation_functions: true` is set
 
 **TypeScript errors with hook context:**
 ```typescript
@@ -1374,23 +1375,13 @@ if (ctx?.trackPerformance) {
 
 ### Channel Hooks
 
-**Setting default timeout:**
+**Hook changes to the channel request data have no effect:**
 
-Both patterns work for setting a default that the caller can override:
+The payload is built from the caller's config before `beforeChannelPush` runs, so set `input`, `fields` and the other request data in the call. The hook can change `timeout`, the handlers and `hookCtx`.
 
-```typescript
-// Option 1: Spread overwrites earlier properties
-return {
-  timeout: 10000,  // Default
-  ...config        // Caller's timeout (if set) overwrites
-};
+**A timeout or handler set in the call is ignored:**
 
-// Option 2: Explicit nullish coalescing
-return {
-  ...config,
-  timeout: config.timeout ?? 10000
-};
-```
+The push uses the config `beforeChannelPush` returns. Return `{ ...config, ... }` so the caller's values are kept, and only default the ones that are missing.
 
 **Hook not executing:**
 - Verify channel hook functions are exported from the configured module
@@ -1398,6 +1389,7 @@ return {
 - Regenerate types with `mix ash.codegen --dev`
 - Ensure hook function names match the configuration exactly
 - Verify that `generate_phx_channel_rpc_actions: true` is set in config
+- For validation channel hooks, verify that `generate_validation_functions: true` is set as well
 
 **TypeScript errors with channel hook context:**
 ```typescript

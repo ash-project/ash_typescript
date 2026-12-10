@@ -9,6 +9,8 @@
 
 // Import all shouldPass feature tests
 import "./shouldPass/customTypes";
+import "./shouldPass/typeAliases";
+import "./shouldPass/schemaAliases";
 import "./shouldPass/calculations";
 import "./shouldPass/relationships";
 import "./shouldPass/operations";
@@ -27,9 +29,14 @@ import "./shouldPass/channelLifecycleHooks";
 import "./shouldPass/untypedMaps";
 import "./shouldPass/conditionalPagination";
 import "./shouldPass/precisePaginationTypes";
+import "./shouldPass/typedQueryPages";
+import "./shouldPass/zodParsedInput";
+import "./shouldPass/requiredPagination";
+import "./shouldPass/pageFalse";
 import "./shouldPass/errorFields";
 import "./shouldPass/typedControllerResults";
 import "./shouldPass/metadata";
+import "./shouldPass/paginatedMetadata";
 import "./shouldPass/noArgCalculations";
 import "./shouldPass/genericActionTypedStruct";
 import "./shouldPass/rpcLifecycleHooks";
@@ -41,15 +48,21 @@ import "./shouldPass/argsWithFieldConstraints";
 import "./shouldPass/inputOptionality";
 import "./shouldPass/get";
 import "./shouldPass/getBy";
+import "./shouldPass/validationGetBy";
 import "./shouldPass/structArguments";
 import "./shouldPass/identities";
 import "./shouldPass/compositePrimaryKey";
 import "./shouldPass/loadRestrictions";
+import "./shouldPass/embeddedLoadRestrictions";
+import "./shouldPass/unionLoadRestrictions";
+import "./shouldPass/restrictedSchemaAgreement";
 import "./shouldPass/firstAggregates";
 import "./shouldPass/typedChannelOperations";
 import "./shouldPass/sortFields";
 import "./shouldPass/nestedQueryOpts";
 import "./shouldPass/hoistedSatisfiesFields";
+import "./shouldPass/structuredFilters";
+import "./shouldPass/typedQueryEnvelopes";
 import "./rpcHooks";
 
 // Import Zod schema validation tests

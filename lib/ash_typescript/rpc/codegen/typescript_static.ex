@@ -3,54 +3,25 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
-  @moduledoc """
-  Generates static TypeScript code that doesn't depend on specific resources.
-
-  This includes:
-  - Import statements (Zod, Phoenix Channel, custom imports)
-  - Hook context type definitions
-  - Utility types (TypedSchema, InferResult, pagination helpers, etc.)
-  - Helper functions (CSRF token, RPC request executors)
-  """
+  @moduledoc false
+  # Generates static TypeScript code that doesn't depend on specific resources.
+  #
+  # This includes:
+  # - Import statements (Phoenix Channel, custom imports)
+  # - Hook context type definitions
+  # - Helper functions (CSRF token, RPC request executors)
 
   import AshTypescript.Helpers
 
   alias AshTypescript.Codegen.ImportResolver
 
   @doc """
-  Generates TypeScript import statements based on configuration.
-
-  Includes:
-  - Zod import (if zod schemas enabled and not skipped)
-  - Phoenix Channel import (if channel RPC actions enabled)
-  - Custom imports from application config
-
-  ## Options
-
-    * `:skip_zod` - When true, omits the Zod import (for split-file mode where Zod is in ash_zod.ts)
-    * `:output_file` - The target output file path, for resolving custom import paths
+  Generates the RPC file's import statements: the Phoenix `Channel` import
+  (if channel RPC actions are enabled) and the custom imports from
+  `import_into_generated`, resolved against `output_file`. Zod and Valibot
+  are imported by the schema files, not here.
   """
-  def generate_imports(opts \\ []) do
-    skip_zod = Keyword.get(opts, :skip_zod, false)
-    skip_valibot = Keyword.get(opts, :skip_valibot, false)
-    output_file = Keyword.get(opts, :output_file)
-
-    zod_import =
-      if not skip_zod and AshTypescript.Rpc.generate_zod_schemas?() do
-        zod_path = AshTypescript.Rpc.zod_import_path()
-        "import { z } from \"#{zod_path}\";"
-      else
-        ""
-      end
-
-    valibot_import =
-      if not skip_valibot and AshTypescript.Rpc.generate_valibot_schemas?() do
-        valibot_path = AshTypescript.Rpc.valibot_import_path()
-        "import * as v from \"#{valibot_path}\";"
-      else
-        ""
-      end
-
+  def generate_imports(output_file) do
     phoenix_import =
       if AshTypescript.Rpc.generate_phx_channel_rpc_actions?() do
         phoenix_path = AshTypescript.Rpc.phoenix_import_path()
@@ -64,15 +35,12 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
         nil ->
           ""
 
-        imports when is_list(imports) ->
+        imports ->
           ImportResolver.resolve_custom_imports(output_file, imports)
-
-        _ ->
-          ""
       end
 
     all_imports =
-      [zod_import, valibot_import, phoenix_import, config_imports]
+      [phoenix_import, config_imports]
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n")
       |> case do
@@ -191,16 +159,32 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       Map.get(hook_config, :rpc_validation_after_channel_response_hook)
 
     action_hook_context_type =
-      Map.get(hook_config, :rpc_action_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_action_hook_context_type,
+        action_before_hook || action_after_hook
+      )
 
     validation_hook_context_type =
-      Map.get(hook_config, :rpc_validation_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_validation_hook_context_type,
+        validation_before_hook || validation_after_hook
+      )
 
     action_channel_hook_context_type =
-      Map.get(hook_config, :rpc_action_channel_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_action_channel_hook_context_type,
+        action_channel_before_hook || action_channel_after_hook
+      )
 
     validation_channel_hook_context_type =
-      Map.get(hook_config, :rpc_validation_channel_hook_context_type, "Record<string, any>")
+      hook_context_type(
+        hook_config,
+        :rpc_validation_channel_hook_context_type,
+        validation_channel_before_hook || validation_channel_after_hook
+      )
 
     action_helper =
       generate_action_rpc_request_helper(
@@ -295,6 +279,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
                 #{formatted_after_field()}?: string;
                 #{formatted_before_field()}?: string;
               }
+            | false
             | undefined;
 
           // Metadata
@@ -375,6 +360,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
             #{formatted_after_field()}?: string;
             #{formatted_before_field()}?: string;
           }
+        | false // No pagination: always a plain list
         | undefined;
 
       // Metadata
@@ -431,6 +417,16 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
     """
   end
 
+  # A context type only applies where a hook of its kind reads the context,
+  # the same rule the function configs and the exported aliases follow.
+  defp hook_context_type(hook_config, key, hook) do
+    if hook do
+      Map.get(hook_config, key, "Record<string, any>")
+    else
+      "Record<string, any>"
+    end
+  end
+
   defp generate_action_rpc_request_helper(endpoint, before_hook, after_hook) do
     generate_rpc_request_helper_impl(
       "executeActionRpcRequest",
@@ -476,7 +472,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
         """
             let processedConfig = config;
             if (#{before_hook}) {
-              processedConfig = await #{before_hook}(payload.action, config);
+              processedConfig = await #{before_hook}(payload["#{formatted_action_field()}"], config);
             }
         """
       else
@@ -489,7 +485,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       if after_hook do
         """
             if (#{after_hook}) {
-              await #{after_hook}(payload.action, response, result, processedConfig);
+              await #{after_hook}(payload["#{formatted_action_field()}"], response, result, processedConfig);
             }
         """
       else
@@ -587,7 +583,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
         """
             let processedConfig = config;
             if (#{before_hook}) {
-              processedConfig = await #{before_hook}(payload.action, config);
+              processedConfig = await #{before_hook}(payload["#{formatted_action_field()}"], config);
             }
         """
       else
@@ -600,7 +596,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       if after_hook do
         """
               if (#{after_hook}) {
-                await #{after_hook}(payload.action, "ok", result, processedConfig);
+                await #{after_hook}(payload["#{formatted_action_field()}"], "ok", result, processedConfig);
               }
         """
       else
@@ -611,7 +607,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       if after_hook do
         """
               if (#{after_hook}) {
-                await #{after_hook}(payload.action, "error", error, processedConfig);
+                await #{after_hook}(payload["#{formatted_action_field()}"], "error", error, processedConfig);
               }
         """
       else
@@ -622,7 +618,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       if after_hook do
         """
               if (#{after_hook}) {
-                await #{after_hook}(payload.action, "timeout", undefined, processedConfig);
+                await #{after_hook}(payload["#{formatted_action_field()}"], "timeout", undefined, processedConfig);
               }
         """
       else
@@ -632,6 +628,14 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
     result_handler_field = formatted_result_handler_field()
     error_handler_field = formatted_error_handler_field()
     timeout_handler_field = formatted_timeout_handler_field()
+
+    # The push uses the timeout and handlers of the config beforeChannelPush
+    # returns; the payload was built by the caller. Without the hook, the
+    # caller's own config and timeout are used.
+    {push_config, effective_timeout} =
+      if before_hook,
+        do: {"processedConfig", "processedConfig.#{formatted_timeout_field()}"},
+        else: {"config", "timeout"}
 
     """
     /**
@@ -646,31 +650,31 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       config: #{config_type}
     ) {
     #{before_hook_code}
-      const effectiveTimeout = timeout;
+      const effectiveTimeout = #{effective_timeout};
 
       channel
         .push("#{event}", payload, effectiveTimeout)
         .receive("ok", async (result: T) => {
     #{after_ok_hook_code}
-          config.#{result_handler_field}(result);
+          #{push_config}.#{result_handler_field}(result);
         })
         .receive("error", async (error: any) => {
     #{after_error_hook_code}
-          (config.#{error_handler_field}
-            ? config.#{error_handler_field}
+          (#{push_config}.#{error_handler_field}
+            ? #{push_config}.#{error_handler_field}
             : (error: any) => {
                 console.error(
-                  \`An error occurred while running action \${payload.action}:\`,
+                  \`An error occurred while running action \${payload["#{formatted_action_field()}"]}:\`,
                   error
                 );
               })(error);
         })
         .receive("timeout", async () => {
     #{after_timeout_hook_code}
-          (config.#{timeout_handler_field}
-            ? config.#{timeout_handler_field}
+          (#{push_config}.#{timeout_handler_field}
+            ? #{push_config}.#{timeout_handler_field}
             : () => {
-                console.error(\`Timeout occurred while running action \${payload.action}\`);
+                console.error(\`Timeout occurred while running action \${payload["#{formatted_action_field()}"]}\`);
               })();
         });
     }

@@ -3,23 +3,24 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SchemaCore do
-  @moduledoc """
-  Shared logic for schema generation across all validation library targets.
-
-  All resource introspection, topological sorting, field resolution, and structural
-  code generation lives here. Output syntax is delegated to a module implementing
-  `AshTypescript.Codegen.SchemaFormatter`.
-
-  Consumers (e.g. `ZodSchemaGenerator`) pass `__MODULE__` as the first `formatter`
-  argument to each public function.
-  """
+  @moduledoc false
+  # Shared logic for schema generation across all validation library targets.
+  #
+  # All resource introspection, topological sorting, field resolution, and structural
+  # code generation lives here. Output syntax is delegated to a module implementing
+  # `AshTypescript.Codegen.SchemaFormatter`.
+  #
+  # Consumers (e.g. `ZodSchemaGenerator`) pass `__MODULE__` as the first `formatter`
+  # argument to each public function.
 
   alias Ash.Info.Manifest.Type, as: SpecType
+  alias AshTypescript.Codegen.{ClientNames, CustomTypeAliases, TypeMapper}
   alias AshTypescript.Codegen.Helpers, as: CodegenHelpers
+  alias AshTypescript.CustomTypes
+  alias AshTypescript.CustomTypes.{MapType, Scalar}
+  alias AshTypescript.Manifest.Custom
   alias AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection
   alias AshTypescript.TypeSystem.Introspection
-
-  import AshTypescript.Helpers
 
   # Ash.Info.Manifest.Type kinds → corresponding Ash type module, used to look up
   # static primitive schemas in `formatter.simple_primitives()`. Only listed
@@ -68,9 +69,20 @@ defmodule AshTypescript.Codegen.SchemaCore do
   # Strings enforce non-emptiness whenever their folded constraints carry
   # `allow_empty?: false` (the Ash string default), mirroring what the server
   # accepts — independent of the field's nilability.
-  defp map_spec_type(_formatter, nil), do: nil
+  #
+  # Options:
+  #
+  #   * `custom_fields?` is true for a member of a declared custom type's
+  #     definition: a scalar entry's base mapping then uses the member's own
+  #     constraints. It follows arrays, and nested containers set their own.
+  #   * `lazy?` defers references to resource schemas (`wrap_lazy/1`), for the
+  #     named custom-type schemas, which come before the resource schemas. It
+  #     follows every nested type.
+  defp map_spec_type(formatter, type_info, opts \\ [])
 
-  defp map_spec_type(formatter, %SpecType{} = type_info) do
+  defp map_spec_type(_formatter, nil, _opts), do: nil
+
+  defp map_spec_type(formatter, %SpecType{} = type_info, opts) do
     case type_info.kind do
       kind when kind in [:string, :ci_string] ->
         constraints = type_info.constraints || []
@@ -93,29 +105,48 @@ defmodule AshTypescript.Codegen.SchemaCore do
         # Item constraints already live on `item_type`; `type_info.constraints`
         # carries the array's own cardinality (`min_length`/`max_length`), which
         # the formatter renders alongside the item schema.
-        inner = map_spec_type(formatter, type_info.item_type) || formatter.any_schema()
+        inner = map_spec_type(formatter, type_info.item_type, opts) || formatter.any_schema()
+
+        inner =
+          if TypeMapper.nil_items?(type_info, :input),
+            do: formatter.wrap_nullable(inner),
+            else: inner
+
         formatter.format_array(inner, type_info.constraints || [])
 
       :union ->
-        map_spec_union(formatter, type_info.members || [])
+        map_spec_union(formatter, type_info, opts)
 
       kind when kind in [:resource, :embedded_resource] ->
-        map_resource_ref(formatter, SpecType.effective_resource(type_info))
+        map_resource_ref(formatter, SpecType.effective_resource(type_info), opts)
 
       kind when kind in [:map, :keyword, :tuple, :struct] ->
-        map_typed_container(formatter, type_info)
+        map_typed_container(formatter, type_info, opts)
 
       :type_ref ->
-        full_type = Introspection.named_type_definition(type_info.module)
-        map_spec_type(formatter, full_type)
+        map_type_ref(formatter, type_info, opts)
 
       :unknown ->
-        map_unknown_module(formatter, type_info)
+        map_unknown_module(formatter, type_info, Keyword.get(opts, :custom_fields?, false))
 
       _primitive_kind ->
         lookup_primitive(formatter, type_info)
     end
   end
+
+  # A named type: its entry's replacement, else the definition's named
+  # custom-type schema, else the definition inline.
+  defp map_type_ref(formatter, %SpecType{} = type_info, opts) do
+    with nil <- map_entry_schema(formatter, type_info) do
+      definition = Introspection.named_type_definition(type_info.module)
+
+      custom_type_schema_name(formatter, definition) ||
+        map_spec_type(formatter, definition, nested_opts(opts))
+    end
+  end
+
+  # The options a nested type inherits: `custom_fields?` is the container's.
+  defp nested_opts(opts), do: Keyword.take(opts, [:lazy?])
 
   # Leaf lookup, mirroring the precedence `TypeMapper.map_type/3` documents:
   # the type's own module wins over the kind table. `kind` is a coarse bucket
@@ -135,31 +166,41 @@ defmodule AshTypescript.Codegen.SchemaCore do
     end
   end
 
-  # Handles `:unknown` kinds — custom Ash types (Ltree, ULID, Money, third-party).
-  #
-  # Only hand-rolled `use Ash.Type` modules reach here — an `Ash.Type.NewType`
-  # resolves to its subtype's kind (or a `:type_ref`) and carries its declared
-  # constraints through the normal dispatch, so it never lands on `:unknown`.
-  #
-  # Config overrides win over the in-tree accept-lists, which cover commonly
-  # used official Ash libraries. A type matching nothing falls back to a schema
-  # derived from its `storage_type/1` rather than a flat string — a custom type
-  # storing `:integer` validates as a number, not as text.
-  defp map_unknown_module(formatter, %SpecType{module: module} = type_info) do
-    cond do
-      (override = mapping_override(formatter, module)) != nil ->
-        override
+  # A declared custom type's `map` entry (the manifest's, else the built-in)
+  # replaces the object of its fields with its `zod` / `valibot`, when it has
+  # one for this formatter's library. A NewType that inherits its subtype's
+  # fields (no entry or `typescript_fields/0` of its own) inherits its
+  # subtype's entry too.
+  defp map_entry_schema(formatter, %SpecType{module: module} = type_info) do
+    case CustomTypes.map_entry(module, &Custom.custom_type_entry(nil, &1)) do
+      %MapType{} = entry -> CustomTypes.mapping(entry, formatter.library(), type_info.constraints)
+      nil -> nil
+    end
+  end
 
-      module == AshPostgres.Ltree ->
-        if Keyword.get(type_info.constraints || [], :escape?, false),
-          do: formatter.ltree_array(),
-          else: formatter.ltree_union()
+  # Handles `:unknown` kinds — hand-rolled `use Ash.Type` modules:
+  #
+  #   1. a `scalar` entry in the manifest's `custom_types` section;
+  #   2. the formatter's `simple_primitives`;
+  #   3. a built-in `scalar` entry (`AshTypescript.CustomTypes.Builtin`);
+  #   4. for a type with `typescript_type/0`, a schema derived from its
+  #      `storage_type/1` rather than a flat string — a custom type storing
+  #      `:integer` validates as a number, not as text.
+  #
+  # An `Ash.Type.NewType` resolves to its subtype's kind (or a `:type_ref`)
+  # and carries its declared constraints through the normal dispatch, so it
+  # never lands here. `typescript_type/0` has no schema counterpart, so it
+  # doesn't replace a built-in's schema.
+  defp map_unknown_module(formatter, %SpecType{module: module} = type_info, custom_fields?) do
+    cond do
+      match?(%Scalar{}, entry = Custom.declared_custom_type(nil, module)) ->
+        scalar_schema(formatter, entry, type_info, custom_fields?)
 
       module && Map.has_key?(formatter.simple_primitives(), module) ->
         Map.get(formatter.simple_primitives(), module)
 
-      module && Map.has_key?(formatter.third_party_types(), module) ->
-        Map.get(formatter.third_party_types(), module)
+      match?(%Scalar{}, entry = Custom.builtin_custom_type(nil, module)) ->
+        scalar_schema(formatter, entry, type_info, custom_fields?)
 
       module && Introspection.is_custom_type?(module) ->
         storage_derived_schema(formatter, module)
@@ -169,14 +210,21 @@ defmodule AshTypescript.Codegen.SchemaCore do
     end
   end
 
-  defp mapping_override(formatter, module) when is_atom(module) and not is_nil(module) do
-    case List.keyfind(formatter.mapping_overrides(), module, 0) do
-      {_module, schema} -> schema
-      nil -> nil
+  # The entry's `zod` / `valibot` (an MFA gets the node's constraints), else
+  # its base type with the entry's constraints, or the node's for a member of
+  # a declared custom type (whose definition carries them merged).
+  defp scalar_schema(formatter, %Scalar{} = entry, type_info, custom_fields?) do
+    case CustomTypes.mapping(entry, formatter.library(), type_info.constraints) do
+      nil ->
+        map_spec_type(
+          formatter,
+          CustomTypes.base_type(entry, type_info.constraints, custom_fields?)
+        )
+
+      schema ->
+        schema
     end
   end
-
-  defp mapping_override(_formatter, _module), do: nil
 
   # Derives a schema from the type's Ash storage type. Unrecognized storage
   # falls through to the permissive `any_schema()` rather than guessing — a
@@ -217,8 +265,6 @@ defmodule AshTypescript.Codegen.SchemaCore do
   - `%Ash.Info.Manifest.Type{}` — the canonical spec form
   - `%Ash.Info.Manifest.Argument{}` / `%Ash.Info.Manifest.Field{}` — anything with a
     `:type` field carrying a `%Ash.Info.Manifest.Type{}`
-  - Aggregate kind atoms (e.g. `:count`, `:sum`) — looked up in
-    `formatter.aggregate_types()`
 
   Callers must feed spec data. Raw Ash types (atom modules, `{:array, _}`
   tuples, `%{type: SomeType, constraints: [...]}` shapes) are no longer
@@ -232,10 +278,6 @@ defmodule AshTypescript.Codegen.SchemaCore do
   applies uniformly, including nested string fields inside typed containers.
   """
   def get_type(formatter, type_input, context \\ nil)
-
-  def get_type(formatter, kind, _context) when is_atom(kind) and not is_nil(kind) do
-    Map.get(formatter.aggregate_types(), kind, formatter.any_schema())
-  end
 
   def get_type(formatter, %SpecType{} = type_info, _context) do
     map_spec_type(formatter, type_info)
@@ -292,10 +334,18 @@ defmodule AshTypescript.Codegen.SchemaCore do
 
   Single source of truth for the name — used by `generate_action_schema/4` (the
   export itself), the namespace re-export collection, and both manifests, so
-  they cannot drift from the configured `*_schema_suffix`.
+  they cannot drift from the configured `*_schema_suffix`. `output_formatter`
+  defaults to the configured `AshTypescript.output_field_formatter()`.
   """
-  def action_schema_name(formatter, rpc_action_name) do
-    format_output_field("#{rpc_action_name}#{formatter.schema_suffix()}")
+  def action_schema_name(
+        formatter,
+        rpc_action_name,
+        output_formatter \\ AshTypescript.output_field_formatter()
+      ) do
+    AshTypescript.FieldFormatter.format_field_name(
+      "#{rpc_action_name}#{formatter.schema_suffix()}",
+      output_formatter
+    )
   end
 
   @doc """
@@ -305,13 +355,9 @@ defmodule AshTypescript.Codegen.SchemaCore do
   def generate_action_schema(formatter, resource, action, rpc_action_name) do
     if action_has_schema?(action) do
       schema_name = action_schema_name(formatter, rpc_action_name)
-      resource_lookup = AshTypescript.resource_lookup()
 
       field_defs =
-        Enum.map(
-          action.inputs,
-          &process_input_field(formatter, resource, action, &1, resource_lookup)
-        )
+        Enum.map(action.inputs, &process_input_field(formatter, resource, action, &1))
 
       field_lines = Enum.map(field_defs, fn {name, type} -> "  #{name}: #{type}," end)
       kw = formatter.library_prefix()
@@ -330,19 +376,26 @@ defmodule AshTypescript.Codegen.SchemaCore do
   Generates schemas for a list of resources (embedded resources, struct args).
   Returns an empty string when generation is disabled or the list is empty.
 
-  Builds an augmented resource lookup that includes any orphan resources not
-  already present in the cached spec — letting callers pass arbitrary embedded
-  resources (e.g., test fixtures) without pre-registering them.
+  Every resource must be in the manifest (`AshTypescript.resource_lookup/0`,
+  `AshTypescript.with_manifest/2` applies), since field names come from its
+  decoration; a missing one raises `ArgumentError`.
+
+  Each schema follows the schemas it references, except the schemas on a
+  cycle (`recursive_resources/2`): those are lazy (`wrap_lazy/1`) and cast
+  to the resource's input type (`schema_type/1`), so they can reference
+  themselves and schemas declared after them.
   """
   def generate_schemas_for_resources(formatter, resources) do
     if formatter.generate_schemas_enabled?() and resources != [] do
       uniq_resources = Enum.uniq(resources)
-      resource_lookup = build_augmented_lookup(uniq_resources)
+      resource_lookup = manifest_lookup!(uniq_resources)
+
+      {sorted, recursive} = sort_resource_schemas(uniq_resources, formatter, resource_lookup)
 
       schemas =
-        uniq_resources
-        |> topological_sort(resource_lookup)
-        |> Enum.map_join("\n\n", &generate_schema_for_resource(formatter, &1, resource_lookup))
+        Enum.map_join(sorted, "\n\n", fn resource ->
+          generate_schema_impl(formatter, resource, resource_lookup, resource in recursive)
+        end)
 
       """
       // ============================
@@ -356,77 +409,319 @@ defmodule AshTypescript.Codegen.SchemaCore do
     end
   end
 
-  @doc "Generates a schema for a single resource."
-  def generate_schema_for_resource(formatter, resource, resource_lookup \\ nil) do
-    lookup = resource_lookup || build_augmented_lookup([resource])
-    generate_schema_impl(formatter, resource, lookup)
+  @doc """
+  The resources among `resources` whose schemas are on a cycle of the schema
+  dependency graph (an embedded resource containing itself, or resources
+  containing each other), which `generate_schemas_for_resources/2` renders
+  lazily. Each such schema is cast to the resource's TypeScript input type
+  (`AshTypescript.Codegen.Helpers.resource_input_type_name/1`), so the schema
+  file imports them from the types file.
+  """
+  @spec recursive_resources(module(), [module()]) :: [module()]
+  def recursive_resources(formatter, resources) do
+    if formatter.generate_schemas_enabled?() and resources != [] do
+      uniq_resources = Enum.uniq(resources)
+      resource_lookup = manifest_lookup!(uniq_resources)
+
+      uniq_resources
+      |> resource_deps_map(formatter, resource_lookup)
+      |> cyclic_nodes()
+      |> Enum.sort_by(&inspect/1)
+    else
+      []
+    end
   end
 
-  # Returns the cached resource lookup augmented with any orphan resources
-  # in `resources` that aren't already registered.
-  defp build_augmented_lookup(resources) do
-    current = AshTypescript.resource_lookup()
+  @doc """
+  The name of an aliased type's named schema for `formatter`'s library: its
+  TypeScript alias followed by the configured `schema_suffix/0`
+  (`MoneyZodSchema`). `nil` when it has none: a `zod` / `valibot`
+  replacement, a definition that reaches a non-embedded resource
+  (`AshTypescript.Codegen.CustomTypeAliases.reaches_resource?/1`: such a
+  resource has no schema to reference), or one without an alias
+  (`AshTypescript.Codegen.CustomTypeAliases.plain_name/1`: neither a declared
+  custom type nor an aliased field-bearing NewType).
+  """
+  @spec custom_type_schema_name(module(), SpecType.t()) :: String.t() | nil
+  def custom_type_schema_name(formatter, %SpecType{} = definition) do
+    name = CustomTypeAliases.plain_name(definition)
 
-    Enum.reduce(resources, current, fn r, acc ->
-      if Map.has_key?(acc, r) do
-        acc
+    cond do
+      is_nil(name) -> nil
+      is_nil(Map.fetch!(Custom.type_alias_names(definition), formatter.library())) -> nil
+      CustomTypeAliases.reaches_resource?(definition) -> nil
+      true -> name <> formatter.schema_suffix()
+    end
+  end
+
+  @doc """
+  The named custom-type schemas for `formatter`, as `%{schema_name => module}`.
+  """
+  @spec custom_type_schema_names(module()) :: %{String.t() => module()}
+  def custom_type_schema_names(formatter) do
+    formatter
+    |> custom_type_schema_definitions()
+    |> Map.new(fn {name, definition} -> {name, definition.module} end)
+  end
+
+  @doc """
+  Generates the named schemas of the aliased types (declared custom types and
+  aliased field-bearing NewTypes with a schema name,
+  `custom_type_schema_name/2`), under a "Schemas for Custom Types" section
+  header. Returns `""` when there are none.
+
+  The section goes before the resource schemas, so every later schema can
+  reference the names. Each schema follows the named schemas its fields
+  reference (Kahn's algorithm, ties by name); references to resource schemas
+  are deferred with `wrap_lazy/1`. Named schemas that reference each other in
+  a cycle throw `{:error, message}`
+  (`AshTypescript.Codegen.CustomTypeAliases.recursion_message/1`); codegen
+  rejects recursive aliased types before rendering any schema
+  (`CustomTypeAliases.check_recursive_types!/0`).
+
+  With `resources?: false` (codegen without RPC output, which emits no
+  resource schemas), definitions that reach a resource or an embedded
+  resource are left out: their schemas would reference resource schemas the
+  file doesn't have, and nothing uses them there (route arguments are plain
+  data). Leaving one out never strands another, since a definition reaches
+  what the definitions it references reach.
+
+  Definitions are read from the configured manifest
+  (`AshTypescript.with_manifest/2` applies).
+  """
+  @spec generate_custom_type_schemas(module(), keyword()) :: String.t()
+  def generate_custom_type_schemas(formatter, opts \\ []) do
+    definitions =
+      if Keyword.get(opts, :resources?, true) do
+        custom_type_schema_definitions(formatter)
       else
-        Map.put(acc, r, Ash.Info.Manifest.Generator.ResourceBuilder.build(r, []))
+        Enum.reject(custom_type_schema_definitions(formatter), fn {_name, definition} ->
+          CustomTypeAliases.reaches_any_resource?(definition)
+        end)
+      end
+
+    case definitions do
+      [] ->
+        ""
+
+      named ->
+        schemas =
+          named
+          |> sort_custom_type_schemas(formatter)
+          |> Enum.map_join("\n", fn {name, definition} ->
+            "export const #{name} = #{map_spec_type(formatter, definition, lazy?: true)};"
+          end)
+
+        """
+        // ============================
+        // #{formatter.library_name()} Schemas for Custom Types
+        // ============================
+
+        #{schemas}
+        """
+    end
+  end
+
+  defp custom_type_schema_definitions(formatter) do
+    AshTypescript.manifest().types
+    |> Enum.flat_map(fn definition ->
+      case custom_type_schema_name(formatter, definition) do
+        nil -> []
+        name -> [{name, definition}]
       end
     end)
+  end
+
+  defp sort_custom_type_schemas(named, formatter) do
+    by_module =
+      Map.new(named, fn {name, definition} -> {definition.module, {name, definition}} end)
+
+    modules = Map.keys(by_module)
+
+    deps_map =
+      Map.new(named, fn {_name, definition} ->
+        {definition.module, custom_type_schema_deps(formatter, definition, by_module)}
+      end)
+
+    {sorted, remaining} = kahns_sort(modules, deps_map, &elem(Map.fetch!(by_module, &1), 0))
+
+    if MapSet.size(remaining) == 0 do
+      Enum.map(sorted, &Map.fetch!(by_module, &1))
+    else
+      throw({:error, CustomTypeAliases.recursion_message(remaining)})
+    end
+  end
+
+  # The named custom-type schemas a definition's fields reference, through
+  # arrays, union members, inline typed containers and inline (unnamed)
+  # named types. Resource schemas aren't dependencies: they're referenced
+  # lazily. A recursion through a named schema ends at its name; one among
+  # inline types only would not terminate when rendered either.
+  defp custom_type_schema_deps(formatter, %SpecType{} = definition, by_module) do
+    definition
+    |> SpecType.get_fields()
+    |> Enum.flat_map(&schema_deps(formatter, &1.type, by_module))
+    |> Enum.uniq()
+  end
+
+  defp schema_deps(formatter, %SpecType{kind: :type_ref, module: module} = type, by_module) do
+    cond do
+      map_entry_schema(formatter, type) != nil -> []
+      Map.has_key?(by_module, module) -> [module]
+      true -> schema_deps(formatter, Introspection.named_type_definition(module), by_module)
+    end
+  end
+
+  defp schema_deps(formatter, %SpecType{kind: :array, item_type: item}, by_module),
+    do: schema_deps(formatter, item, by_module)
+
+  defp schema_deps(formatter, %SpecType{kind: :union} = union, by_module),
+    do: Enum.flat_map(union.members || [], &schema_deps(formatter, &1.type, by_module))
+
+  defp schema_deps(formatter, %SpecType{kind: kind} = container, by_module)
+       when kind in [:map, :keyword, :tuple, :struct] do
+    container
+    |> SpecType.get_fields()
+    |> Enum.flat_map(&schema_deps(formatter, &1.type, by_module))
+  end
+
+  defp schema_deps(_formatter, _type, _by_module), do: []
+
+  defp manifest_lookup!(resources) do
+    lookup = AshTypescript.resource_lookup()
+
+    case Enum.reject(resources, &Map.has_key?(lookup, &1)) do
+      [] ->
+        lookup
+
+      missing ->
+        raise ArgumentError,
+              "resources #{inspect(missing)} are not in the manifest; schemas are named " <>
+                "from decorated manifest resources only"
+    end
   end
 
   # ─────────────────────────────────────────────────────────────────
   # Regex utilities (shared by both formatters)
   # ─────────────────────────────────────────────────────────────────
 
-  @doc "Returns true when a regex source string is safe to emit as a JS literal."
-  def regex_safe_for_js?(source) do
-    pcre_only_patterns = [
-      ~r/\(\?<[!=]/,
-      ~r/[*+?]\+/,
-      ~r/\(\?>/,
-      ~r/\(\?P</,
-      ~r/\(\?[imsxADSUXJ]/,
-      ~r/\(\?R\)/,
-      ~r/\(\?[0-9]/,
-      ~r/\(\?\([^)]+\)/,
-      ~r/\\[AG]/,
-      ~r/\\[pP]\{/
-    ]
+  @js_flags %{caseless: "i", multiline: "m", dotall: "s"}
+  @option_letters %{extended: "x", unicode: "u", ucp: "u", ungreedy: "U", firstline: "f"}
 
-    not Enum.any?(pcre_only_patterns, &Regex.match?(&1, source))
+  @pcre_only_constructs [
+    ~r/\(\?<[!=]/,
+    ~r/[*+?]\+/,
+    ~r/\(\?>/,
+    ~r/\(\?P</,
+    ~r/\(\?[imsxADSUXJ]/,
+    ~r/\(\?R\)/,
+    ~r/\(\?[0-9]/,
+    ~r/\(\?\([^)]+\)/
+  ]
+
+  # Escapes JavaScript reads as PCRE does: class escapes, control characters
+  # and backreferences. Escaped punctuation is kept too; `\xHH`, `\A` and `\z`
+  # are handled on their own.
+  @kept_escapes ~c"dDwWsSbBnrtfv123456789"
+  @hex_digits ~c"0123456789abcdefABCDEF"
+
+  @doc """
+  The JavaScript regex literal (`/source/flags`) for a `match` constraint, or
+  `{:skip, reason}` when JavaScript would read it differently: only the `i`,
+  `m` and `s` options, escapes JavaScript reads the same way, and `\\A` / `\\z`
+  (as `^` / `$`, without `m`) are translated; an unescaped `/` is escaped.
+  """
+  @spec js_regex(Regex.t()) :: {:ok, String.t()} | {:skip, String.t()}
+  def js_regex(%Regex{} = regex) do
+    opts = Regex.opts(regex)
+    source = Regex.source(regex)
+
+    with :ok <- check_options(opts),
+         :ok <- check_constructs(source),
+         {:ok, translated} <- translate_source(source, :multiline in opts) do
+      flags = for opt <- [:caseless, :multiline, :dotall], opt in opts, do: @js_flags[opt]
+      {:ok, "/#{translated}/#{Enum.join(flags)}"}
+    end
   end
 
-  @doc "Builds a JS regex flag string from Elixir Regex opts."
-  def build_js_flags(opts) do
-    []
-    |> then(fn flags -> if :caseless in opts, do: ["i" | flags], else: flags end)
-    |> then(fn flags -> if :multiline in opts, do: ["m" | flags], else: flags end)
-    |> then(fn flags -> if :dotall in opts, do: ["s" | flags], else: flags end)
-    |> Enum.join()
+  @doc """
+  `js_regex/1` of a `match` constraint value (a regex or a `Spark.Regex` cache
+  tuple); `nil` when there is none.
+  """
+  @spec js_match(term()) :: {:ok, String.t()} | {:skip, String.t()} | nil
+  def js_match(%Regex{} = regex), do: js_regex(regex)
+
+  def js_match({Spark.Regex, :cache, [pattern, opts]}),
+    do: js_regex(Spark.Regex.cache(pattern, opts))
+
+  def js_match(_other), do: nil
+
+  @doc """
+  A numeric constraint as a JavaScript number literal: floats in their shortest
+  round-trip form (`1.0e-11`, never rounded), integers as they are.
+  """
+  @spec js_number(number() | term()) :: String.t()
+  def js_number(value) when is_float(value), do: Float.to_string(value)
+  def js_number(value), do: to_string(value)
+
+  @doc "The comment a schema carries in place of a `match` constraint it skips."
+  @spec skipped_regex_comment(String.t()) :: String.t()
+  def skipped_regex_comment(reason),
+    do: "/* match constraint checked on the server only: #{reason} */"
+
+  # Elixir's `s` option also sets `{:newline, :anycrlf}`, which comes with it.
+  defp check_options(opts) do
+    case Enum.reject(opts, &(Map.has_key?(@js_flags, &1) or &1 == {:newline, :anycrlf})) do
+      [] -> :ok
+      [opt | _] -> {:skip, "the #{Map.get(@option_letters, opt, inspect(opt))} option"}
+    end
   end
+
+  defp check_constructs(source) do
+    if Enum.any?(@pcre_only_constructs, &Regex.match?(&1, source)),
+      do: {:skip, "a PCRE-only construct"},
+      else: :ok
+  end
+
+  defp translate_source(source, multiline?), do: translate(source, multiline?, [])
+
+  defp translate("", _multiline?, acc), do: {:ok, acc |> Enum.reverse() |> IO.iodata_to_binary()}
+
+  defp translate("/" <> rest, m, acc), do: translate(rest, m, ["\\/" | acc])
+
+  defp translate(<<"\\x", a, b, rest::binary>>, m, acc)
+       when a in @hex_digits and b in @hex_digits,
+       do: translate(rest, m, [<<"\\x", a, b>> | acc])
+
+  defp translate("\\x{" <> _, _m, _acc), do: {:skip, "the escape \\x{"}
+
+  defp translate(<<"\\", c, _rest::binary>>, true, _acc) when c in [?A, ?z],
+    do: {:skip, "the escape \\#{<<c>>} under the m option"}
+
+  defp translate("\\A" <> rest, m, acc), do: translate(rest, m, ["^" | acc])
+  defp translate("\\z" <> rest, m, acc), do: translate(rest, m, ["$" | acc])
+
+  defp translate(<<"\\", c, rest::binary>>, m, acc)
+       when c in @kept_escapes or not (c in ?a..?z or c in ?A..?Z or c in ?0..?9),
+       do: translate(rest, m, [<<"\\", c>> | acc])
+
+  defp translate(<<"\\", c, _rest::binary>>, _m, _acc), do: {:skip, "the escape \\#{<<c>>}"}
+
+  defp translate(<<c::utf8, rest::binary>>, m, acc), do: translate(rest, m, [<<c::utf8>> | acc])
 
   # ─────────────────────────────────────────────────────────────────
   # Private — type-specific dispatch
   # ─────────────────────────────────────────────────────────────────
 
-  defp map_typed_container(formatter, %SpecType{} = type_info) do
+  defp map_typed_container(formatter, %SpecType{} = type_info, opts) do
     fields = SpecType.get_fields(type_info)
-    # Prefer `instance_of` (set explicitly for typed structs); fall back to
-    # `module` (NewType subtype modules end up here after `resolve_definition`
-    # stamps the original module on the resolved type).
-    field_name_source = type_info.instance_of || type_info.module
 
     cond do
       fields != [] ->
-        field_name_mappings = field_name_mappings_for(field_name_source)
-        build_object_from_fields(formatter, fields, field_name_mappings)
+        build_object_from_fields(formatter, type_info, fields, opts)
 
-      type_info.kind == :struct and type_info.instance_of != nil and
-          Spark.Dsl.is?(type_info.instance_of, Ash.Resource) ->
-        map_resource_ref(formatter, type_info.instance_of)
-
+      # A struct `instance_of` a resource is a `:resource` or
+      # `:embedded_resource` node in the manifest, never `:struct`.
       type_info.kind == :struct and type_info.instance_of != nil ->
         formatter.wrap_object("")
 
@@ -435,9 +730,11 @@ defmodule AshTypescript.Codegen.SchemaCore do
     end
   end
 
-  defp map_resource_ref(formatter, resource) do
+  defp map_resource_ref(formatter, resource, opts) do
     resource_name = CodegenHelpers.build_resource_type_name(resource)
-    "#{resource_name}#{formatter.schema_suffix()}"
+    name = "#{resource_name}#{formatter.schema_suffix()}"
+
+    if Keyword.get(opts, :lazy?, false), do: formatter.wrap_lazy(name), else: name
   end
 
   defp format_enum_values(formatter, values) do
@@ -453,32 +750,36 @@ defmodule AshTypescript.Codegen.SchemaCore do
   # Private — object / union builders (spec-typed)
   # ─────────────────────────────────────────────────────────────────
 
-  defp build_object_from_fields(formatter, fields, field_name_mappings) do
+  # Field names come from the container's decoration.
+  defp build_object_from_fields(formatter, %SpecType{} = container, fields, opts) do
+    field_opts =
+      [custom_fields?: AshRpc.Manifest.Custom.custom_type?(container)] ++ nested_opts(opts)
+
     field_schemas =
       Enum.map_join(fields, ", ", fn %{
                                        name: field_name,
                                        type: %SpecType{} = field_type,
                                        allow_nil?: allow_nil
                                      } ->
-        schema_type = map_spec_type(formatter, field_type)
+        schema_type = map_spec_type(formatter, field_type, field_opts)
         schema_type = maybe_wrap_nullable_optional(formatter, schema_type, allow_nil, allow_nil)
 
-        "#{format_mapped_output_field(field_name, field_name_mappings)}: #{schema_type}"
+        "#{ClientNames.type_field(container, field_name)}: #{schema_type}"
       end)
 
     formatter.wrap_object(field_schemas)
   end
 
-  defp map_spec_union(formatter, members) do
-    case members do
+  defp map_spec_union(formatter, %SpecType{} = union, opts) do
+    case union.members || [] do
       [] ->
         formatter.any_schema()
 
-      _ ->
+      members ->
         union_schemas =
           Enum.map_join(members, ", ", fn %{name: name, type: %SpecType{} = type} ->
-            formatted_name = format_field(name)
-            schema_type = map_spec_type(formatter, type)
+            formatted_name = ClientNames.union_member(union, name)
+            schema_type = map_spec_type(formatter, type, nested_opts(opts))
             formatter.wrap_object("#{formatted_name}: #{schema_type}")
           end)
 
@@ -490,9 +791,8 @@ defmodule AshTypescript.Codegen.SchemaCore do
   # Private — field processing
   # ─────────────────────────────────────────────────────────────────
 
-  defp process_input_field(formatter, resource, action, input, resource_lookup) do
-    formatted_name =
-      ActionIntrospection.format_input_name(resource, action.name, input.name, resource_lookup)
+  defp process_input_field(formatter, resource, action, input) do
+    formatted_name = ClientNames.action_input(resource, action, input.name)
 
     compose_input_field(formatter, formatted_name, input, input.allow_nil?, not input.required?)
   end
@@ -520,31 +820,11 @@ defmodule AshTypescript.Codegen.SchemaCore do
     if omittable?, do: formatter.wrap_optional(schema), else: schema
   end
 
-  defp format_field(field_name) do
-    AshTypescript.FieldFormatter.format_field_name(
-      field_name,
-      AshTypescript.Rpc.output_field_formatter()
-    )
-  end
-
-  # Returns the keyword list of field-name mappings declared by a NewType /
-  # TypedStruct module via `typescript_field_names/0`, or nil if the module
-  # doesn't define one.
-  defp field_name_mappings_for(nil), do: nil
-
-  defp field_name_mappings_for(module) when is_atom(module) do
-    if Code.ensure_loaded?(module) and function_exported?(module, :typescript_field_names, 0) do
-      module.typescript_field_names()
-    else
-      nil
-    end
-  end
-
   # ─────────────────────────────────────────────────────────────────
   # Private — resource schema generation
   # ─────────────────────────────────────────────────────────────────
 
-  defp generate_schema_impl(formatter, resource, resource_lookup) do
+  defp generate_schema_impl(formatter, resource, resource_lookup, recursive?) do
     resource_name = CodegenHelpers.build_resource_type_name(resource)
     schema_name = "#{resource_name}#{formatter.schema_suffix()}"
     kw = formatter.library_prefix()
@@ -554,13 +834,7 @@ defmodule AshTypescript.Codegen.SchemaCore do
       api_resource
       |> Ash.Info.Manifest.Resource.fields_by_kind(:attribute)
       |> Enum.map_join("\n", fn attr ->
-        formatted_name =
-          AshTypescript.FieldFormatter.format_field_for_client(
-            attr.name,
-            resource,
-            AshTypescript.Rpc.output_field_formatter()
-          )
-
+        formatted_name = ClientNames.resource_field(api_resource, attr.name)
         schema_type = get_type(formatter, attr)
         nullable = attr.allow_nil?
         omittable = attr.allow_nil? || attr.has_default?
@@ -569,42 +843,86 @@ defmodule AshTypescript.Codegen.SchemaCore do
         "  #{formatted_name}: #{schema_type},"
       end)
 
-    """
-    export const #{schema_name} = #{kw}.object({
-    #{fields}
-    });
-    """
+    if recursive? do
+      schema_type = formatter.schema_type(CodegenHelpers.resource_input_type_name(resource))
+
+      """
+      export const #{schema_name} = #{formatter.wrap_lazy("#{kw}.object({\n#{fields}\n})")} as #{schema_type};
+      """
+    else
+      """
+      export const #{schema_name} = #{kw}.object({
+      #{fields}
+      });
+      """
+    end
   end
 
   # ─────────────────────────────────────────────────────────────────
   # Private — topological sort (Kahn's algorithm)
   # ─────────────────────────────────────────────────────────────────
 
-  defp topological_sort(resources, resource_lookup) do
+  # Returns `{sorted, recursive}`. A schema on a cycle references its
+  # dependencies lazily, so it has none for the sort: it can be declared
+  # before them, and everything else follows it.
+  defp sort_resource_schemas(resources, formatter, resource_lookup) do
+    deps_map = resource_deps_map(resources, formatter, resource_lookup)
+    recursive = cyclic_nodes(deps_map)
+
+    eager_deps =
+      Map.new(deps_map, fn {node, deps} -> {node, eager_deps(node, deps, recursive)} end)
+
+    # No dependency of a node on a cycle is left, so every node is sorted.
+    {sorted, _remaining} = kahns_sort(resources, eager_deps, &inspect/1)
+
+    {sorted, recursive}
+  end
+
+  defp eager_deps(node, deps, recursive),
+    do: if(MapSet.member?(recursive, node), do: [], else: deps)
+
+  defp resource_deps_map(resources, formatter, resource_lookup) do
     resource_set = MapSet.new(resources)
 
-    deps_map =
-      Map.new(resources, fn resource ->
-        {resource, find_resource_dependencies(resource, resource_set, resource_lookup)}
-      end)
-
-    {sorted, remaining} = kahns_sort(resources, deps_map)
-
-    sorted ++ Enum.filter(resources, &MapSet.member?(remaining, &1))
+    Map.new(resources, fn resource ->
+      {resource, find_resource_dependencies(formatter, resource, resource_set, resource_lookup)}
+    end)
   end
 
-  defp kahns_sort(resources, deps_map) do
-    do_kahns_sort([], MapSet.new(resources), deps_map)
+  # The nodes that reach themselves through their dependencies.
+  defp cyclic_nodes(deps_map) do
+    deps_map
+    |> Map.keys()
+    |> Enum.filter(&Map.has_key?(reachable(Map.fetch!(deps_map, &1), deps_map, %{}), &1))
+    |> MapSet.new()
   end
 
-  defp do_kahns_sort(sorted, remaining, deps_map) do
+  # The nodes reachable from `nodes`, as the keys of `seen` (a plain map:
+  # dialyzer flags a `MapSet` threaded through this recursion as opaque).
+  defp reachable([], _deps_map, seen), do: seen
+
+  defp reachable([node | rest], deps_map, seen) do
+    if Map.has_key?(seen, node) do
+      reachable(rest, deps_map, seen)
+    else
+      reachable(Map.get(deps_map, node, []) ++ rest, deps_map, Map.put(seen, node, true))
+    end
+  end
+
+  # Returns `{sorted, remaining}`: `remaining` is non-empty when there's a
+  # cycle. Nodes that become ready together are ordered by `sort_key`.
+  defp kahns_sort(nodes, deps_map, sort_key) do
+    do_kahns_sort([], MapSet.new(nodes), deps_map, sort_key)
+  end
+
+  defp do_kahns_sort(sorted, remaining, deps_map, sort_key) do
     ready =
       remaining
-      |> Enum.filter(fn resource ->
-        deps = Map.get(deps_map, resource, [])
+      |> Enum.filter(fn node ->
+        deps = Map.get(deps_map, node, [])
         Enum.all?(deps, fn dep -> not MapSet.member?(remaining, dep) end)
       end)
-      |> Enum.sort_by(&inspect/1)
+      |> Enum.sort_by(sort_key)
 
     case ready do
       [] ->
@@ -612,50 +930,57 @@ defmodule AshTypescript.Codegen.SchemaCore do
 
       _ ->
         new_remaining = Enum.reduce(ready, remaining, &MapSet.delete(&2, &1))
-        do_kahns_sort(sorted ++ ready, new_remaining, deps_map)
+        do_kahns_sort(sorted ++ ready, new_remaining, deps_map, sort_key)
     end
   end
 
-  defp find_resource_dependencies(resource, resource_set, resource_lookup) do
+  defp find_resource_dependencies(formatter, resource, resource_set, resource_lookup) do
     api_resource = Ash.Info.Manifest.get_resource!(resource_lookup, resource)
 
     api_resource
     |> Ash.Info.Manifest.Resource.fields_by_kind(:attribute)
-    |> Enum.flat_map(fn attr -> extract_resource_deps_from_spec(attr.type, resource_set) end)
+    |> Enum.flat_map(&resource_deps(formatter, &1.type, resource_set, %{}))
     |> Enum.uniq()
   end
 
-  # Walks a resolved `%Ash.Info.Manifest.Type{}` and returns the embedded/instance_of
-  # resource modules it depends on (those present in `resource_set`).
-  defp extract_resource_deps_from_spec(%SpecType{kind: :array, item_type: item}, resource_set) do
-    extract_resource_deps_from_spec(item, resource_set)
+  # The resource schemas (those in `resource_set`) a type references eagerly:
+  # through arrays, union members, inline typed containers and inline
+  # (unnamed) named types. A named custom-type schema references resources
+  # lazily, so the walk stops at one. `named` guards recursive named types: the
+  # modules being expanded, as the keys of a plain map (dialyzer flags a
+  # `MapSet` threaded through this recursion as opaque).
+  defp resource_deps(formatter, %SpecType{kind: :array, item_type: item}, set, named),
+    do: resource_deps(formatter, item, set, named)
+
+  defp resource_deps(_formatter, %SpecType{kind: kind} = type, set, _named)
+       when kind in [:embedded_resource, :resource],
+       do: in_set(SpecType.effective_resource(type), set)
+
+  defp resource_deps(formatter, %SpecType{kind: :union} = union, set, named),
+    do: Enum.flat_map(union.members || [], &resource_deps(formatter, &1.type, set, named))
+
+  defp resource_deps(formatter, %SpecType{kind: kind} = container, set, named)
+       when kind in [:map, :keyword, :tuple, :struct],
+       do: field_resource_deps(formatter, container, set, named)
+
+  defp resource_deps(formatter, %SpecType{kind: :type_ref, module: module} = type, set, named) do
+    definition = Introspection.named_type_definition(module)
+
+    cond do
+      Map.has_key?(named, module) -> []
+      map_entry_schema(formatter, type) != nil -> []
+      custom_type_schema_name(formatter, definition) != nil -> []
+      true -> resource_deps(formatter, definition, set, Map.put(named, module, true))
+    end
   end
 
-  defp extract_resource_deps_from_spec(
-         %SpecType{kind: :embedded_resource, resource_module: mod},
-         resource_set
-       )
-       when not is_nil(mod) do
-    if MapSet.member?(resource_set, mod), do: [mod], else: []
+  defp resource_deps(_formatter, _type, _set, _named), do: []
+
+  defp field_resource_deps(formatter, %SpecType{} = container, set, named) do
+    container
+    |> SpecType.get_fields()
+    |> Enum.flat_map(&resource_deps(formatter, &1.type, set, named))
   end
 
-  defp extract_resource_deps_from_spec(
-         %SpecType{kind: :resource, resource_module: mod},
-         resource_set
-       )
-       when not is_nil(mod) do
-    if MapSet.member?(resource_set, mod), do: [mod], else: []
-  end
-
-  defp extract_resource_deps_from_spec(
-         %SpecType{kind: :struct, instance_of: inst},
-         resource_set
-       )
-       when not is_nil(inst) do
-    if Spark.Dsl.is?(inst, Ash.Resource) and MapSet.member?(resource_set, inst),
-      do: [inst],
-      else: []
-  end
-
-  defp extract_resource_deps_from_spec(_type, _resource_set), do: []
+  defp in_set(module, set), do: if(MapSet.member?(set, module), do: [module], else: [])
 end

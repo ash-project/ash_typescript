@@ -38,11 +38,11 @@ end
 
 ### Configuration Options
 
-- `show_metadata: nil` (default) - All metadata fields from the action are exposed
+- `show_metadata: nil` (default) or `true` - All metadata fields from the action are exposed
 - `show_metadata: false` or `[]` - Metadata is completely disabled
 - `show_metadata: [:field1, :field2]` - Only specified fields are exposed
 
-Listed fields are validated at compile time — naming a field the action's `metadata` declarations don't define is a compile error.
+Listed fields are checked when the manifest compiles: naming a field the action's `metadata` declarations don't define is reported as a compile warning (an error under `mix compile --warnings-as-errors`), and `mix ash_typescript.codegen` fails with it.
 
 ## TypeScript Usage
 
@@ -92,7 +92,8 @@ import { createTask } from './ash_rpc';
 const result = await createTask({
   fields: ["id", "title"],
   input: { title: "New Task" },
-  // Select which metadata fields to receive — without this, `metadata` is typed empty
+  // Select which metadata fields to read; without it the response still
+  // carries every exposed metadata field, but `metadata` is typed `{}`
   metadataFields: ["operationId", "createdAtServer"]
 });
 
@@ -130,13 +131,16 @@ const tasksPartial = await readLimited({
   metadataFields: ["processingTimeMs"]
 });
 
-// Silently filtered: Non-exposed fields are ignored
-const tasksFiltered = await readLimited({
+// ❌ Rejected: apiVersion is not exposed
+const tasksRejected = await readLimited({
   fields: ["id", "title"],
-  metadataFields: ["processingTimeMs", "apiVersion"]  // apiVersion not exposed
+  metadataFields: ["processingTimeMs", "apiVersion"]
 });
-// Result will only include processingTimeMs, apiVersion is filtered out
 ```
+
+A `metadataFields` entry that isn't the client name of an exposed metadata field
+fails the request with one `unknown_metadata_fields` error: the unknown entries
+are in `fields`, and the names the action allows are in `details.allowedFields`.
 
 ## Field Name Formatting
 
@@ -154,6 +158,15 @@ result.metadata.processingTimeMs   // Formatted
 result.metadata.cacheStatus        // Formatted
 ```
 
+A metadata field of a typed map or struct type is sent with its declared fields
+only, under their client names.
+
+Metadata values are plain data: there is no field selection inside them. A
+resource value (embedded or not) is typed as an object of its public
+attributes, and a union as one `{ member: value }` object per member. A
+resource that contains itself is expanded once; inside it, its own type is
+`Record<string, any>`.
+
 ## Type Safety
 
 Generated TypeScript types include metadata fields with full type inference:
@@ -163,12 +176,17 @@ Generated TypeScript types include metadata fields with full type inference:
 type TaskWithMetadata = {
   id: string;
   title: string;
-  processingTimeMs?: number | null;    // Metadata field
-  cacheStatus?: string | null;         // Metadata field
-  apiVersion?: string | null;          // Metadata field
+  processingTimeMs: number;            // Metadata field (allow_nil? false)
+  cacheStatus: string | null;          // Metadata field (allow_nil? true)
+  apiVersion: string | null;           // Metadata field (allow_nil? true)
 }
 
-// For mutations with separate metadata
+// A selected metadata field is always present in the response; a nilable one
+// that the action didn't set is `null`.
+
+// For mutations with separate metadata. The generated type is
+// `metadata: Pick<CreateTaskMetadata, MetadataFields[number]>`, so it holds the
+// fields listed in `metadataFields`; this is the type after selecting both:
 type CreateTaskResult = {
   success: true;
   data: {
@@ -181,7 +199,7 @@ type CreateTaskResult = {
   }
 } | {
   success: false;
-  errors: Array<ErrorType>;
+  errors: AshRpcError[];
 }
 ```
 
@@ -239,7 +257,7 @@ if (tasks.success) {
 const result = await createTask({
   fields: ["id", "title"],
   input: { title: "New Task" },
-  metadataFields: ["field1"]  // Mapped names
+  metadataFields: ["field1", "isCached"]  // Mapped names
 });
 
 if (result.success) {
@@ -251,23 +269,41 @@ if (result.success) {
 
 ## Compile-time Verification
 
-AshTypescript includes compile-time verification that detects invalid metadata field names:
+Compiling the manifest checks the client name of every metadata field an RPC
+action exposes (all of them when `show_metadata` isn't set), with every other
+generated name. A formatted name from a field with a `?` or an underscore before a
+digit, or any name that isn't a TypeScript identifier, fails the compile:
 
 ```
-Invalid metadata field names found in show_metadata configuration.
+Invalid generated names found.
 
-Invalid metadata field name in RPC action:
-  - RPC action: read_with_metadata (action: read)
-  - Field: field_1
-  - Suggested: field1
-  - Reason: Contains question marks or numbers preceded by underscores
+Client names (keys of generated objects) must be TypeScript identifiers
+([A-Za-z_$][A-Za-z0-9_$]*). A name the formatter makes from a raw name with an underscore
+before a digit (line_1) is rejected too, since its client name (line1) doesn't tell line_1
+from line1.
 
-Metadata field names must be valid TypeScript identifiers and cannot conflict with resource fields.
+  Resource MyApp.Task:
+    - metadata :field_1 of RPC action :read_tasks → "field1" (formatted), underscore before a digit: add it to the RPC action's metadata_field_names, e.g. field_1: "field1"
 ```
+
+A `metadata_field_names` value is used as written, so it only has to be an
+identifier (`field_1: "field_1"` is accepted).
+
+Client names must also be unique. On read actions, metadata is merged into each
+record, so an exposed metadata field's client name can't be one of the resource's
+field client names, and two exposed metadata fields of one action can't share a
+client name. Compiling the manifest raises `AshRpc.Manifest.NameCollisionError`:
+
+```
+Client name collision in metadata of entrypoint "read_tasks": metadata :status and field :status of MyApp.Task both map to "status"
+```
+
+Rename the metadata field, map it to another name with `metadata_field_names`, or
+leave it out of `show_metadata`.
 
 ## Next Steps
 
 - [Field Selection](../guides/field-selection.md) - Learn about field selection patterns
 - [RPC Action Options](rpc-action-options.md) - All RPC action configuration options
-- [Troubleshooting](../reference/troubleshooting.md) - Learn about field and argument name mapping
+- [Field Name Mapping](../advanced/field-name-mapping.md) - Learn about field and argument name mapping
 - [Ash Action Metadata](https://hexdocs.pm/ash/dsl-ash-resource.html#actions-read-metadata) - Learn about Ash metadata in depth

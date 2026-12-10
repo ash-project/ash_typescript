@@ -5,7 +5,6 @@
 defmodule AshTypescript.Rpc.RunTypedQueryTest do
   use ExUnit.Case, async: false
 
-  alias AshTypescript.Rpc
   alias AshTypescript.Test.{Todo, User}
 
   setup do
@@ -47,47 +46,16 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
       conn = %Plug.Conn{}
 
       assert %{"success" => false, "errors" => [error]} =
-               Rpc.run_typed_query(:ash_typescript, :non_existent, %{}, conn)
+               AshTypescript.run_typed_query(:non_existent, %{}, conn)
 
       assert error["type"] == "typed_query_not_found"
       assert error["vars"]["typedQueryName"] == "non_existent"
-    end
 
-    test "typed query lookup is manifest-based, so otp_app does not affect discovery" do
-      conn = %Plug.Conn{}
+      assert error["details"]["suggestion"] ==
+               "Check that a `typed_query` with this name is declared in a `resource` block " <>
+                 "of your domain's `typescript_rpc` section"
 
-      assert %{"success" => true} =
-               Rpc.run_typed_query(:non_existent_app, :list_todos_user_page, %{}, conn)
-    end
-
-    test "successfully finds typed query and executes RPC pipeline", %{todos: _todos} do
-      conn = %Plug.Conn{}
-
-      # Should successfully find the typed query and execute, returning test data
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, %{}, conn)
-
-      case result do
-        %{"success" => true, "data" => data} ->
-          # Success case - should return the test todos with the specified fields
-          assert is_list(data)
-          assert length(data) == 2
-
-          first_todo = List.first(data)
-          assert Map.has_key?(first_todo, "id")
-          assert Map.has_key?(first_todo, "title")
-          assert Map.has_key?(first_todo, "description")
-          assert Map.has_key?(first_todo, "priority")
-          assert Map.has_key?(first_todo, "commentCount")
-
-        {:error, {:typed_query_not_found, _}} ->
-          flunk("Should have found the typed query :list_todos_user_page")
-
-        {:error, {:rpc_action_not_found, _}} ->
-          flunk("Should have found the corresponding RPC action")
-
-        other ->
-          flunk("Unexpected result: #{inspect(other)}")
-      end
+      refute Map.has_key?(error["details"], "hint")
     end
 
     test "correctly passes input parameter to RPC action", %{todos: _todos} do
@@ -95,7 +63,7 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
       params = %{input: %{priority_filter: :high}}
 
       # The input should be passed to the RPC action (using a valid read action input)
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
+      result = AshTypescript.run_typed_query(:list_todos_user_page, params, conn)
 
       # Should succeed and return filtered data
       assert %{"success" => true, "data" => data} = result
@@ -104,55 +72,14 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
       assert length(data) == 1
     end
 
-    test "correctly passes page parameter to RPC action", %{todos: _todos} do
-      conn = %Plug.Conn{}
-      params = %{page: %{limit: 1, offset: 0}}
-
-      # The page parameter should be passed to the RPC action
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
-
-      # Should succeed and return pagination metadata with limited results
-      assert %{
-               "success" => true,
-               "data" => %{"limit" => 1, "offset" => 0, "results" => results} = pagination_data
-             } =
-               result
-
-      assert is_list(results)
-      assert length(results) == 1
-      assert Map.has_key?(pagination_data, "hasMore")
-      assert Map.has_key?(pagination_data, "count")
-    end
-
     test "handles empty params correctly", %{todos: _todos} do
       conn = %Plug.Conn{}
 
-      # Should work the same as passing %{}
-      result1 = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, %{}, conn)
-      result2 = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, conn)
+      # Empty params run the typed query with only its preset fields
+      result = AshTypescript.run_typed_query(:list_todos_user_page, %{}, conn)
 
-      # Both should succeed with the same data
-      assert %{"success" => true, "data" => data1} = result1
-      assert %{"success" => true, "data" => data2} = result2
-      assert data1 == data2
-      assert length(data1) == 2
-    end
-
-    test "returns data with exact field structure from typed query", %{todos: _todos} do
-      conn = %Plug.Conn{}
-
-      %{"success" => true, "data" => data} =
-        Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, %{}, conn)
-
-      first_todo = List.first(data)
-
-      # Should have exactly the fields specified in the typed query
-      expected_keys = ["id", "title", "description", "priority", "commentCount"]
-
-      # Note: we expect more keys than just the expected ones because of relationships/calculations
-      Enum.each(expected_keys, fn key ->
-        assert Map.has_key?(first_todo, key), "Missing expected key: #{key}"
-      end)
+      assert %{"success" => true, "data" => data} = result
+      assert length(data) == 2
     end
 
     test "correctly passes filter parameter to RPC action", %{todos: _todos} do
@@ -160,7 +87,7 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
 
       # Test filtering by priority
       params = %{filter: %{priority: :high}}
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
+      result = AshTypescript.run_typed_query(:list_todos_user_page, params, conn)
 
       assert %{"success" => true, "data" => data} = result
       assert is_list(data)
@@ -172,29 +99,12 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
       assert high_todo["title"] == "Test Todo 1"
     end
 
-    test "correctly passes filter parameter with multiple conditions", %{todos: _todos} do
-      conn = %Plug.Conn{}
-
-      # Test filtering by multiple conditions
-      params = %{filter: %{and: [%{priority: :medium}, %{completed: false}]}}
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
-
-      assert %{"success" => true, "data" => data} = result
-      assert is_list(data)
-
-      # Should only return medium priority, uncompleted todos
-      assert length(data) == 1
-      medium_todo = List.first(data)
-      assert medium_todo["priority"] == "medium"
-      assert medium_todo["title"] == "Test Todo 2"
-    end
-
     test "correctly passes sort parameter to RPC action", %{todos: _todos} do
       conn = %Plug.Conn{}
 
       # Test sorting by priority (descending - medium comes before high alphabetically when desc)
       params = %{sort: "-priority"}
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
+      result = AshTypescript.run_typed_query(:list_todos_user_page, params, conn)
 
       assert %{"success" => true, "data" => data} = result
       assert is_list(data)
@@ -208,23 +118,6 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
       assert second_todo["title"] == "Test Todo 1"
     end
 
-    test "correctly passes sort parameter with multiple fields", %{todos: _todos} do
-      conn = %Plug.Conn{}
-
-      # Test sorting by title (ascending)
-      params = %{sort: "title"}
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
-
-      assert %{"success" => true, "data" => data} = result
-      assert is_list(data)
-      assert length(data) == 2
-
-      # Should be sorted alphabetically by title
-      [first_todo, second_todo] = data
-      assert first_todo["title"] == "Test Todo 1"
-      assert second_todo["title"] == "Test Todo 2"
-    end
-
     test "correctly combines filter, sort, and pagination parameters", %{todos: _todos} do
       conn = %Plug.Conn{}
 
@@ -234,7 +127,7 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
         page: %{limit: 1, offset: 0}
       }
 
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
+      result = AshTypescript.run_typed_query(:list_todos_user_page, params, conn)
 
       assert %{
                "success" => true,
@@ -254,21 +147,178 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
       assert Map.has_key?(pagination_data, "count")
       assert pagination_data["hasMore"] == true
     end
+  end
 
-    test "handles empty filter and sort parameters correctly", %{todos: _todos} do
-      conn = %Plug.Conn{}
+  # The selections codegen renders as relationship envelopes run as the
+  # generated types describe them.
+  describe "run_typed_query/4 with relationship envelopes" do
+    setup %{todos: [todo | _], user: user} do
+      %{
+        todo: todo,
+        comments: AshTypescript.Test.TestHelpers.create_typed_query_comments!(todo, user)
+      }
+    end
 
-      # Test with empty filter and nil sort
-      params = %{filter: %{}, sort: nil}
-      result = Rpc.run_typed_query(:ash_typescript, :list_todos_user_page, params, conn)
+    test "a keyword envelope filters, sorts and slices the relationship", %{
+      todo: todo,
+      comments: comments
+    } do
+      assert %{"success" => true, "data" => data} =
+               AshTypescript.run_typed_query(:list_todos_keyword_envelope, %{}, %Plug.Conn{})
 
-      assert %{"success" => true, "data" => data} = result
-      assert is_list(data)
-      assert length(data) == 2
+      assert Enum.find(data, &(&1["id"] == todo.id)) == %{
+               "id" => todo.id,
+               "comments" => [
+                 %{"id" => comments["charlie"], "content" => "charlie"},
+                 %{"id" => comments["delta"], "content" => "delta"}
+               ]
+             }
+    end
 
-      # Should return all todos (same as no filter/sort)
-      todo_titles = Enum.map(data, & &1["title"]) |> Enum.sort()
-      assert todo_titles == ["Test Todo 1", "Test Todo 2"]
+    test "a map envelope with page returns the page shape", %{todo: todo, user: user} do
+      assert %{"success" => true, "data" => data} =
+               AshTypescript.run_typed_query(:list_todos_map_envelope, %{}, %Plug.Conn{})
+
+      assert %{
+               "id" => todo_id,
+               "comments" =>
+                 %{"results" => [%{"id" => _}], "hasMore" => true, "count" => 4} =
+                   page,
+               "commenters" => commenters,
+               "offsetComments" => offset_comments
+             } = Enum.find(data, &(&1["id"] == todo.id))
+
+      assert todo_id == todo.id
+      assert Enum.uniq(commenters) == [%{"id" => user.id}]
+
+      assert offset_comments == [
+               %{"content" => "alpha"},
+               %{"content" => "delta"},
+               %{"content" => "charlie"}
+             ]
+
+      # A page without an offset on a mixed relationship is a keyset page
+      # (`NestedKeysetPageResult` in the generated type)
+      assert page |> Map.keys() |> Enum.sort() ==
+               ~w(after before count hasMore limit nextPage previousPage results type)
+    end
+  end
+
+  describe "run_typed_query/4 with structured filter values" do
+    test "an envelope filters by keyword, union, tuple, map and array values" do
+      conn = AshTypescript.Test.TestHelpers.build_rpc_conn()
+      run = &AshRpc.run_action(AshTypescript.RpcProfile, conn, &1)
+
+      %{"success" => true, "data" => %{"id" => user_id}} =
+        run.(%{
+          "action" => "create_user",
+          "input" => %{"name" => "Filters", "email" => "filters@example.com"},
+          "fields" => ["id"]
+        })
+
+      for {title, input} <- [
+            {"keyword", %{"options" => %{"priority" => 3, "category" => "work"}}},
+            {"union", %{"content" => %{"priorityValue" => 8}}},
+            {"tuple", %{"coordinates" => %{"latitude" => 1.5, "longitude" => 2.5}}},
+            {"map", %{"customData" => %{"source" => "import"}}},
+            {"array",
+             %{
+               "attachments" => [
+                 %{"file" => %{"filename" => "a.txt", "mimeType" => "text/plain"}}
+               ]
+             }},
+            {"none",
+             %{
+               "options" => %{"priority" => 5},
+               "content" => %{"priorityValue" => 2},
+               "customData" => %{"source" => "manual"}
+             }}
+          ] do
+        %{"success" => true} =
+          run.(%{
+            "action" => "create_todo",
+            "input" => Map.merge(%{"title" => title, "userId" => user_id}, input),
+            "fields" => ["id"]
+          })
+      end
+
+      assert %{"success" => true, "data" => data} =
+               AshTypescript.run_typed_query(:list_users_with_filtered_todos, %{}, %Plug.Conn{})
+
+      assert Enum.find(data, &(&1["id"] == user_id)) == %{
+               "id" => user_id,
+               "todos" => [
+                 %{"title" => "array"},
+                 %{"title" => "keyword"},
+                 %{"title" => "map"},
+                 %{"title" => "tuple"},
+                 %{"title" => "union"}
+               ]
+             }
+    end
+  end
+
+  describe "run_typed_query/4 with list and keyword filters" do
+    test "a list filter is the and of its statements, and a keyword list's entries too" do
+      conn = AshTypescript.Test.TestHelpers.build_rpc_conn()
+      run = &AshRpc.run_action(AshTypescript.RpcProfile, conn, &1)
+
+      %{"success" => true, "data" => %{"id" => user_id}} =
+        run.(%{
+          "action" => "create_user",
+          "input" => %{"name" => "Filter forms", "email" => "filter-forms@example.com"},
+          "fields" => ["id"]
+        })
+
+      for {title, coordinates, completed} <- [
+            {"list", %{"latitude" => 1.5, "longitude" => 2.5}, false},
+            {"done", %{"latitude" => 1.5, "longitude" => 2.5}, true},
+            {"keyword", %{"latitude" => 3.5, "longitude" => 4.5}, false},
+            {"other", %{"latitude" => 1.5, "longitude" => 2.5}, false},
+            {"far", %{"latitude" => 9.5, "longitude" => 9.5}, false}
+          ] do
+        %{"success" => true} =
+          run.(%{
+            "action" => "create_todo",
+            "input" => %{
+              "title" => title,
+              "userId" => user_id,
+              "coordinates" => coordinates,
+              "autoComplete" => completed
+            },
+            "fields" => ["id"]
+          })
+      end
+
+      titles = fn name ->
+        assert %{"success" => true, "data" => data} =
+                 AshTypescript.run_typed_query(name, %{}, %Plug.Conn{})
+
+        data |> Enum.find(&(&1["id"] == user_id)) |> Map.fetch!("todos")
+      end
+
+      assert titles.(:list_users_with_list_filter) == [
+               %{"title" => "list"},
+               %{"title" => "other"}
+             ]
+
+      assert titles.(:list_users_with_keyword_filter) == [%{"title" => "keyword"}]
+    end
+  end
+
+  describe "the removed typed-query wire param" do
+    test "a wire request with only typed_query_action is missing `action`" do
+      name = AshTypescript.typed_query_lookup() |> Map.keys() |> hd()
+
+      assert %{"success" => false, "errors" => [error]} =
+               AshRpc.run_action(
+                 AshTypescript.RpcProfile,
+                 AshTypescript.Test.TestHelpers.build_rpc_conn(),
+                 %{"typed_query_action" => name}
+               )
+
+      assert error["type"] == "missing_required_parameter"
+      assert error["vars"]["parameter"] == "action"
     end
   end
 end

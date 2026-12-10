@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 # A domain that carries the AshTypescript.Rpc extension but exposes none of its
-# resources through `typescript_rpc`. Registered under a dedicated (fake) OTP
-# app inside the tests below so the missing-RPC-config warning can be exercised
-# without mutating the real `:ash_typescript` domain list.
+# resources through `typescript_rpc`. The tests below pass it as the domain
+# list, so the missing-RPC-config warning can be exercised without touching
+# the test manifest's domains.
 defmodule AshTypescript.Codegen.TypeDiscoveryTest.MissingRpcConfigDomain do
   @moduledoc false
   use Ash.Domain, extensions: [AshTypescript.Rpc], validate_config_inclusion?: false
@@ -34,13 +34,9 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
   alias AshTypescript.Codegen.TypeDiscovery
   alias AshTypescript.Codegen.TypeDiscoveryTest.MissingRpcConfigDomain
 
-  # Dedicated OTP app so `Ash.Info.domains/1` resolves to the domain above
-  # without touching `:ash_typescript`'s own configuration.
-  @missing_config_app :ash_typescript_type_discovery_test
-
   describe "get_rpc_resources/1" do
     test "returns all RPC resources configured in domains" do
-      rpc_resources = TypeDiscovery.get_rpc_resources(:ash_typescript)
+      rpc_resources = TypeDiscovery.get_rpc_resources(app_domains())
 
       # These are configured in test/support/domain.ex
       assert AshTypescript.Test.Todo in rpc_resources
@@ -58,16 +54,15 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
 
   describe "find_resources_missing_from_rpc_config/1" do
     test "finds resources with extension but not in typescript_rpc" do
-      result = TypeDiscovery.find_resources_missing_from_rpc_config(:ash_typescript)
+      result = TypeDiscovery.find_resources_missing_from_rpc_config(app_domains())
 
       assert is_list(result)
       assert Enum.all?(result, &is_atom/1)
     end
 
     test "reports resources carrying the extension that are absent from typescript_rpc" do
-      register_missing_config_app()
-
-      missing = TypeDiscovery.find_resources_missing_from_rpc_config(@missing_config_app, %{})
+      missing =
+        TypeDiscovery.find_resources_missing_from_rpc_config([MissingRpcConfigDomain], %{})
 
       # Both resources carry AshTypescript.Resource and neither is listed in the
       # domain's (empty) typescript_rpc block.
@@ -83,16 +78,14 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
       # its absence from the result is the rejection branch, not a missing
       # extension.
       assert AshTypescript.Resource in Spark.extensions(AshTypescript.Test.Todo)
-      assert AshTypescript.Test.Todo in TypeDiscovery.get_rpc_resources(:ash_typescript)
+      assert AshTypescript.Test.Todo in TypeDiscovery.get_rpc_resources(app_domains())
 
-      missing = TypeDiscovery.find_resources_missing_from_rpc_config(:ash_typescript)
+      missing = TypeDiscovery.find_resources_missing_from_rpc_config(app_domains())
 
       refute AshTypescript.Test.Todo in missing
     end
 
     test "does not report embedded resources" do
-      register_missing_config_app()
-
       # Claim PostComment is embedded via the resource lookup - the only way to
       # drive the embedded rejection branch, since Ash refuses to let embedded
       # resources be listed in a domain.
@@ -106,7 +99,7 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
 
       missing =
         TypeDiscovery.find_resources_missing_from_rpc_config(
-          @missing_config_app,
+          [MissingRpcConfigDomain],
           resource_lookup
         )
 
@@ -119,7 +112,7 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
       assert Ash.Resource.Info.embedded?(AshTypescript.Test.TodoMetadata)
 
       refute AshTypescript.Test.TodoMetadata in TypeDiscovery.find_resources_missing_from_rpc_config(
-               :ash_typescript
+               app_domains()
              )
     end
   end
@@ -133,7 +126,7 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
         Application.put_env(:ash_typescript, :warn_on_missing_rpc_config, false)
         Application.put_env(:ash_typescript, :warn_on_non_rpc_references, false)
 
-        assert TypeDiscovery.build_rpc_warnings(:ash_typescript) == nil
+        assert TypeDiscovery.build_rpc_warnings(app_domains()) == nil
       after
         if original_missing do
           Application.put_env(:ash_typescript, :warn_on_missing_rpc_config, original_missing)
@@ -157,7 +150,7 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
         Application.put_env(:ash_typescript, :warn_on_missing_rpc_config, false)
         Application.put_env(:ash_typescript, :warn_on_non_rpc_references, true)
 
-        output = TypeDiscovery.build_rpc_warnings(:ash_typescript)
+        output = TypeDiscovery.build_rpc_warnings(app_domains())
 
         # The non-RPC references section still fires, so there IS output to
         # inspect - the missing-config section must simply be absent from it.
@@ -185,14 +178,14 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
 
       try do
         resource_lookup = AshTypescript.resource_lookup()
-        rpc_resources = TypeDiscovery.get_rpc_resources(:ash_typescript)
+        rpc_resources = TypeDiscovery.get_rpc_resources(app_domains())
 
         # Sanity check: with the flag on, this exact call DOES emit the section.
         Application.put_env(:ash_typescript, :warn_on_missing_rpc_config, false)
         Application.put_env(:ash_typescript, :warn_on_non_rpc_references, true)
 
         enabled_output =
-          TypeDiscovery.build_rpc_warnings(:ash_typescript, resource_lookup, rpc_resources)
+          TypeDiscovery.build_rpc_warnings(app_domains(), resource_lookup, rpc_resources)
 
         assert enabled_output =~ "Found non-RPC resources referenced by RPC resources"
 
@@ -200,7 +193,7 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
         Application.put_env(:ash_typescript, :warn_on_non_rpc_references, false)
 
         output =
-          TypeDiscovery.build_rpc_warnings(:ash_typescript, resource_lookup, rpc_resources)
+          TypeDiscovery.build_rpc_warnings(app_domains(), resource_lookup, rpc_resources)
 
         assert output == nil,
                "expected no warnings at all: the non-RPC section is suppressed and no " <>
@@ -228,7 +221,7 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
         Application.put_env(:ash_typescript, :warn_on_missing_rpc_config, false)
         Application.put_env(:ash_typescript, :warn_on_non_rpc_references, true)
 
-        output = TypeDiscovery.build_rpc_warnings(:ash_typescript)
+        output = TypeDiscovery.build_rpc_warnings(app_domains())
 
         assert output != nil
         assert output =~ "Found non-RPC resources referenced by RPC resources"
@@ -350,9 +343,8 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
   describe "missing RPC config warning content" do
     test "missing RPC config warning contains correct explanatory text" do
       set_warning_flags(true, false)
-      register_missing_config_app()
 
-      output = TypeDiscovery.build_rpc_warnings(@missing_config_app, %{}, [])
+      output = TypeDiscovery.build_rpc_warnings([MissingRpcConfigDomain], %{}, [])
 
       assert output != nil
 
@@ -379,15 +371,14 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
 
     test "warning message includes proper formatting" do
       set_warning_flags(true, true)
-      register_missing_config_app()
 
       # Missing-config section comes from the fake app's domain, the non-RPC
       # section from the real resource lookup - so both sections fire.
       output =
         TypeDiscovery.build_rpc_warnings(
-          @missing_config_app,
+          [MissingRpcConfigDomain],
           AshTypescript.resource_lookup(),
-          TypeDiscovery.get_rpc_resources(:ash_typescript)
+          TypeDiscovery.get_rpc_resources(app_domains())
         )
 
       assert output != nil
@@ -405,17 +396,14 @@ defmodule AshTypescript.Codegen.TypeDiscoveryTest do
   # RPC resource list. Requires the missing-config warning to be disabled.
   defp non_rpc_references_warning do
     TypeDiscovery.build_rpc_warnings(
-      :ash_typescript,
+      app_domains(),
       AshTypescript.resource_lookup(),
-      TypeDiscovery.get_rpc_resources(:ash_typescript)
+      TypeDiscovery.get_rpc_resources(app_domains())
     )
   end
 
-  defp register_missing_config_app do
-    original = Application.get_env(@missing_config_app, :ash_domains)
-    on_exit(fn -> restore_env(@missing_config_app, :ash_domains, original) end)
-    Application.put_env(@missing_config_app, :ash_domains, [MissingRpcConfigDomain])
-  end
+  # The test manifest's domains, the ones codegen passes.
+  defp app_domains, do: AshTypescript.Manifest.Custom.domains()
 
   defp set_warning_flags(missing?, non_rpc?) do
     original_missing = Application.get_env(:ash_typescript, :warn_on_missing_rpc_config)

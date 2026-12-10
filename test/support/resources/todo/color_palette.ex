@@ -5,8 +5,9 @@
 defmodule AshTypescript.Test.Todo.ColorPalette do
   @moduledoc """
   A custom type that represents a color palette stored as a map.
-  Demonstrates how custom types can provide precise TypeScript definitions
-  for complex data structures.
+  It declares its fields with `typescript_fields/0`, so decoration makes it a
+  typed map and its TypeScript is generated from the fields, and names its
+  alias with `typescript_type_alias/0`.
   """
   use Ash.Type
 
@@ -16,19 +17,11 @@ defmodule AshTypescript.Test.Todo.ColorPalette do
   @impl true
   def cast_input(nil, _), do: {:ok, nil}
 
-  # Accept atom keys
+  # Input arrives with atom keys: ash_rpc maps the declared fields' client
+  # names to them before Ash casts.
   def cast_input(%{primary: primary, secondary: secondary, accent: accent} = value, _)
       when is_binary(primary) and is_binary(secondary) and is_binary(accent) do
     {:ok, value}
-  end
-
-  # Accept string keys (from client input without field constraints)
-  def cast_input(
-        %{"primary" => primary, "secondary" => secondary, "accent" => accent},
-        _
-      )
-      when is_binary(primary) and is_binary(secondary) and is_binary(accent) do
-    {:ok, %{primary: primary, secondary: secondary, accent: accent}}
   end
 
   def cast_input(_, _), do: {:error, "must be a map with primary, secondary, and accent colors"}
@@ -46,9 +39,15 @@ defmodule AshTypescript.Test.Todo.ColorPalette do
   @impl true
   def apply_constraints(value, _constraints), do: {:ok, value}
 
-  # Custom callbacks for AshTypescript - provides TypeScript type information
-  @doc """
-  Returns the TypeScript type name for this custom type.
-  """
-  def typescript_type_name, do: "CustomTypes.ColorPalette"
+  @doc "The declared fields (ash_typescript's `typescript_fields/0` callback)."
+  def typescript_fields do
+    [
+      primary: [type: :string, allow_nil?: false],
+      secondary: [type: :string, allow_nil?: false],
+      accent: [type: :string, allow_nil?: false]
+    ]
+  end
+
+  @doc "The TypeScript alias name (ash_typescript's `typescript_type_alias/0` callback)."
+  def typescript_type_alias, do: "ColorPalette"
 end

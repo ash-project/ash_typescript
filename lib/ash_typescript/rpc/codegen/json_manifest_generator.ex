@@ -3,44 +3,51 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
-  @moduledoc """
-  Generates a machine-readable JSON manifest of all RPC actions.
+  @moduledoc false
+  # Generates a machine-readable JSON manifest of all RPC actions and typed
+  # controller routes.
+  #
+  # The JSON manifest provides structured metadata about every generated RPC function,
+  # its types, pagination support, and variants. This enables third-party packages
+  # (e.g., TanStack Query integrations) to introspect the generated API surface and
+  # build typed wrappers without coupling to ash_typescript internals.
+  #
+  # ## Schema version
+  #
+  # The manifest includes a `version` field (currently `"1.2"`, semver) so
+  # consumers can detect breaking changes to the manifest format.
+  #
+  # 1.1 adds a top-level `resources` object exposing per-relationship query
+  # capabilities (pagination/filterable/sortable) for nested relationship
+  # query options.
+  #
+  # 1.2 names each action's `resource` by its TypeScript type name (the key of
+  # `resources`; it was the module's last segment) and gives
+  # `pagination.required: false` when pagination isn't supported.
 
-  The JSON manifest provides structured metadata about every generated RPC function,
-  its types, pagination support, and variants. This enables third-party packages
-  (e.g., TanStack Query integrations) to introspect the generated API surface and
-  build typed wrappers without coupling to ash_typescript internals.
-
-  ## Schema version
-
-  The manifest includes a `version` field (currently `"1.1"`, semver) so
-  consumers can detect breaking changes to the manifest format.
-
-  1.1 adds a top-level `resources` object exposing per-relationship query
-  capabilities (pagination/filterable/sortable) for nested relationship
-  query options.
-  """
-
-  @manifest_version "1.1"
+  @manifest_version "1.2"
 
   @tc_mutation_methods [:post, :patch, :put, :delete]
 
+  alias AshTypescript.Codegen.ClientNames
+  alias AshTypescript.Codegen.Helpers, as: CodegenHelpers
   alias AshTypescript.Codegen.ImportResolver
-  alias AshTypescript.Codegen.SchemaCore
-  alias AshTypescript.Codegen.ValibotSchemaGenerator
-  alias AshTypescript.Codegen.ZodSchemaGenerator
   alias AshTypescript.Helpers
   alias AshTypescript.Manifest.Custom
-  alias AshTypescript.Rpc.Codegen.FunctionNames
-  alias AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection
+  alias AshTypescript.Rpc.Codegen.ActionExports
+  alias AshTypescript.Rpc.Codegen.Helpers.{ActionIntrospection, EntrypointOptions}
   alias AshTypescript.Rpc.Codegen.RpcConfigCollector
 
   @doc """
-  Generates a JSON manifest of all RPC actions for the given OTP application.
+  Generates a JSON manifest of all RPC actions and typed controller routes
+  for the given OTP application.
+
+  `generated_paths` are the paths of the files codegen generated (the keys
+  of `Orchestrator.generate/2`'s map): `files` lists exactly those.
 
   Returns a pretty-printed JSON string.
   """
-  def generate_json_manifest(otp_app) do
+  def generate_json_manifest(otp_app, generated_paths) do
     manifest_path = AshTypescript.Rpc.json_manifest_file()
     actions = build_actions(otp_app)
     typed_controller_routes = build_typed_controller_routes()
@@ -48,7 +55,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
     manifest = %{
       "version" => @manifest_version,
       "generatedAt" => Date.utc_today() |> Date.to_string(),
-      "files" => build_files(manifest_path),
+      "files" => build_files(manifest_path, generated_paths),
       "resources" => build_resources(otp_app),
       "actions" => actions,
       "typedControllerRoutes" => typed_controller_routes
@@ -68,7 +75,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
     |> Enum.into(%{}, fn module ->
       resource_struct = Custom.resolve_resource(module)
 
-      {AshTypescript.Codegen.Helpers.build_resource_type_name(module),
+      {CodegenHelpers.build_resource_type_name(module),
        %{"relationships" => build_relationship_capabilities(resource_struct)}}
     end)
   end
@@ -78,19 +85,12 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
   # enable flags are already on each action entry — consumers combine both,
   # matching the type-system semantics.
   defp build_relationship_capabilities(resource_struct) do
-    formatter = AshTypescript.Rpc.output_field_formatter()
-
     resource_struct.relationships
     |> Enum.filter(fn {_name, rel} ->
-      rel.cardinality == :many and
-        Custom.typescript_resource?(Custom.resolve_resource(rel.destination))
+      rel.cardinality == :many and CodegenHelpers.exposed_relationship?(rel)
     end)
     |> Enum.into(%{}, fn {name, rel} ->
-      client_name =
-        Custom.formatted_field_name(resource_struct, name, formatter) ||
-          AshTypescript.FieldFormatter.format_field_name(name, formatter)
-
-      {client_name,
+      {ClientNames.resource_field(resource_struct, name),
        %{
          "pagination" => to_string(Custom.relationship_pagination(rel)),
          "filterable" => rel.filterable?,
@@ -110,52 +110,22 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
     |> Enum.map(&build_action_entry/1)
   end
 
-  defp build_files(manifest_path) do
-    files = %{}
+  # One entry per configured output that codegen generated: an output it
+  # skipped (no RPC output, no types to share, no listed channels, …) isn't
+  # listed even when its path is configured.
+  defp build_files(manifest_path, generated_paths) do
+    generated = MapSet.new(generated_paths)
 
-    files =
-      case Application.get_env(:ash_typescript, :output_file) do
-        nil -> files
-        path -> Map.put(files, "rpc", file_entry(manifest_path, path))
-      end
-
-    files = Map.put(files, "types", file_entry(manifest_path, AshTypescript.types_output_file()))
-
-    files =
-      if AshTypescript.Rpc.generate_zod_schemas?() do
-        Map.put(files, "zod", file_entry(manifest_path, AshTypescript.zod_output_file()))
-      else
-        files
-      end
-
-    files =
-      if AshTypescript.Rpc.generate_valibot_schemas?() do
-        Map.put(files, "valibot", file_entry(manifest_path, AshTypescript.valibot_output_file()))
-      else
-        files
-      end
-
-    files =
-      case AshTypescript.routes_output_file() do
-        nil ->
-          files
-
-        path ->
-          if AshTypescript.TypedController.Codegen.RouteConfigCollector.get_typed_controllers() !=
-               [] do
-            Map.put(files, "routes", file_entry(manifest_path, path))
-          else
-            files
-          end
-      end
-
-    files =
-      case AshTypescript.typed_channels_output_file() do
-        nil -> files
-        path -> Map.put(files, "typedChannels", file_entry(manifest_path, path))
-      end
-
-    files
+    [
+      {"rpc", Application.get_env(:ash_typescript, :output_file)},
+      {"types", AshTypescript.types_output_file()},
+      {"zod", AshTypescript.zod_output_file()},
+      {"valibot", AshTypescript.valibot_output_file()},
+      {"routes", AshTypescript.routes_output_file()},
+      {"typedChannels", AshTypescript.typed_channels_output_file()}
+    ]
+    |> Enum.filter(fn {_key, path} -> path && MapSet.member?(generated, path) end)
+    |> Map.new(fn {key, path} -> {key, file_entry(manifest_path, path)} end)
   end
 
   defp file_entry(manifest_path, file_path) do
@@ -187,113 +157,67 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
   end
 
   defp build_action_entry({resource, action, rpc_action, domain, resource_config}) do
-    rpc_action_name = to_string(rpc_action.name)
-    pascal_name = Helpers.snake_to_pascal_case(rpc_action_name)
-    function_name = FunctionNames.execution(rpc_action_name)
     resource_name = resource |> Module.split() |> List.last()
     namespace = RpcConfigCollector.resolve_namespace(domain, resource_config, rpc_action)
 
-    action = augment_action_with_rpc_settings(action, rpc_action)
-
-    has_fields = has_fields?(action)
-    is_get_action = is_get_action?(action, rpc_action)
-
-    is_optional_pagination =
-      action.type == :read and
-        not is_get_action and
-        ActionIntrospection.action_supports_pagination?(action) and
-        not ActionIntrospection.action_requires_pagination?(action) and
-        has_fields
+    entrypoint = EntrypointOptions.entrypoint!(rpc_action)
+    action = EntrypointOptions.mark_get(entrypoint, action)
+    exports = ActionExports.build(resource, action, rpc_action)
+    is_get_action = EntrypointOptions.get?(entrypoint, action)
 
     input_requirement = ActionIntrospection.action_input_type(action)
 
-    show_validation = AshTypescript.Rpc.generate_validation_functions?()
-    show_channel = AshTypescript.Rpc.generate_phx_channel_rpc_actions?()
-
-    # Validation and channel functions exist for every action, but an input
-    # schema is only emitted when the action actually has inputs — so these two
-    # variants are per-action, not just "is the library enabled".
-    has_schema? = SchemaCore.action_has_schema?(action)
-    show_zod = AshTypescript.Rpc.generate_zod_schemas?() and has_schema?
-    show_valibot = AshTypescript.Rpc.generate_valibot_schemas?() and has_schema?
-
     %{
-      "functionName" => function_name,
+      "functionName" => exports.function,
       "actionType" => to_string(action.type),
       "get" => is_get_action,
       "namespace" => namespace,
-      "resource" => resource_name,
+      # The TypeScript type name, the key of `resources`.
+      "resource" => CodegenHelpers.build_resource_type_name(resource),
       "description" => get_description(rpc_action, action, resource_name),
       "deprecated" => build_deprecated(rpc_action),
       "see" =>
         (rpc_action.see || [])
         |> Enum.map(&Helpers.format_output_field/1),
       "input" => build_input_info(input_requirement),
-      "types" =>
-        build_types(pascal_name, resource, action, rpc_action, has_fields, is_optional_pagination),
+      "types" => build_types(exports),
       "pagination" => build_pagination(action, is_get_action),
-      "enableFilter" => Map.get(rpc_action, :enable_filter?, true),
-      "enableSort" => Map.get(rpc_action, :enable_sort?, true),
+      "enableFilter" => EntrypointOptions.filter_enabled?(entrypoint),
+      "enableSort" => EntrypointOptions.sort_enabled?(entrypoint),
       "variants" => %{
-        "validation" => show_validation,
-        "zod" => show_zod,
-        "valibot" => show_valibot,
-        "channel" => show_channel,
-        "validationChannel" => show_validation and show_channel
+        "validation" => not is_nil(exports.validation),
+        "zod" => not is_nil(exports.zod_schema),
+        "valibot" => not is_nil(exports.valibot_schema),
+        "channel" => not is_nil(exports.channel),
+        "validationChannel" => not is_nil(exports.validation_channel)
       },
       "variantNames" =>
-        build_variant_names(
-          rpc_action_name,
-          show_validation,
-          show_zod,
-          show_valibot,
-          show_channel
+        put_present(%{},
+          validation: exports.validation,
+          zod: exports.zod_schema,
+          valibot: exports.valibot_schema,
+          channel: exports.channel,
+          validationChannel: exports.validation_channel
         )
     }
   end
 
-  defp build_types(pascal_name, resource, action, rpc_action, has_fields, is_optional_pagination) do
-    ts_resource_name = AshTypescript.Codegen.Helpers.build_resource_type_name(resource)
+  # `inferResult` is the field-generic result type, so it is listed with
+  # `fields` only (a non-selectable generic action's `Infer…Result` takes no
+  # field selection). `filterInput` is the resource's filter type, present when
+  # the function's config takes a `filter`.
+  defp build_types(%ActionExports{} = exports) do
+    put_present(%{"result" => exports.result},
+      fields: exports.fields,
+      inferResult: exports.fields && exports.infer_result,
+      input: exports.input,
+      config: exports.config,
+      filterInput: exports.filter_input
+    )
+  end
 
-    base = %{
-      "result" => "#{pascal_name}Result"
-    }
-
-    base =
-      if has_fields do
-        base
-        |> Map.put("fields", "#{pascal_name}Fields")
-        |> Map.put("inferResult", "Infer#{pascal_name}Result")
-      else
-        base
-      end
-
-    # Same predicate as the Input type emitter (input_types.ex) and the export
-    # collector — destroy actions with inputs get an Input type too.
-    base =
-      if has_input?(action) do
-        Map.put(base, "input", FunctionNames.input_type(rpc_action.name))
-      else
-        base
-      end
-
-    base =
-      if is_optional_pagination do
-        Map.put(base, "config", "#{pascal_name}Config")
-      else
-        base
-      end
-
-    enable_filter? = Map.get(rpc_action, :enable_filter?, true)
-
-    base =
-      if action.type == :read and enable_filter? do
-        Map.put(base, "filterInput", "#{ts_resource_name}FilterInput")
-      else
-        base
-      end
-
-    base
+  defp put_present(map, entries) do
+    for {key, value} <- entries, value, into: map, do: {to_string(key), value}
   end
 
   defp build_pagination(action, is_get_action) do
@@ -301,7 +225,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
 
     %{
       "supported" => supports,
-      "required" => ActionIntrospection.action_requires_pagination?(action),
+      "required" => supports and ActionIntrospection.action_requires_pagination?(action),
       "offset" =>
         if(supports,
           do: ActionIntrospection.action_supports_offset_pagination?(action),
@@ -322,60 +246,10 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
 
   defp build_deprecated(rpc_action) do
     case Map.get(rpc_action, :deprecated) do
-      nil -> false
-      false -> false
+      unset when unset in [nil, false] -> false
       true -> true
       message when is_binary(message) -> message
     end
-  end
-
-  defp build_variant_names(rpc_action_name, show_validation, show_zod, show_valibot, show_channel) do
-    names = %{}
-
-    names =
-      if show_validation do
-        Map.put(names, "validation", FunctionNames.validation(rpc_action_name))
-      else
-        names
-      end
-
-    names =
-      if show_zod do
-        Map.put(names, "zod", SchemaCore.action_schema_name(ZodSchemaGenerator, rpc_action_name))
-      else
-        names
-      end
-
-    names =
-      if show_valibot do
-        Map.put(
-          names,
-          "valibot",
-          SchemaCore.action_schema_name(ValibotSchemaGenerator, rpc_action_name)
-        )
-      else
-        names
-      end
-
-    names =
-      if show_channel do
-        Map.put(names, "channel", FunctionNames.channel(rpc_action_name))
-      else
-        names
-      end
-
-    names =
-      if show_validation and show_channel do
-        Map.put(
-          names,
-          "validationChannel",
-          FunctionNames.validation_channel(rpc_action_name)
-        )
-      else
-        names
-      end
-
-    names
   end
 
   defp get_description(rpc_action, action, resource_name) do
@@ -397,56 +271,11 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
   defp default_description(:action, resource_name),
     do: "Execute generic action on #{resource_name}"
 
-  # Mirrors Rpc.Codegen.augment_action_with_rpc_settings/3
-  defp augment_action_with_rpc_settings(action, rpc_action) do
-    rpc_get? = Map.get(rpc_action, :get?, false)
-    rpc_get_by = Map.get(rpc_action, :get_by) || []
-
-    cond do
-      rpc_get? ->
-        Map.put(action, :get?, true)
-
-      rpc_get_by != [] ->
-        action |> Map.put(:get?, true) |> Map.put(:rpc_get_by_fields, rpc_get_by)
-
-      true ->
-        action
-    end
-  end
-
-  defp is_get_action?(action, rpc_action) do
-    ash_get? = Map.get(action, :get?, false)
-    rpc_get? = Map.get(rpc_action, :get?, false)
-    rpc_get_by = (Map.get(rpc_action, :get_by) || []) != []
-    ash_get? or rpc_get? or rpc_get_by
-  end
-
-  defp has_fields?(action) do
-    case action.type do
-      :destroy -> false
-      :read -> true
-      type when type in [:create, :update] -> true
-      :action -> action_has_field_selectable_return?(action)
-    end
-  end
-
-  defp action_has_field_selectable_return?(action) do
-    case ActionIntrospection.action_returns_field_selectable_type?(action) do
-      {:ok, type, _} when type in [:unconstrained_map, :array_of_unconstrained_map] -> false
-      {:ok, _, _} -> true
-      _ -> false
-    end
-  end
-
-  defp has_input?(action) do
-    ActionIntrospection.action_input_type(action) != :none
-  end
-
   # Typed controller routes
 
   defp build_typed_controller_routes do
     routes_config =
-      AshTypescript.TypedController.Codegen.RouteConfigCollector.get_typed_controllers()
+      AshTypescript.TypedController.Codegen.RouteConfigCollector.manifest_routes_config()
 
     if routes_config == [] do
       []
@@ -470,9 +299,10 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
 
     path_param_set = MapSet.new(info.path_params)
 
+    # Argument set from the manifest route; method, path, path params, function
+    # and schema names keep coming from the route info (router plus DSL route).
     input_args =
-      info.route.arguments
-      |> Enum.reject(fn arg -> MapSet.member?(path_param_set, arg.name) end)
+      Enum.reject(info.manifest_route.inputs, &MapSet.member?(path_param_set, &1.name))
 
     # A named input type exists only for the mutation fetch functions (so not
     # in :paths_only mode), whereas validation schemas are rendered for any
@@ -511,7 +341,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
         "zod",
         fn ->
           AshTypescript.TypedController.Codegen.route_zod_schema_name(
-            info.route,
+            info.manifest_route,
             info.scope_prefix
           )
         end
@@ -521,7 +351,7 @@ defmodule AshTypescript.Rpc.Codegen.JsonManifestGenerator do
         "valibot",
         fn ->
           AshTypescript.TypedController.Codegen.route_valibot_schema_name(
-            info.route,
+            info.manifest_route,
             info.scope_prefix
           )
         end

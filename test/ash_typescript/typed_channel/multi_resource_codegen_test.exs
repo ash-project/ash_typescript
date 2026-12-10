@@ -68,7 +68,7 @@ defmodule AshTypescript.Test.TypedChannel.ConflictChannelA do
     topic "conflict_a:*"
 
     resource AshTypescript.Test.TypedChannel.ConflictItemA do
-      publish(:item_created)
+      publish :item_created
     end
   end
 end
@@ -84,7 +84,7 @@ defmodule AshTypescript.Test.TypedChannel.ConflictChannelB do
     topic "conflict_b:*"
 
     resource AshTypescript.Test.TypedChannel.ConflictItemB do
-      publish(:item_created)
+      publish :item_created
     end
   end
 end
@@ -104,10 +104,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
     setup do
       %{
         content:
-          Codegen.generate_channel_types(
-            AshTypescript.Test.ContentFeedChannel,
-            "content_feed:*"
-          )
+          Codegen.generate_all_channel_types([
+            {AshTypescript.Test.ContentFeedChannel, "content_feed:*"}
+          ])
       }
     end
 
@@ -155,10 +154,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
     setup do
       %{
         content:
-          Codegen.generate_channel_functions(
-            AshTypescript.Test.ContentFeedChannel,
-            "content_feed:*"
-          )
+          Codegen.generate_all_channel_functions([
+            {AshTypescript.Test.ContentFeedChannel, "content_feed:*"}
+          ])
       }
     end
 
@@ -190,7 +188,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
     setup do
       %{
         content:
-          Codegen.generate_channel_types(AshTypescript.Test.ModerationChannel, "moderation:*")
+          Codegen.generate_all_channel_types([
+            {AshTypescript.Test.ModerationChannel, "moderation:*"}
+          ])
       }
     end
 
@@ -238,10 +238,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
     setup do
       %{
         content:
-          Codegen.generate_channel_functions(
-            AshTypescript.Test.ModerationChannel,
-            "moderation:*"
-          )
+          Codegen.generate_all_channel_functions([
+            {AshTypescript.Test.ModerationChannel, "moderation:*"}
+          ])
       }
     end
 
@@ -266,7 +265,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
     setup do
       %{
         content:
-          Codegen.generate_channel_types(AshTypescript.Test.FullActivityChannel, "activity:*")
+          Codegen.generate_all_channel_types([
+            {AshTypescript.Test.FullActivityChannel, "activity:*"}
+          ])
       }
     end
 
@@ -323,10 +324,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
     setup do
       %{
         content:
-          Codegen.generate_channel_functions(
-            AshTypescript.Test.FullActivityChannel,
-            "activity:*"
-          )
+          Codegen.generate_all_channel_functions([
+            {AshTypescript.Test.FullActivityChannel, "activity:*"}
+          ])
       }
     end
 
@@ -350,7 +350,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
   describe "channel isolation — each channel only contains its declared types" do
     test "ContentFeedChannel has exactly 3 payload types" do
       content =
-        Codegen.generate_channel_types(AshTypescript.Test.ContentFeedChannel, "content_feed:*")
+        Codegen.generate_all_channel_types([
+          {AshTypescript.Test.ContentFeedChannel, "content_feed:*"}
+        ])
 
       payload_type_count = content |> String.split("export type") |> length() |> Kernel.-(1)
       # 3 payload types + 1 brand type + 1 events map + 1 handlers + 1 refs = 7 export types total
@@ -359,7 +361,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
 
     test "ModerationChannel has exactly 3 payload types" do
       content =
-        Codegen.generate_channel_types(AshTypescript.Test.ModerationChannel, "moderation:*")
+        Codegen.generate_all_channel_types([
+          {AshTypescript.Test.ModerationChannel, "moderation:*"}
+        ])
 
       payload_type_count = content |> String.split("export type") |> length() |> Kernel.-(1)
       # 3 payload types + 1 brand type + 1 events map + 1 handlers + 1 refs = 7 export types total
@@ -368,7 +372,9 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
 
     test "FullActivityChannel has exactly 7 payload types" do
       content =
-        Codegen.generate_channel_types(AshTypescript.Test.FullActivityChannel, "activity:*")
+        Codegen.generate_all_channel_types([
+          {AshTypescript.Test.FullActivityChannel, "activity:*"}
+        ])
 
       payload_type_count = content |> String.split("export type") |> length() |> Kernel.-(1)
 
@@ -531,26 +537,40 @@ defmodule AshTypescript.TypedChannel.MultiResourceCodegenTest do
   # ─────────────────────────────────────────────────────────────────
 
   describe "generate_all_channel_types/1 — payload type conflict" do
-    test "raises when same event name maps to different TypeScript types across channels" do
-      assert_raise RuntimeError, ~r/Payload type name conflict/, fn ->
-        Codegen.generate_all_channel_types([
-          {AshTypescript.Test.TypedChannel.ConflictChannelA, "conflict_a:*"},
-          {AshTypescript.Test.TypedChannel.ConflictChannelB, "conflict_b:*"}
-        ])
-      end
+    # The Conflict* channels are in no manifest module option (that would change
+    # the generated snapshots), so their payload types come from an inline manifest.
+    defp with_conflict_manifest(fun) do
+      AshTypescript.with_manifest(
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [],
+          typed_channels: [
+            AshTypescript.Test.TypedChannel.ConflictChannelA,
+            AshTypescript.Test.TypedChannel.ConflictChannelB
+          ]
+        ),
+        fun
+      )
     end
 
-    test "error message includes conflicting type name and details" do
-      error =
-        assert_raise RuntimeError, fn ->
-          Codegen.generate_all_channel_types([
-            {AshTypescript.Test.TypedChannel.ConflictChannelA, "conflict_a:*"},
-            {AshTypescript.Test.TypedChannel.ConflictChannelB, "conflict_b:*"}
-          ])
-        end
+    test "throws the conflict when same event name maps to different TypeScript types across channels" do
+      assert {:error, message} =
+               catch_throw(
+                 with_conflict_manifest(fn ->
+                   Codegen.generate_all_channel_types([
+                     {AshTypescript.Test.TypedChannel.ConflictChannelA, "conflict_a:*"},
+                     {AshTypescript.Test.TypedChannel.ConflictChannelB, "conflict_b:*"}
+                   ])
+                 end)
+               )
 
-      assert error.message =~ "ItemCreatedPayload"
-      assert error.message =~ "item_created"
+      assert message =~ "Payload type name conflict detected across typed channels."
+      assert message =~ "  ItemCreatedPayload:\n"
+
+      assert message =~
+               ~s[    event "item_created" (in AshTypescript.Test.TypedChannel.ConflictChannelA) → {id: UUID}\n]
+
+      assert message =~
+               ~s[    event "item_created" (in AshTypescript.Test.TypedChannel.ConflictChannelB) → {key: string | null}\n]
     end
 
     test "no conflict when same event name maps to identical TypeScript type" do

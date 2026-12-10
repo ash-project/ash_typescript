@@ -3,61 +3,34 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen.SchemaFormatter do
-  @moduledoc """
-  Behaviour defining the output-format interface for schema generators.
-
-  Implement this behaviour to add a new validation library target (e.g. Zod, Valibot).
-  `AshTypescript.Codegen.SchemaCore` handles all resource introspection, topological
-  sorting, and structural generation; implementations only provide the output syntax.
-
-  ## Implementing a new formatter
-
-      defmodule MyLib.SchemaFormatter do
-        @behaviour AshTypescript.Codegen.SchemaFormatter
-
-        def null_schema, do: "ml.null()"
-        def any_schema, do: "ml.any()"
-        # ...
-      end
-  """
-
-  @doc "Schema for nil / null type"
-  @callback null_schema() :: String.t()
+  @moduledoc false
+  # The output-syntax interface of the two built-in schema generators (Zod,
+  # Valibot). `AshTypescript.Codegen.SchemaCore` handles all resource
+  # introspection, topological sorting, and structural generation; the
+  # generators only provide the output syntax. The set is closed: the
+  # Orchestrator lists both, and `library/0` is `:zod | :valibot`.
 
   @doc "Fallback schema for unknown/any type"
   @callback any_schema() :: String.t()
 
   @doc """
-  Per-library schema overrides from application config, for hand-rolled custom
-  types whose generated schema needs to be controlled by hand.
-
-  Returns a keyword list of `{type_module, schema_string}` tuples. Consulted by
-  `AshTypescript.Codegen.SchemaCore` ahead of the in-tree accept-lists, mirroring
-  how `type_mapping_overrides` works on the TypeScript side.
+  The validation library this formatter targets. `AshTypescript.Codegen.SchemaCore`
+  reads the matching option (`zod` or `valibot`) of a `custom_types` entry.
   """
-  @callback mapping_overrides() :: keyword(String.t())
+  @callback library() :: :zod | :valibot
 
   @doc """
   Extra imports to inject into this formatter's generated schema file, so a
-  `mapping_overrides/0` entry can reference a schema the user authored in
-  TypeScript instead of an inline library expression.
+  `custom_types` entry's `zod` / `valibot` can name a schema the user authored
+  in TypeScript instead of an inline library expression.
 
   Returns a list of `%{import_name: String.t(), file: String.t()}` maps — the
   same shape as `import_into_generated`, but scoped per library.
   """
   @callback custom_imports() :: list(map())
 
-  @doc "Map of aggregate kind atoms to their schema strings (e.g. `%{count: \"z.number().int()\"}`)."
-  @callback aggregate_types() :: %{atom() => String.t()}
-
   @doc "Map of simple Ash type modules to schema strings — no constraint handling needed."
   @callback simple_primitives() :: %{module() => String.t()}
-
-  @doc "Map of atom-symbol primitives (e.g. `:map`) to schema strings."
-  @callback atom_primitives() :: %{atom() => String.t()}
-
-  @doc "Map of third-party Ash type modules (e.g. `AshMoney.Types.Money`) to schema strings."
-  @callback third_party_types() :: %{module() => String.t()}
 
   @doc "Build an array schema, applying outer `:min_length` and `:max_length` constraints."
   @callback format_array(inner :: String.t(), constraints :: keyword()) :: String.t()
@@ -81,6 +54,23 @@ defmodule AshTypescript.Codegen.SchemaFormatter do
   `wrap_optional`. The result is equivalent to zod's `.nullish()` shorthand.
   """
   @callback wrap_nullable(schema :: String.t()) :: String.t()
+
+  @doc """
+  A deferred reference, for a schema defined later in the file: in zod
+  `z.lazy(() => schema)`, in valibot `v.lazy(() => schema)`. Named schemas of
+  declared custom types are emitted before the resource schemas, so their
+  references to resource schemas are deferred; a resource schema on a cycle
+  is itself lazy.
+  """
+  @callback wrap_lazy(schema :: String.t()) :: String.t()
+
+  @doc """
+  The schema type a lazy schema whose values have the TypeScript type
+  `type_name` is cast to: in zod `z.ZodType<type_name>`, in valibot
+  `v.GenericSchema<type_name>`. A schema that references itself needs one,
+  since TypeScript can't infer its type.
+  """
+  @callback schema_type(type_name :: String.t()) :: String.t()
 
   @doc "Wrap a comma-joined set of `key: schema` fields in an inline object schema."
   @callback wrap_object(fields :: String.t()) :: String.t()
@@ -108,13 +98,7 @@ defmodule AshTypescript.Codegen.SchemaFormatter do
   @doc "Build a float schema, applying min/max/gt/lt constraints if present."
   @callback format_float(constraints :: keyword()) :: String.t()
 
-  @doc "Ltree type represented as an array of strings."
-  @callback ltree_array() :: String.t()
-
-  @doc "Ltree type represented as a string-or-array-of-strings union."
-  @callback ltree_union() :: String.t()
-
-  @doc ~S'The schema variable name suffix (e.g. `"Schema"` or `"ValibotSchema"`).'
+  @doc ~S'The schema variable name suffix (e.g. `"ZodSchema"` or `"ValibotSchema"`).'
   @callback schema_suffix() :: String.t()
 
   @doc "Whether schema generation is enabled in the current project config."

@@ -10,7 +10,7 @@ defmodule AshTypescript.Test.Session do
   use AshTypescript.TypedController
 
   typed_controller do
-    module_name(AshTypescript.Test.SessionController)
+    module_name AshTypescript.Test.SessionController
     namespace "auth"
 
     # Verb shortcut syntax — `get :name do ... end`
@@ -23,6 +23,14 @@ defmodule AshTypescript.Test.Session do
       run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "ProviderPage") end
       argument :provider, :string, allow_nil?: false
       argument :tab, :string
+    end
+
+    # A path param named by a reserved word: bound as `newParam` under
+    # `typed_controller_path_params_style: :args` (the `path_params_args`
+    # codegen variant)
+    get :item_page do
+      run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "ItemPage") end
+      argument :new, :string, allow_nil?: false
     end
 
     # Positional method arg syntax — `route :name, :get do ... end`
@@ -93,6 +101,19 @@ defmodule AshTypescript.Test.Session do
       returns :map
     end
 
+    # Verb shortcuts for PUT and DELETE
+    put :replace_provider do
+      run fn conn, params ->
+        Plug.Conn.send_resp(conn, 200, "ProviderReplaced=#{params.name}")
+      end
+
+      argument :name, :string, allow_nil?: false
+    end
+
+    delete :remove_provider do
+      run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "ProviderRemoved") end
+    end
+
     route :raise_error, :post do
       run fn _conn, _params -> raise "test error for show_raised_errors" end
     end
@@ -139,13 +160,55 @@ defmodule AshTypescript.Test.Session do
       returns AshTypescript.Test.RouteResultSummary
     end
 
+    # Arguments with defaults: an omitted one gets the default, whatever
+    # allow_nil?, so both are optional in TS; a sent null stays null (required
+    # for page_size, nil for label)
+    post :defaults do
+      argument :page_size, :integer, allow_nil?: false, default: 25
+      argument :label, :string, default: "none"
+
+      returns :map
+
+      constraints fields: [
+                    page_size: [type: :integer, allow_nil?: false],
+                    label: [type: :string, allow_nil?: true]
+                  ]
+
+      run fn conn, params ->
+        AshTypescript.TypedController.json(conn, %{
+          page_size: params.page_size,
+          label: params.label
+        })
+      end
+    end
+
+    # A custom scalar whose TypeScript names an `import_into_generated` module
+    # (`CustomTypes.PriorityScore`): the routes file must import it, in both
+    # `typed_controller_mode`s
+    get :score_lookup do
+      argument :score, AshTypescript.Test.Todo.PriorityScore
+      returns :map
+
+      constraints fields: [
+                    score: [type: AshTypescript.Test.Todo.PriorityScore, allow_nil?: false]
+                  ]
+
+      run fn conn, _params -> AshTypescript.TypedController.json(conn, %{score: 1}) end
+    end
+
     route :create_task, :post do
       run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "TaskCreated") end
       zod_schema_name "createTaskRouteZodSchema"
       valibot_schema_name "createTaskRouteValibotSchema"
 
       argument :title, :string, allow_nil?: false, constraints: [min_length: 1, max_length: 200]
-      argument :metadata, AshTypescript.Test.TaskMetadata, allow_nil?: false
+
+      argument :metadata, :map,
+        allow_nil?: false,
+        constraints: [
+          fields: [notes: [type: :string], priority_level: [type: :integer]]
+        ]
+
       argument :priority, :integer, constraints: [min: 1, max: 5]
 
       returns :integer

@@ -22,7 +22,7 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
       routes =
         AshTypescript.TypedController.Info.typed_controller(AshTypescript.Test.Session)
 
-      assert length(routes) == 11
+      assert length(routes) == 16
 
       route_names = Enum.map(routes, & &1.name)
       assert :auth in route_names
@@ -107,7 +107,7 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
             use AshTypescript.TypedController
 
             typed_controller do
-              module_name(AshTypescript.Test.DuplicateRoutesController)
+              module_name AshTypescript.Test.DuplicateRoutesController
 
               route :login do
                 method(:post)
@@ -156,6 +156,40 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
     end
   end
 
+  describe "route names that are Phoenix controller functions" do
+    alias AshTypescript.TypedController.Verifiers.VerifyTypedController
+
+    defp verify_routes(names) do
+      routes =
+        for name <- names do
+          %AshTypescript.TypedController.Dsl.Route{
+            name: name,
+            method: :get,
+            run: fn conn, _params -> conn end,
+            arguments: []
+          }
+        end
+
+      AshTypescript.Test.Session.spark_dsl_config()
+      |> put_in([[:typed_controller], :entities], routes)
+      |> VerifyTypedController.verify()
+    end
+
+    test "rejects :action and :call, which would replace Phoenix's dispatch" do
+      assert {:error, %Spark.Error.DslError{message: message}} =
+               verify_routes([:index, :action, :call])
+
+      assert message ==
+               "Routes named :action, :call: the generated controller would define " <>
+                 "`action/2` / `call/2`, replacing Phoenix's own, so every request would " <>
+                 "run that route. Rename them."
+    end
+
+    test "accepts other names" do
+      assert verify_routes([:index, :show, :actions]) == :ok
+    end
+  end
+
   describe "argument type validation" do
     alias AshTypescript.TypedController.Verifiers.VerifyTypedController
 
@@ -189,327 +223,6 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
   describe "argument name validation for TypeScript" do
     alias AshTypescript.TypedController.Verifiers.VerifyTypedController
 
-    # The fixtures below intentionally fail verification, so they are defined
-    # inside the capture closure to keep the `@after_verify` DslError that
-    # Elixir's parallel checker echoes out of `mix test` output.
-
-    test "rejects argument names with underscore-number patterns" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithUnderscoreArg do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.UnderscoreArgController)
-
-              route :test do
-                method(:post)
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                argument :line_1, :string
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithUnderscoreArg.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "Invalid names"
-      assert message =~ "line_1"
-    end
-
-    test "rejects route names with underscore-number patterns" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithUnderscoreRoute do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.UnderscoreRouteController)
-
-              route :step_1 do
-                method(:get)
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithUnderscoreRoute.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "Invalid names"
-      assert message =~ "step_1"
-    end
-
-    test "rejects argument names with question marks" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithQuestionMarkArg do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.QuestionMarkArgController)
-
-              route :test do
-                method(:post)
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                argument :is_active?, :boolean
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithQuestionMarkArg.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "Invalid names"
-      assert message =~ "is_active?"
-    end
-
-    test "suggests better names in error message" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithSuggestion do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.SuggestionController)
-
-              route :test do
-                method(:post)
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                argument :address_line_1, :string
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithSuggestion.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "address_line_1"
-      assert message =~ "address_line1"
-    end
-
-    test "rejects returns field names with question marks" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithQuestionMarkReturnField do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.QuestionMarkReturnFieldController)
-
-              get :status do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                returns :map
-                constraints fields: [is_active?: [type: :boolean], label: [type: :string]]
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithQuestionMarkReturnField.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "Invalid field names"
-
-      assert message =~
-               "route :status, returns field `is_active?` → consider renaming to :is_active"
-
-      refute message =~ "label"
-    end
-
-    test "rejects field names nested in arrays and typed maps, reporting their path" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithNestedInvalidReturnField do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.NestedInvalidReturnFieldController)
-
-              get :items do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                returns {:array, :map}
-
-                constraints items: [
-                              fields: [
-                                address: [
-                                  type: :map,
-                                  constraints: [fields: [line_1: [type: :string]]]
-                                ]
-                              ]
-                            ]
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithNestedInvalidReturnField.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-
-      assert message =~
-               "route :items, returns field `[].address.line_1` → consider renaming to :line1"
-    end
-
-    test "rejects invalid field names in argument types" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithInvalidArgumentField do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.InvalidArgumentFieldController)
-
-              post :save do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                argument :opts, :map, constraints: [fields: [is_on?: [type: :boolean]]]
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithInvalidArgumentField.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "route :save, argument :opts field `is_on?` → consider renaming to :is_on"
-    end
-
-    defmodule UnmappedFlags do
-      use Ash.Type.NewType,
-        subtype_of: :map,
-        constraints: [fields: [is_on?: [type: :boolean]]]
-    end
-
-    test "honors typescript_field_names on types, rejecting only unmapped invalid names" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerReturningUnmappedNewType do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.ReturningUnmappedNewTypeController)
-
-              get :stats do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                # Maps `completed?`/`is_urgent?` but leaves `total_count` unmapped (valid)
-                returns AshTypescript.Test.TaskStats
-              end
-
-              get :raw do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                returns AshTypescript.TypedController.VerifyTypedControllerTest.UnmappedFlags
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerReturningUnmappedNewType.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ "route :raw, returns field `is_on?` → consider renaming to :is_on"
-      refute message =~ "route :stats"
-    end
-
-    defmodule BadlyMappedFlags do
-      use Ash.Type.NewType,
-        subtype_of: :map,
-        constraints: [fields: [ok: [type: :boolean]]]
-
-      def typescript_field_names, do: [ok: "ok?"]
-    end
-
-    test "points at the mapping when a mapped field name is invalid" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerReturningBadlyMappedType do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.ReturningBadlyMappedTypeController)
-
-              get :flags do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                returns AshTypescript.TypedController.VerifyTypedControllerTest.BadlyMappedFlags
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerReturningBadlyMappedType.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-
-      assert message =~
-               ~s[route :flags, returns field `ok` is mapped to "ok?" by ] <>
-                 "AshTypescript.TypedController.VerifyTypedControllerTest.BadlyMappedFlags" <>
-                 ".typescript_field_names/0 → fix the mapping"
-
-      refute message =~ "consider renaming to :ok"
-    end
-
-    test "rejects field names that are not valid identifiers" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithNonIdentifierFields do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.NonIdentifierFieldsController)
-
-              get :odd do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                returns :map
-
-                constraints fields: [
-                              "1st": [type: :string],
-                              "foo-bar": [type: :string],
-                              "with space": [type: :string],
-                              fine: [type: :string]
-                            ]
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithNonIdentifierFields.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-
-      for name <- ["1st", "foo-bar", "with space"] do
-        assert message =~
-                 "route :odd, returns field `#{name}` is not a valid TypeScript identifier"
-      end
-
-      refute message =~ "`fine`"
-    end
-
-    test "rejects argument names that are not valid identifiers" do
-      {result, _stderr} =
-        ExUnit.CaptureIO.with_io(:standard_error, fn ->
-          defmodule ControllerWithNonIdentifierArgument do
-            use AshTypescript.TypedController
-
-            typed_controller do
-              module_name(AshTypescript.Test.NonIdentifierArgumentController)
-
-              post :save do
-                run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
-                argument :"foo-bar", :string
-              end
-            end
-          end
-
-          VerifyTypedController.verify(ControllerWithNonIdentifierArgument.spark_dsl_config())
-        end)
-
-      assert {:error, %Spark.Error.DslError{message: message}} = result
-      assert message =~ ~s[route :save, argument :"foo-bar" is not a valid TypeScript identifier]
-    end
-
     test "accepts valid route and argument names" do
       result =
         VerifyTypedController.verify(AshTypescript.Test.Session.spark_dsl_config())
@@ -517,4 +230,148 @@ defmodule AshTypescript.TypedController.VerifyTypedControllerTest do
       assert :ok = result
     end
   end
+
+  describe "reserved route names" do
+    test "NameCheck reports a route the redecorated manifest's formatter turns into a reserved word" do
+      defmodule ControllerWithRemoveRoute do
+        use AshTypescript.TypedController
+
+        typed_controller do
+          module_name AshTypescript.Test.RemoveRouteController
+
+          route :remove_item, :post do
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+          end
+        end
+      end
+
+      manifest =
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [ControllerWithRemoveRoute],
+          typed_channels: []
+        )
+
+      redecorated =
+        AshTypescript.Manifest.redecorate(manifest,
+          output_formatter: {__MODULE__, :reserved_remove_formatter}
+        )
+
+      problems =
+        AshTypescript.Manifest.NameCheck.problems(
+          redecorated,
+          AshTypescript.Manifest.Custom.custom_types(redecorated)
+        )
+
+      assert Enum.any?(
+               problems,
+               &match?(
+                 %{
+                   reason: :reserved_word,
+                   slot: %{name: "delete", owner: {:route, :remove_item, _}}
+                 },
+                 &1
+               )
+             )
+    end
+  end
+
+  describe "a route named by a reserved word" do
+    defmodule NewGetController do
+      use AshTypescript.TypedController
+
+      typed_controller do
+        module_name AshTypescript.Test.NewGetPhoenixController
+
+        get :new do
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        end
+      end
+    end
+
+    defmodule NewGetReturnsController do
+      use AshTypescript.TypedController
+
+      typed_controller do
+        module_name AshTypescript.Test.NewGetReturnsPhoenixController
+
+        get :new do
+          returns :map
+          constraints fields: [id: [type: :string]]
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        end
+      end
+    end
+
+    defmodule NewPostController do
+      use AshTypescript.TypedController
+
+      typed_controller do
+        module_name AshTypescript.Test.NewPostPhoenixController
+
+        post :new do
+          run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+        end
+      end
+    end
+
+    defp build(controller) do
+      AshTypescript.Test.InlineManifest.build!(
+        typed_controllers: [controller],
+        typed_channels: []
+      )
+    end
+
+    defp with_mode(mode, fun) do
+      previous = Application.get_env(:ash_typescript, :typed_controller_mode)
+      Application.put_env(:ash_typescript, :typed_controller_mode, mode)
+
+      try do
+        fun.()
+      after
+        if previous,
+          do: Application.put_env(:ash_typescript, :typed_controller_mode, previous),
+          else: Application.delete_env(:ash_typescript, :typed_controller_mode)
+      end
+    end
+
+    defp reserved_new(controller),
+      do:
+        "  Route :new of #{inspect(controller)}:\n" <>
+          ~s(    - function "new", a JavaScript reserved word: rename the route, for example :new_item\n)
+
+    test "compiles as a GET without returns, which only gets a path helper" do
+      manifest = build(NewGetController)
+
+      {:ok, content} =
+        AshTypescript.Test.CodegenTestHelper.generate_all_content(:ash_typescript,
+          manifest: manifest
+        )
+
+      assert content =~ "export function newPath("
+      refute content =~ ~r/function new\b/
+    end
+
+    test "fails as a GET with returns, which gets a fetch function" do
+      error = assert_raise RuntimeError, fn -> build(NewGetReturnsController) end
+      assert Exception.message(error) =~ "Invalid generated names found."
+      assert Exception.message(error) =~ reserved_new(NewGetReturnsController)
+    end
+
+    test "fails as a POST" do
+      error = assert_raise RuntimeError, fn -> build(NewPostController) end
+      assert Exception.message(error) =~ "Invalid generated names found."
+      assert Exception.message(error) =~ reserved_new(NewPostController)
+    end
+
+    test "compiles as a POST under typed_controller_mode :paths_only" do
+      assert %Ash.Info.Manifest{} = with_mode(:paths_only, fn -> build(NewPostController) end)
+    end
+  end
+
+  @doc false
+  # Camel case, except :remove_item, which it names `delete`.
+  def reserved_remove_formatter(:remove_item), do: "delete"
+
+  def reserved_remove_formatter(name),
+    do: AshRpc.FieldFormatter.format_field_name(name, :camel_case)
 end

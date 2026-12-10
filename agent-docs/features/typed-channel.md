@@ -10,7 +10,7 @@ SPDX-License-Identifier: MIT
 
 The `AshTypescript.TypedChannel` DSL generates typed TypeScript event subscriptions from Ash PubSub publications. It reads the `returns` type from each declared publication and generates branded channel types, typed payload aliases, event maps, and subscription helper functions.
 
-**Recommended approach**: Use `transform :some_calc` on publications to reference a resource calculation. When the calculation uses `:auto` typing, Ash automatically derives the `returns` type from the expression, so AshTypescript gets full type information without any manual `returns` declarations. This keeps the type and the transform logic in sync via a single source of truth (the calculation). You can also use explicit `returns: :type` with an anonymous function transform, but this requires manually keeping the type and transform in sync.
+**Recommended approach**: Use `transform :some_calc` on publications to reference a resource calculation. When the calculation uses `:auto` typing, Ash automatically derives the `returns` type from the expression, so AshTypescript gets full type information without any manual `returns` declarations. This keeps the type and the transform logic in sync via a single source of truth (the calculation). You can also use explicit `returns:` (a typed map, with `constraints`) with an anonymous function transform, but this requires manually keeping the type and transform in sync. Every declared publication needs a `returns` that is a typed map (checked when the manifest compiles; see [Payloads are plain data](#payloads-are-plain-data-manifest-compile)).
 
 **Key distinction**: `AshTypescript.Rpc` with `generate_phx_channel_rpc_actions` is for request/response RPC over channels. `AshTypescript.TypedChannel` is for one-way push events (PubSub broadcasts) where the server pushes typed payloads to the client.
 
@@ -18,7 +18,7 @@ The `AshTypescript.TypedChannel` DSL generates typed TypeScript event subscripti
 
 ## Requirements
 
-Typed channels rely on `returns`, `public?`, and calculation `transform` support on PubSub publications, as well as `:auto`-typed calculations as transforms — all introduced in **Ash 3.21.1**. AshTypescript 0.18 requires `~> 3.27` regardless (see `mix.exs`).
+Typed channels rely on `returns`, `public?`, and calculation `transform` support on PubSub publications, as well as `:auto`-typed calculations as transforms — all introduced in **Ash 3.21.1**. AshTypescript requires a later Ash regardless (see `mix.exs`).
 
 ## Architecture
 
@@ -29,7 +29,7 @@ Typed channels rely on `returns`, `public?`, and calculation `transform` support
 │  DSL Layer: AshTypescript.TypedChannel.Dsl               │
 │  - Topic pattern configuration                          │
 │  - Resource + publish declarations                      │
-│  - Compile-time verification (events, uniq, map payload)│
+│  - Compile-time verification (event existence, uniq)    │
 ├─────────────────────────────────────────────────────────┤
 │  Type Resolution Layer: Codegen                          │
 │  - Reads `returns` type from publication (auto-derived  │
@@ -54,11 +54,11 @@ Types and functions are split across two files:
 | Branded types, payload aliases, events maps, handlers/refs types | `ash_types.ts` | Shared types importable by other generated files |
 | Factory functions, subscription helpers, cleanup functions | `typed_channels_output_file` | Runtime code, imports types from `ash_types.ts` |
 
-The Orchestrator appends channel types to the end of `ash_types.ts` after all resource schemas, and passes the publications' resolved `returns` types (`Codegen.payload_return_types/1`) to `TypeAliases` so the aliases they reference (`Duration`, `AshDate`, ...) are declared even when no RPC resource uses them. Channel functions go into a separate file configured via `typed_channels_output_file`.
+The Orchestrator appends channel types to the end of `ash_types.ts` after all resource schemas. Channel functions go into a separate file configured via `typed_channels_output_file`.
 
 ### Type Mapping
 
-Channel payload types use `TypeMapper.map_channel_payload_type/2` instead of `map_type/3`. The codegen reads the publication's `returns` type — which Ash auto-populates when `transform :some_calc` references a calculation, or which can be set explicitly via `returns:`. The difference from RPC types: typed containers (`Ash.Type.Map`/`Keyword`/`Tuple`/`Struct` carrying a `:fields` constraint) generate plain object types without the `__type`/`__primitiveFields` metadata that the RPC field-selection system needs. Containers with no `:fields` fall back to the configured `untyped_map_type`. Other types (resources, embedded resources, unions) delegate to `map_type/3` with `:output` direction. Scalar, enum and array payload types never reach codegen: the verifier refuses them, because Phoenix only pushes map payloads (`Phoenix.Socket.V2.JSONSerializer` raises `expected payload to be a map`).
+Channel payload types use `TypeMapper.map_channel_payload_type/1` instead of `map_type/3`. It takes the decorated `%Ash.Info.Manifest.Type{}` of the channel's manifest `%Publication{}` (the publication's `returns`, which Ash auto-populates when `transform :some_calc` references a calculation, or which can be set explicitly via `returns:`), so field names match the pushed payload. It maps like a typed controller route result (`map_route_result_type/1`, the same code): typed containers (`Ash.Type.Map`/`Keyword`/`Tuple`/`Struct` carrying a `:fields` constraint, declared custom types included), at any depth and inside arrays, generate plain object types without the `__type`/`__primitiveFields` metadata that the RPC field-selection system needs; a declared custom type references its alias in `ash_types.ts` (`Money`, from `Codegen.CustomTypeAliases`). Containers with no `:fields` fall back to the configured `untyped_map_type`. Other types (primitives, resources, unions) delegate to `map_type/3` with `:output` direction.
 
 ## DSL Reference
 
@@ -142,7 +142,7 @@ defmodule MyAppWeb.OrgChannel do
 end
 ```
 
-The module must also `use Phoenix.Channel` (compile warning otherwise). `use AshTypescript.TypedChannel` injects — via Spark's `handle_before_compile/1` and `AshTypescript.TypedChannel.Interception` — an intercept for every declared event plus `handle_out/3` clauses that format the broadcast payload through `AshTypescript.TypedChannel.PayloadFormatter` (the publication's `returns` type + `ValueFormatter`, same as RPC output) before pushing. This makes the wire payload match the generated TypeScript types, which use the `output_field_formatter`. Since the payload is the raw `transform` result (no `ResultProcessor` pass), `ValueFormatter` also handles what RPC output never contains: resource structs are reduced to their public fields (manifest fields/relationships, or `Ash.Resource.Info.public_fields/1` for a resource missing from the manifest, whose fields are then formatted from their `Ash.Resource.Info` types; `%Ash.NotLoaded{}`/`%Ash.ForbiddenField{}` become `nil`), `%Ash.Union{}` becomes `%{member => value}`, and the scalar structs (`DateTime`, `Date`, `Time`, `NaiveDateTime`, `Duration`, `Decimal`, `Ash.CiString`) go through `ResultProcessor.normalize_value_for_json/1`. Any other struct (e.g. under `:term`) is left to its own `Jason.Encoder`. User-defined `intercept` calls are merged into the intercept list, and no `handle_out/3` clause is injected for an event the module already handles itself (detected via `Module.get_definition/2`, since `before_compile` clauses shadow an identical clause head in the module body). Such a module should also `intercept` that event itself to avoid a spurious Phoenix definition-time warning. Interception disables Phoenix's fastlane for the declared events (per-subscriber encoding).
+The module must also `use Phoenix.Channel` (compile warning otherwise). `use AshTypescript.TypedChannel` injects — via Spark's `handle_before_compile/1` and `AshTypescript.TypedChannel.Interception` — an intercept for every declared event plus `handle_out/3` clauses that format the broadcast payload through `AshTypescript.TypedChannel.PayloadFormatter` (the decorated `returns` of the channel's manifest `%Publication{}` + `ValueFormatter`, same as RPC output; see [Publications in the Manifest](#publications-in-the-manifest)) before pushing. This makes the wire payload match the generated TypeScript types, which use the `output_field_formatter`. User-defined `intercept` calls are merged into the intercept list, and no `handle_out/3` clause is injected for an event the module already handles itself (detected via `Module.get_definition/2`, since `before_compile` clauses shadow an identical clause head in the module body). Such a module should also `intercept` that event itself to avoid a spurious Phoenix definition-time warning. Interception disables Phoenix's fastlane for the declared events (per-subscriber encoding).
 
 ### Section Options
 
@@ -170,11 +170,48 @@ The `VerifyTypedChannel` verifier runs at compile time:
 |-------|----------|---------------|-------------|
 | Event exists | Error | — | Each declared event must match a publication on the resource |
 | Unique events | Error | — | Event names must be unique across all resources in a channel |
-| Map payload | Error | — | A publication's resolved `returns` type (through NewTypes) must be pushed as a JSON object: `:map`, `:struct`, `:keyword`, `:tuple`, resource, embedded resource or `:union`. Scalars, enums and arrays are refused. `:term`/`:any` and hand-rolled custom types (kind `:unknown`) aren't checked, nor are publications without `returns` |
-| `public?: true` | Warning | `warn_on_non_public_publications` (default `true`) | Publications should be marked `public?: true` |
-| `returns` set | Warning | `warn_on_missing_channel_returns` (default `true`) | Publications without `returns` (no `transform :calc` or explicit `returns:`) produce `unknown` TypeScript type |
+| `public?: true` | Warning | `warn_on_non_public_publications` (default `true`) | Every publication matching the event should be marked `public?: true` |
 
-Both warnings can be silenced independently via config; the three hard errors cannot.
+The warning can be silenced via config; the two hard errors cannot.
+
+Several publications of a resource may match one event (`Info.find_publications/2`,
+one per action for example). `TypedRouteCollector` stores one `%Publication{}` for
+them and raises when their resolved `returns` differ ("matches 2 publications
+(actions :create, :update) with different `returns`"): `handle_out/3` can't tell
+which publication sent a payload, so the event has one payload type.
+
+### Event names (manifest compile)
+
+Not the verifier's: `AshTypescript.Manifest.NameCheck` gives each publication of a
+listed channel two binding slots (owner `{:publication, event, resource, channel}`,
+kind `:channel_event`): the event itself, a key of `<Channel>Events` (bound as
+`:key`: an identifier; reserved words are fine as keys), and its payload type
+`TypedChannel.Codegen.payload_type_name/1` (`<Camelized>Payload`, bound as `:type`). A failing event reports as
+`- event "post-created" (and 1 derived names), not an identifier: rename the event, e.g. :post_created`
+under `Publication "post-created" of <Channel>:`.
+
+### Payloads are plain data (manifest compile)
+
+`AshTypescript.Manifest.PlainData.check_publication!/2`, run from
+`TypedRoutes.decorate/5` right after the untyped-struct check, raises a
+`Spark.Error.DslError` (path `[:typed_channel]`; Spark sets `module` to the manifest
+module, the message names the channel, event and resource) when a listed channel's
+publication:
+
+- has no `returns` (no `transform :calc` and no explicit `returns:`);
+- reaches a resource, an embedded resource (a `:struct` `instance_of` a resource is a
+  resource node once decorated) or a union at any depth, through NewTypes and declared
+  `custom_types` included, or a named type that contains itself (walked with
+  `AshRpc.Introspection.find_type_root/4`, `cycles: :report`; codegen expands named
+  types inline);
+- is not a typed map at the top level after resolving `:type_ref`s: a scalar, an
+  enum, an array, an opaque custom type (all "not a typed map", since Phoenix only
+  pushes JSON objects), or untyped data (`:term`, `:map` without `fields`).
+
+Allowed: `:map`/`:struct`/`:keyword`/`:tuple` with `fields` (an `Ash.TypedStruct`, a
+declared `map` custom type, a NewType of one), with any fields inside, untyped ones
+included. The rule is on declared types: a typed map built from a record is fine.
+The `warn_on_missing_channel_returns` config key is gone (a legacy-key warning names it).
 
 ## Generated TypeScript
 
@@ -186,6 +223,8 @@ export type OrgChannel = {
   readonly __channelType: "OrgChannel";
   on(event: string, callback: (payload: unknown) => void): number;
   off(event: string, ref: number): void;
+  join(timeout?: number): unknown;
+  leave(timeout?: number): unknown;
 };
 
 // Payload type aliases (deduplicated across channels)
@@ -252,26 +291,61 @@ Before deduplication, `validate_no_payload_type_conflicts!/2` checks that events
 
 This can happen when two resources declare publications with the same event name but different `returns` types (whether auto-derived from calculation transforms or explicitly declared), and those resources are used in separate channels. The verifier's unique-event check only applies within a single channel, so this cross-channel conflict is caught at codegen time instead.
 
+## Publications in the Manifest
+
+The manifest module's `typed_channels:` option is the only source of typed channels
+(`config :ash_typescript, :typed_channels` is ignored and triggers a compile-time
+warning). `BuildManifest` reads every declared event of each listed channel with
+`TypedRouteCollector`, and `AshTypescript.Manifest.TypedRoutes` decorates them during
+`DecorateManifest`.
+
+- `%AshTypescript.Manifest.Publication{}` (`lib/ash_typescript/manifest/publication.ex`):
+  `channel_module`, `resource`, `event` and the decorated `returns`, keyed
+  `{channel_module, resource, event}` under `custom.ash_typescript.publications`. Two
+  channels declaring the same publication get one entry each
+- `returns` is always a typed map: a publication without one is rejected when the
+  manifest compiles (see [Payloads are plain data](#payloads-are-plain-data-manifest-compile))
+- Read with `AshTypescript.Manifest.Custom.publication/4` / `publications/1` (`nil`
+  source reads the configured manifest and honours `AshTypescript.with_manifest/2`)
+- `PayloadFormatter.format_payload(channel_module, resource, event, payload)` and
+  `push_formatted(socket, channel_module, resource, event, payload)` look the
+  publication up; the `handle_out/3` clauses `Interception` injects pass `__MODULE__`.
+  No publication for the key (channel not listed, or a stale manifest) → payload pushed
+  unchanged plus a `Logger.warning` naming the channel, event, resource and the
+  `typed_channels:` option. There is no DSL fallback
+- The manifest has a compile-time edge on every listed channel, so a typed channel must
+  never read the manifest at compile time
+- Codegen's channel set is `Orchestrator.channel_entries/0`: the unique
+  `channel_module`s of `Custom.publications/0`, with topic and declared events from the
+  channel's DSL
+- Codegen warns about typed channels (and typed controllers) among
+  `Application.spec(otp_app, :modules)` that declare publications (routes) but have
+  none in the manifest: `TypeDiscovery.build_unlisted_typed_modules_warning/3`, toggle
+  `warn_on_unlisted_typed_modules`
+- Tests that need other channels build a scoped manifest with
+  `AshTypescript.Test.InlineManifest.build!(typed_channels: [...])` and use
+  `AshTypescript.with_manifest/2`, never `Application.put_env/3`
+
 ## Configuration
 
 ```elixir
+use AshTypescript.Manifest, otp_app: :my_app, typed_channels: [MyApp.OrgChannel, MyApp.ContentFeedChannel]
+
 config :ash_typescript,
-  typed_channels: [MyApp.OrgChannel, MyApp.ContentFeedChannel],
   typed_channels_output_file: "assets/js/ash_typed_channels.ts"
 ```
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `typed_channels` | `list(module)` | `[]` | Modules using `AshTypescript.TypedChannel` |
 | `typed_channels_output_file` | `string \| nil` | `nil` | Output file for channel functions (when `nil`, no file is generated) |
 | `warn_on_non_public_publications` | `boolean` | `true` | Warn when a referenced publication is not `public?: true` |
-| `warn_on_missing_channel_returns` | `boolean` | `true` | Warn when a publication has no `returns` (payload types as `unknown`) |
+| `warn_on_unlisted_typed_modules` | `boolean` | `true` | Warn at codegen when a typed channel or controller isn't listed in the manifest |
 
 ## Orchestrator Integration
 
 The `Orchestrator.generate/2` handles typed channels in two steps:
 
-1. **Types**: `collect_typed_channel_entries/0` gathers `{module, topic}` tuples, then `generate_all_channel_types/1` appends branded types and event maps to `ash_types.ts`
+1. **Types**: `channel_entries/0` gathers `{module, topic}` tuples for the channels in the manifest, then `generate_all_channel_types/1` appends branded types and event maps to `ash_types.ts`
 2. **Functions**: `generate_all_channel_functions/1` produces subscription helpers, `ImportResolver` adds type imports, and the result is written to `typed_channels_output_file`
 
 Channel entries are collected once and reused for both steps.
@@ -285,9 +359,12 @@ Channel entries are collected once and reused for both steps.
 | `lib/ash_typescript/typed_channel/info.ex` | Spark introspection helpers |
 | `lib/ash_typescript/typed_channel/codegen.ex` | Type and function generation |
 | `lib/ash_typescript/typed_channel/verifiers/verify_typed_channel.ex` | Compile-time validation |
-| `lib/ash_typescript/codegen/type_mapper.ex` | `map_channel_payload_type/2` and `build_plain_map_type/2` |
+| `lib/ash_typescript/codegen/type_mapper.ex` | `map_channel_payload_type/1` |
+| `lib/ash_typescript/typed_channel/payload_formatter.ex` | Formats pushed payloads from the manifest publication |
+| `lib/ash_typescript/typed_channel/interception.ex` | Injected `intercept` and `handle_out/3` clauses |
+| `lib/ash_typescript/manifest/publication.ex` | `%Publication{}` stored in the manifest |
 | `lib/ash_typescript/codegen/orchestrator.ex` | Integration into multi-file generation |
-| `lib/ash_typescript.ex` | Config accessors (`typed_channels/0`, `typed_channels_output_file/0`) |
+| `lib/ash_typescript.ex` | Config accessor `typed_channels_output_file/0` |
 
 ## Testing
 
@@ -297,19 +374,21 @@ Channel entries are collected once and reused for both steps.
 |------|---------|
 | `test/ash_typescript/typed_channel/codegen_test.exs` | Single-channel codegen, static topic, deduplication, orchestrator integration |
 | `test/ash_typescript/typed_channel/multi_resource_codegen_test.exs` | Multi-resource channels, cross-channel isolation, batch generation, payload type conflict detection |
-| `test/ash_typescript/typed_channel/verify_typed_channel_test.exs` | Verifier tests: missing events, duplicate events, non-map payloads, missing returns/public warnings |
-| `test/ash_typescript/typed_channel/payload_formatter_test.exs` | Runtime payload formatting: resource structs, unlisted resources, unions, `:term` structs |
-| `test/ash_typescript/typed_channel/payload_type_aliases_test.exs` | Type aliases declared for channel-only payload types |
+| `test/ash_typescript/typed_channel/verify_typed_channel_test.exs` | Verifier tests: missing events, duplicate events, the non-public warning |
+| `test/ash_typescript/typed_channel/interception_test.exs` | Injected `handle_out/3`, payload formatting, unlisted-channel warning |
+| `test/ash_typescript/typed_channel/payload_formatter_test.exs` | Keyword, tuple, struct and map NewType payloads through Phoenix's JSON serializer; typed scalar structs; `:term` values sent as produced |
+| `test/ash_typescript/manifest/publications_test.exs` | Stored `%Publication{}` data per channel |
+| `test/ash_typescript/manifest/plain_data_test.exs` | The plain-data rule for publication (and route) `returns`, at manifest compile |
 
 ### Test Resources
 
 | File | Purpose |
 |------|---------|
-| `test/support/resources/channel_item.ex` | Resource with map publications whose fields cover integer and string (explicit `returns:` + fn transforms) |
-| `test/support/resources/channel_article.ex` | Resource with map publications whose fields cover string and boolean (explicit `returns:`) |
-| `test/support/resources/channel_review.ex` | Resource with map publications whose fields cover integer and boolean (explicit `returns:`) |
-| `test/support/resources/channel_alert.ex` | Resource with map publications, one with a utc_datetime field (explicit `returns:`) |
-| `test/support/resources/channel_tracker.ex` | **Calculation-transform fixtures** (`transform :calc` + `:auto` calcs) — the recommended path. 10 map publications covering string, aggregate, boolean, nested-map and relationship-loading calculations (scalars wrapped in single-field maps) |
+| `test/support/resources/channel_item.ex` | Resource with typed-map publications whose fields are maps, integers and strings (explicit `returns:` + fn transforms) |
+| `test/support/resources/channel_article.ex` | Resource with typed-map publications with map, string and boolean fields (explicit `returns:`) |
+| `test/support/resources/channel_review.ex` | Resource with typed-map publications with integer and boolean fields (explicit `returns:`) |
+| `test/support/resources/channel_alert.ex` | Resource with typed-map publications, one with a utc_datetime field (explicit `returns:`) |
+| `test/support/resources/channel_tracker.ex` | **Calculation-transform fixtures** (`transform :calc` + `:auto` calcs) — the recommended path. 10 map publications whose fields cover string, aggregate, boolean, nested-map and relationship-loading expressions |
 | `test/support/resources/channel_tracker_author.ex` | Related resource loaded through tracker calculations |
 | `test/support/resources/channel_tracker_entry.ex` | Related resource behind tracker aggregate calculations |
 | `test/support/resources/org_channel.ex` | Single-resource channel (ChannelItem) |
@@ -322,9 +401,9 @@ Inline test resources (defined in test files to avoid compile-time warnings in C
 
 | File | Inline Modules | Purpose |
 |------|---------------|---------|
-| `codegen_test.exs` | `NoReturnsItem`, `NoReturnsChannel`, `StaticTopicChannel` | Unknown payload type, static topic factory |
+| `codegen_test.exs` | `StaticTopicChannel` (in `test/support/resources/static_topic_channel.ex`) | Static topic factory |
 | `multi_resource_codegen_test.exs` | `ConflictItemA/B`, `ConflictChannelA/B` | Payload type conflict detection |
-| `verify_typed_channel_test.exs` | `NoReturnsItem/Channel`, `NotPublicItem/Channel`, `DuplicateEventItem`, `ChannelWithMissingEvent`, `ChannelWithDuplicateEvents`, `NonMapPayloadItem`, `ObjectPayloadItem/Channel` | Verifier error and warning paths |
+| `verify_typed_channel_test.exs` | `NoReturnsItem/Channel`, `NotPublicItem/Channel`, `DuplicateEventItem`, `ChannelWithMissingEvent`, `ChannelWithDuplicateEvents` | Verifier error and warning paths (a missing `returns` isn't the verifier's) |
 
 ### Running Tests
 
@@ -338,8 +417,12 @@ mix test test/ash_typescript/typed_channel/   # Typed channel tests
 |-------|-------|----------|
 | "No publication with event X found" | Event name doesn't match any publication on the resource | Check the `event:` option (or action name fallback) on the resource's `pub_sub` block |
 | "Duplicate event names found" | Same event name used across multiple resources in one channel | Use unique event names per channel |
-| "Event X on Y in typed channel Z has payload type T, which is not pushed as a JSON object" | Publication `returns` is a scalar, enum or array; Phoenix only pushes map payloads | Return a map, e.g. `calculate :title_payload, :auto, expr(%{title: title})` with `transform: :title_payload`, or `returns: :map` with `fields` |
+| "… matches 2 publications (actions …) with different `returns`" at manifest compile | Several publications of the resource share the event with different `returns` | Give them the same `returns`, or different `event:` names declared separately |
+| "Invalid generated names found." with `Publication "…" of …` | The event isn't a TypeScript identifier | Rename it in the publication's `event:` and the channel's `publish` |
 | "Payload type name conflict" | Same event name across different channels maps to different TypeScript types | Rename conflicting events or ensure they return the same type |
-| `unknown` TypeScript payload type | Publication missing `returns` type (no `transform :calc` or explicit `returns:`) | Use `transform :some_calc` with an `:auto`-typed calculation (recommended), or add explicit `returns:` |
-| Channel types not in output | `typed_channels` not configured | Add modules to `typed_channels: [...]` in config |
+| "publication ... has no `returns`" at manifest compile | Publication missing `returns` (no `transform :calc` or explicit `returns:`) | Use `transform :some_calc` with an `:auto` map calculation (recommended), or add explicit `returns:` with `constraints` and a `transform:` function |
+| "publication ... returns X, which is not a typed map" / "returns untyped data" | A scalar, enum, array, opaque custom type, `:term` or unconstrained `:map` payload | Return a typed map (`returns: :map` with `fields`) and put the value in a field |
+| "publication ... returns a resource / an embedded resource / a union / a recursive type" | Payloads are plain data | Declare a typed map built from the record; a field per union variant; a fixed depth for recursion |
+| Channel types not in output, codegen warning "not listed in the manifest" | Channel not in the manifest module's `typed_channels:` | Add it: `use AshTypescript.Manifest, ..., typed_channels: [...]` |
+| Payload pushed unformatted, warning "is not in the manifest" | Channel not in the manifest module's `typed_channels:`, or a stale manifest | List it on the manifest module and recompile |
 | Channel functions not generated | `typed_channels_output_file` not configured | Set `typed_channels_output_file:` in config |

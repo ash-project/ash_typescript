@@ -72,6 +72,14 @@ Codegen no longer inspects raw `Ash.Resource.Info` structs. Classification runs 
 _                              -> :primitive
 ```
 
+Arrays render `Array<T | null>` (and nullable item schemas) when `nil_items?: true`, on
+input and output, and on input only for `remove_nil_items?: true`
+(`TypeMapper.nil_items?/2`, used by `SchemaCore` for the item schemas). Not yet
+for the output of a resource field holding an array of embedded resources, typed
+maps or unions: those use the `{ __array: true; … }` selection encoding, which
+`InferFieldValue` turns into `Array<…>` with non-null items. Tests:
+`test/ash_typescript/codegen/nil_items_test.exs`.
+
 ## Type Mapping Patterns
 
 Kind → TypeScript mapping lives in `@kind_to_ts` / `@primitives` in
@@ -87,30 +95,49 @@ Date/time, uuid and decimal kinds route through **named aliases** emitted by
 `codegen/type_aliases.ex` (`UtcDateTimeUsec`, `UUID`, `AshDate`, `Decimal`, …),
 each of which is `= string` in the generated output — not bare `string`.
 Alias collection walks every position the mapper renders inline (array items,
-union members, typed map/keyword/struct fields, tuple elements, NewType
+union members, typed map/keyword/struct fields, tuple elements, named-type
 definitions), so a type used only nested still gets its alias declared. Roots
 are resource fields, calculation arguments, action inputs, returns and
-metadata, and the `returns` types of configured typed channel publications
-(their payload types are appended to `ash_types.ts`).
+metadata, the `returns` types of the manifest's stored typed channel
+publications (their payload types are appended to `ash_types.ts`), and every
+aliased definition (declared custom types and aliased field-bearing NewTypes,
+`CustomTypeAliases.definitions/0`, so route-only types get their aliases too),
+plus typed controller route argument and result types and the fields of
+struct-argument resources (`TypeAliases.roots/4`). A `scalar` entry's base type
+is collected where it renders the use (`scalar X, :uuid` declares `UUID`).
 
 ### Complex Types
 - Embedded resources → Full resource schema with field selection
 - Unions → Union type with selective member fetching
-- Custom types → Type name from `typescript_type_name/0` callback
+- Scalar custom types → Type name from `typescript_type/0` callback (or the
+  scalar's alias when it has one, see the scalar names below)
+- Declared (map-like) custom types and aliased field-bearing NewTypes → their
+  alias (`Money`, `TaskStats`) at input and plain positions, their schema
+  alias (`MoneyTypedMapSchema`, the `TypedMap` form) at schema positions (see
+  [Declared Custom Type Aliases](#declared-custom-type-aliases))
 
 ### Third-Party Types
 
-Three dependency types are mapped without any callback, in
-`TypeMapper.unknown_module_mapping/1`:
+Three dependency types are built-in `custom_types` entries
+(`AshTypescript.CustomTypes.Builtin`). Money, a declared custom type, gets the
+generated alias every declared type gets; ULID and Ltree are aliased scalars
+(their entries' `ts_alias`: `ULID`, and `Builtin.ltree_ts_alias/1`'s
+`AshPostgresLtreeArray` / `AshPostgresLtreeFlexible` by `escape?`, each variant
+declared only when used):
 
-| Module | TypeScript |
-|--------|------------|
-| `AshMoney.Types.Money` | `Money` (`{ amount: string; currency: string }`) |
-| `AshPostgres.Ltree` | `AshPostgresLtreeArray` when `escape?: true`, else `AshPostgresLtreeFlexible` |
-| `AshDoubleEntry.ULID` | `ULID` |
+| Module | Entry | TypeScript |
+|--------|-------|------------|
+| `AshMoney.Types.Money` | `map` (`currency`, `amount`) | `export type Money = {currency: string, amount: Decimal};`, referenced at plain positions; `MoneyTypedMapSchema` (a `TypedMap`) at schema positions |
+| `AshPostgres.Ltree` | `scalar` with MFA `ts_type` and `ts_alias` | `AshPostgresLtreeArray = string[]` when `escape?: true`, else `AshPostgresLtreeFlexible = string \| string[]` |
+| `AshDoubleEntry.ULID` | `scalar` over `:string`, `ts_alias "ULID"` | `ULID = string` |
 
-Aliases are emitted by `codegen/type_aliases.ex`. Zod/Valibot have parallel
-`@third_party_types` entries in their formatter modules.
+A manifest entry for the same module replaces the built-in. The Zod/Valibot
+schemas come from the same entries (`SchemaCore`, see
+[validation-schemas.md](validation-schemas.md)): Money is an object of its
+fields (the named `MoneyZodSchema` / `MoneyValibotSchema`), Ltree uses the
+built-in's `zod`/`valibot` MFAs, ULID its base type. Built-ins are limited to
+official Ash packages in frequent use (the core types, `Ash.Type.UUID` and
+the like, are mapped directly); other libraries' types take a manifest entry.
 
 ## Architecture Benefits
 
@@ -124,7 +151,8 @@ Aliases are emitted by `codegen/type_aliases.ex`. Zod/Valibot have parallel
 - `lib/ash_typescript/codegen.ex` - Main entrypoint (delegator to specialized modules)
 - `lib/ash_typescript/codegen/resource_schemas.ex` - Resource schema generation + `classify_by_type/1`
 - `lib/ash_typescript/codegen/type_mapper.ex` - TypeScript type mapping, `unknown_module_mapping/1`
-- `lib/ash_typescript/codegen/type_aliases.ex` - Ash type alias generation
+- `lib/ash_typescript/codegen/type_aliases.ex` - Ash type alias generation (`fixed_alias_names/0`)
+- `lib/ash_typescript/codegen/custom_type_aliases.ex` - Aliases of declared custom types (`Money`, `ThemeInput`, `MoneyTypedMapSchema`)
 - `lib/ash_typescript/codegen/type_discovery.ex` - RPC config discovery & warnings
 - `lib/ash_typescript/codegen/utility_types.ex` - TypeScript utility types (`generate_utility_types/0`)
 - `lib/ash_typescript/codegen/shared_types_generator.ex` - Assembles `ash_types.ts`
@@ -132,9 +160,9 @@ Aliases are emitted by `codegen/type_aliases.ex`. Zod/Valibot have parallel
 - `lib/ash_typescript/codegen/sort_types.ex` - Sort field types
 - `lib/ash_typescript/codegen/schema_core.ex` - Shared Zod/Valibot type dispatch
 - `lib/ash_typescript/manifest/verifiers/verify_mappable_types.ex` - Compile-time unmappable-type check
+- `lib/ash_typescript/manifest/verifiers/verify_custom_type_names.ex` - Compile-time alias collision check
 - `lib/ash_typescript/type_system/introspection.ex` - Type introspection and classification
 - `lib/ash_typescript/rpc/codegen.ex` - RPC client generation
-- `lib/ash_typescript/rpc/value_formatter.ex` - Unified type-aware value formatting
 - Generated schemas use metadata patterns for efficient inference
 
 Reachability is **not** in this repo — it lives in `Ash.Info.Manifest.Generator.Reachability`
@@ -168,7 +196,9 @@ defmodule MyApp.CustomMetadata do
 end
 ```
 
-**Note**: The callback returns a keyword list where values are **strings** (not atoms). The system uses these mappings for both codegen and runtime formatting.
+**Note**: The callback returns a keyword list where values are **strings** (not atoms). `RpcMappingSource.type_field_names/1` reads it once, when the manifest is decorated; codegen and the runtime both use the decorated names (codegen through `AshTypescript.Codegen.ClientNames.type_field/2`, so a typed-map return, a `:struct` NewType without `instance_of` and a union member all use them). The callback applies to types only: on a resource it is ignored (use `field_names`).
+
+Typed containers are rendered from their decorated `%Ash.Info.Manifest.Type{}`: `AshTypescript.Codegen.build_map_type/2` takes the container type (plus an optional field selection), and `TypeMapper.build_union_type_from_members/1` / `build_union_input_type_from_members/1` take the union type. A `:type_ref` resolves through `AshTypescript.TypeSystem.Introspection.named_type_definition/1`, which raises for a type missing from the manifest. See [field-argument-name-mapping.md](field-argument-name-mapping.md#where-codegen-gets-names).
 
 ### Custom Type Detection
 
@@ -179,23 +209,243 @@ Custom-type detection is consolidated in **one** public function,
 ```elixir
 def is_custom_type?(type) when is_atom(type) and not is_nil(type) do
   Code.ensure_loaded?(type) and
-    function_exported?(type, :typescript_type_name, 0) and
+    function_exported?(type, :typescript_type, 0) and
     Spark.implements_behaviour?(type, Ash.Type)
 end
 
 def is_custom_type?(_), do: false
 ```
 
-Callers: `codegen/type_aliases.ex`, `codegen/type_mapper.ex`, `codegen/schema_core.ex`,
-`rpc/validation_error_schemas.ex`.
+Callers: `codegen/type_aliases.ex`, `codegen/type_mapper.ex`, `codegen/schema_core.ex`.
 
 ### Type Name Resolution
 
-Custom types provide their TypeScript type name via `typescript_type_name/0` callback:
+Custom types provide their TypeScript type name via `typescript_type/0` callback:
 
 ```elixir
-def typescript_type_name, do: "CustomTypes.MyType"
+def typescript_type, do: "CustomTypes.MyType"
 ```
+
+### Declared Fields (map-like custom types)
+
+A custom type that declares fields becomes a typed map: decoration turns it into a
+`:type_ref` to a `kind: :map` definition in `manifest.types`
+(`AshRpc.Manifest.Custom.custom_type?/1`), and codegen, selection, input and output
+go through the typed-map paths. Fields come from, in order
+(`AshTypescript.CustomTypes.fields_for/3`): a `map` entry in the manifest module's
+`custom_types` section (one with fields: a field-less entry only opts a field-bearing
+NewType into an alias and declares nothing), the type's `typescript_fields/0` (named by
+`typescript_field_names/0`), a built-in entry (`AshTypescript.CustomTypes.Builtin`:
+`AshMoney.Types.Money`), the subtype's for a NewType, then `composite_types/1`. A
+malformed `typescript_fields/0` result is passed on for ash_rpc to reject
+(`ArgumentError` naming the module), and so is a field declared twice.
+Clients select their fields (`{colorPalette: ["primary", ...]}`); a bare selection is
+`requires_field_selection`. A field typed by a module with a `scalar` entry gets the
+entry's constraints merged under its own (under `items:` for an array), whichever
+source supplies the fields. A `typescript_type/0` or `scalar` entry on such a
+type (Money included) is a compile error ("Map-like custom types that declare a
+TypeScript type") with a migration message.
+
+```elixir
+def typescript_fields do
+  [primary: [type: :string, allow_nil?: false], accent: [type: :string]]
+end
+```
+
+### Declared Custom Type Aliases
+
+Every declared definition (`AshRpc.Manifest.Custom.custom_type?/1`) gets names
+at manifest compile: `AshTypescript.CustomTypes.names/2`, written by
+`AshTypescript.Manifest.Decorator` under
+`custom.ash_typescript.type_alias_names` and read only through
+`AshTypescript.Manifest.Custom.type_alias_names/1`
+(`%{typescript: name, zod: :derive | nil, valibot: :derive | nil}`). The
+TypeScript name (`CustomTypes.alias_name/3`) is the manifest `map` entry's
+`ts_alias`, else the type's `typescript_type_alias/0` (also under an entry
+without `ts_alias`), else a built-in entry's `ts_alias` (Money:
+`"Money"`), else `Codegen.Helpers.module_type_name/1` (the join resources use
+too, `SomeLib.Coordinates` → `SomeLibCoordinates`). It is never inherited from
+a NewType's subtype. A schema name is `nil` when the effective entry
+(`CustomTypes.map_entry/2`, the subtype's for an inheriting NewType) has a
+`zod`/`valibot` replacement, else `:derive`: the alias plus the configured
+suffix at codegen (`SchemaCore.custom_type_schema_name/2`); there is no
+per-type schema name or inline opt-out. `CustomTypes.check_name/2` rejects
+non-identifiers (anchored with `\A`/`\z`), TypeScript/JavaScript reserved
+words (plus `await`, `eval`, `arguments`) and the TS/DOM globals the generated
+code uses (`@generated_code_globals`: `Array`, `Record`, `Promise`, `Partial`,
+`Date`, `Response`, `URL`, …; in `check_name/2` rather than `reserved_names/0`
+so every name check, MFA results included, gets them as a hard error). It is
+the rule behind every alias name check: `NameValidation.check_alias_name/2`,
+which `AshTypescript.Manifest.NameCheck` applies, when `DecorateManifest` runs
+it, to each static alias the manifest reaches (`:map_alias` and `:scalar_alias`
+slots: a `map` or `scalar` entry's string `ts_alias`, a `typescript_type_alias/0`
+result read unchecked through `CustomTypes.callback_alias/1`), reporting each
+as its `check_name/2` sentence under "Type aliases:" in the "Invalid generated
+names found." `DslError` (path `[:names]`); and `ScalarAliases.name/2` for MFA
+results at codegen. An entry for a type the manifest doesn't reach isn't
+checked. The alias family also holds a `:resource_type_name` slot per manifest
+resource that sets `type_name`, checked by `NameValidation.check_resource_type_name/2`
+(an identifier only: the name is never emitted bare, so a reserved word is fine). `CustomTypes.check_alias_names/2` (from `DecorateManifest`, path
+`[:custom_types]`) only rejects a callback result that isn't a string (and the
+`typescript_type/0` case below). `NormalizeCustomTypes` rejects a `scalar` string `ts_alias`
+equal to its string `ts_type`, and `scalar` entries that can't apply (an enum,
+a field-bearing NewType or a primitive-table module) or have a non-scalar base
+(map/keyword/tuple/struct/union/(embedded) resource kinds, through type refs and
+arrays). A type whose callback
+names it, every NewType definition, and every loaded module of an `:unknown`
+node `TypeUses.nodes/1` returns is a compile dependency of the manifest
+(`CustomTypes.compile_dependencies/3`). Names are fixed at decoration:
+`with_manifest/2` doesn't change them.
+
+A field-bearing NewType (`CustomTypes.field_bearing_new_type?/1`) that opts in
+(a field-less `map` entry or `typescript_type_alias/0`) gets `type_alias_names`
+too, by the same precedence. `CustomTypes.check_alias_names/2` rejects a
+field-bearing NewType or a union NewType that exports `typescript_type/0`,
+aliased or not ("Mod exports `typescript_type/0`: remove it; its TypeScript is
+generated from its fields or members."), so `ResourceSchemas` never renders a callback
+string for a complex field: a field-bearing type keeps its field selection.
+
+Scalar names (`AshTypescript.Codegen.ScalarAliases.name/2`, over the node
+`TypeMapper` maps a scalar from: an `:unknown` use of a non-NewType module, or a
+NewType definition with a kind of the kind table; modules of the primitive table
+never): the entry's `ts_alias` (string, or an MFA with the node's constraints
+whose `nil` means inline with no fallback; `name/2` throws `{:error, message}`
+for an MFA result that fails `check_name/2`, is in `reserved_names/0` or equals
+the entry's `ts_type` at that use) > `typescript_type_alias/0` > the
+built-in entry's `ts_alias` (only without a manifest `scalar` entry, which
+replaces the built-in whole); a scalar has no default name, so without one of
+these it stays inline. `typescript_type/0` doesn't stop a scalar
+from being aliased. `check_alias_names/2` rejects a non-string
+`typescript_type_alias/0` result wherever the callback names a scalar
+(`ScalarAliases.source/2` is `:callback`); a string result is checked as a
+`:scalar_alias` slot by `NameCheck`. `TypeMapper.map_unclassified/2`
+renders a named scalar as its name at every position (schema, input, filter,
+plain); `TypeMapper.expand_scalar/2` gives its TypeScript, the alias body.
+`ScalarAliases.aliases/1` walks the alias roots (`TypeAliases.roots/4`: RPC and
+embedded resources' fields, calc args and actions, channel payload types,
+aliased definitions, plus typed route argument/result types and struct-argument
+resources' fields) once per named type, renders each body as output with the
+walked `custom_fields?`, and emits one `export type <Name> = <body>;` per name in
+the sorted primitive block. One name with two bodies throws a codegen error
+naming the bodies and modules. zod/valibot stay inline. Alias collection also
+collects a `scalar` entry's base type when it renders the use
+(`TypeMapper.scalar_base_type/1`), so a `scalar X, :uuid` declares `UUID`. The
+orchestrator's duplicate-export, import-vs-local and `import_name` backstops
+name scalar aliases with `CustomTypes.rename_hint(:scalar)`.
+Codegen reads map-like aliases only
+through `CustomTypeAliases.plain_name/1` (any definition with
+`type_alias_names`), so an aliased NewType renders exactly like a declared
+custom type: its alias, `Input` and `TypedMapSchema` aliases in the declared block,
+references at input, plain and schema positions, named zod/valibot schemas,
+the recursion check.
+NewTypes that don't opt in stay inline everywhere. `TypeMapper.expand_plain/1`
+maps a NewType's scalar members with their `scalar` entry's constraints
+(`custom_fields?` is `custom_type?(definition)`), as its inline rendering does.
+
+A type module the manifest reaches (a `manifest.types` definition, or an
+`:unknown` node of `AshTypescript.Manifest.TypeUses.nodes/1`, the
+positions `VerifyMappableTypes` checks) that still exports `typescript_type_name/0` or
+`typescript_alias_name/0`, the names before v0.20, is a
+`DslError` naming `typescript_type/0` / `typescript_type_alias/0`
+(`CustomTypes.check_renamed_callbacks/1`, from `DecorateManifest` before
+`check_alias_names/2`); a declared custom type, a field-bearing NewType or a
+union NewType exporting `typescript_type_name/0` is told to remove it instead
+(its TypeScript comes from its fields). A map-like `:unknown` type with the old callback and no
+fields fails ash_rpc's undeclared-type check first.
+
+`TypeUses.positions/1` returns the same nodes with each one's owner (the field,
+argument, action, route, publication or type definition it sits under) and its
+path from there; `nodes/1` is `positions/1` without them. `NameCheck` builds its
+`:type_field` and `:union_member` slots from `positions/1`, so a report line names
+where the field sits (`field :settings.field_1`).
+
+Without RPC output (no `output_file`), the orchestrator writes the types file
+from `SharedTypesGenerator.generate_standalone/1`: header, custom imports, the
+alias block scoped to what the route argument/result types and channel payload
+types reach (`TypeAliases.generate_aliases_for_roots/2`, the scalar and map-like
+aliases included; `CustomTypeAliases.reachable/1`), then the channel types. No
+resource schemas, filter or utility types: route arguments and results are plain
+data (`AshTypescript.Manifest.PlainData`), so nothing reaches a resource. When
+that content is empty no file is written, and the routes and channels files get
+`import_paths: %{types: nil}` (no import, no `export type *`). The codegen alias
+checks (`ScalarAliases.aliases/1`'s two-bodies check, the `import_name` check,
+the name hints) run over the same roots and `reachable/1` definitions, so they
+see what the standalone file emits and never the app's RPC resources. The
+schema files get no resource schemas (`generate_schema_file/8` passes no
+resources) and `SchemaCore.generate_custom_type_schemas(formatter, resources?:
+false)` leaves out custom-type schemas that reach a resource or embedded
+resource (`CustomTypeAliases.reaches_any_resource?/1`), so they import no input types and reference nothing undeclared. The
+RPC branch is unchanged (`no_rpc_types_file_test.exs`).
+
+`AshTypescript.Codegen.CustomTypeAliases` renders the block appended to the
+type aliases (`// Declared custom types`, sorted by name): the plain alias
+(`TypeMapper.expand_plain/1`, every key present), when
+`TypeMapper.expand_input/1` differs `<Name>Input` (`input_name/1`), and, with
+RPC output (`generate/2` with `schemas?: true`, passed by
+`TypeAliases.generate_ash_type_aliases/4`; the standalone types file has no
+schema positions), `<Name>TypedMapSchema` (`schema_name/1`, body
+`TypeMapper.expand_schema/1`: the inline `TypedMap` form, markers included,
+resources as `XResourceSchema`). Nested aliased types reference their aliases
+of the same kind (their input aliases inside an `Input` alias, their schema
+aliases inside a `TypedMapSchema` alias), so no body names its own alias; recursive
+ones are rejected before rendering. A definition whose fields reach a non-embedded resource
+(`CustomTypeAliases.reaches_resource?/1`, through arrays, unions, typed
+containers and named types; embedded resources end the walk) gets only its
+plain alias: `input_name/1`, `schema_name/1` and
+`SchemaCore.custom_type_schema_name/2` return `nil`, so its input, schema and
+zod/valibot schema uses stay inline (that resource has no `InputSchema` and no
+zod/valibot schema, and its `XResourceSchema` exists only when an RPC action
+reaches it, while a type used only in metadata can reach one outside every
+action; the inline form appears only where the resource schema exists). Before any alias or schema is
+rendered, the orchestrator calls `CustomTypeAliases.check_recursive_types!/0`,
+which throws "These aliased types contain themselves" for an aliased
+definition reaching itself (resources end the walk): expanding it would not
+terminate (`input_name/1` hung before this check). References:
+
+| Position | Mapping |
+|----------|---------|
+| Inputs, calculation arguments, identity and `getBy` (`config_builder.ex`) | `map_type/3` `:input` → `input_name/1` (`map_plain_type(t, :input)` for identity/`getBy`) |
+| Route results, channel payloads | `map_route_result_type/1` / `map_channel_payload_type/1` → `plain_name/1` |
+| Filter operator values (`filter_types.ex`) | Keys: each operator's, function's and connective's client name in ash_rpc's `:filter_ops` vocabulary (`ClientNames.vocabulary!/2`). Values: `map_plain_type(t, :input)`: ash_rpc formats them as input (client keys, `unknown_input` for others), so the input alias / input schema, unions as `{ member: input }` (members that are records left out). Which operators a field gets is ash_rpc's runtime rule, `AshRpc.Introspection.filter_operator_allowed?/3` (`filter_value_kind/2`): a value that is or reaches a resource or embedded resource keeps `isNil` only, a structured value that isn't a declared custom type has no ordering operators. ash_rpc casts structured values to the field's type, since Ash's `==`/`has` don't (ash_rpc's `filter_input_test.exs` and `structured_filter_test.exs`; `test/ts/shouldPass/structuredFilters.ts`, run against the runtime by `test/ash_typescript/rpc/ts_runtime_validation_test.exs`, and `test/ts/shouldFail/structuredFilters.ts`, whose values `test/ash_typescript/rpc/structured_filter_rejections_test.exs` checks the runtime rejects) |
+| Action metadata (`metadata_types.ex`) | `map_plain_type(t, :output)`: typed containers plain, aliased types the alias, resources as plain objects of their public attributes, unions as `{ member: value }` objects |
+| Resource schemas, field selection, generic action results | `map_type/3` `:output` → `schema_name/1`; array fields `TypeMapper.array_field_type/1` (`MoneyTypedMapSchema & { __array: true }`), union members through `map_type/3`, generic action returns `result_types.ex` `return_schema/1`. A `build_map_type/2` `select` subset stays inline |
+
+An embedded-resource field renders as a plain object of the resource's public
+attributes in a plain alias
+(`LineItem = {…, meta: {createdBy: string, …} | null}`); a recursive embedded
+resource stops at `Record<string, any>`.
+
+`AshTypescript.Manifest.Verifiers.VerifyCustomTypeNames` reports ("Types with
+colliding TypeScript names found", one aggregated `DslError`
+at `[:custom_types]`; Spark turns a verifier error into a compile warning, so it
+fails `--warnings-as-errors`, and codegen re-runs it and fails) an alias shared
+by two types (map-like aliases and scalar string names: a string `ts_alias`,
+the callback; MFA names are left to codegen),
+an alias equal to a map-like alias plus `Input` (every `<alias>Input` is reserved:
+whether it is emitted needs rendering) or plus `TypedMapSchema` (reserved too:
+emitted with RPC output only; a schema alias can't equal a resource-derived or
+fixed name, none ends in `TypedMapSchema`), a resource-derived name
+(`X` + `ResourceSchema`, `AttributesOnlySchema`, `InputSchema`, `FilterInput`,
+`FilterField`, `SortField`, embedded resources included), or one of the 43
+fixed names (`reserved_names/0`: the 18 `TypeAliases.fixed_alias_names/0` plus
+the 25 `export type`s scanned from `UtilityTypes.generate_utility_types/0`).
+The orchestrator's codegen backstop throws for a duplicate `export type` in the
+types file, a name a generated file (types, zod, valibot, RPC, routes,
+channels; `validate_generated_names!/4`) imports from the types file and
+declares locally, a name it imports from elsewhere (its own `import` lines:
+phoenix `Channel`, zod `z`, valibot `v`, `import * as` modules) that it also
+imports from the types file or declares (a schema `z` needs an empty
+`zod_schema_suffix`), an alias equal to an `import_into_generated` /
+`typed_controller_import_into_generated` `import_name` (schema aliases
+included), a schema name equal to a `*_import_into_generated` one, and a named
+zod/valibot schema equal to a schema alias, its own (`*_schema_suffix
+"TypedMapSchema"`) or another type's (suffix `"Schema"`, aliases `GeoPoint` and
+`GeoPointTypedMap`; `validate_schema_alias_names!/3`). Every fix hint is
+`CustomTypes.rename_hint/1` for the type's kind (`:map` or `:scalar`: rename the
+alias with `ts_alias` on its `map` / `scalar` entry, or `typescript_type_alias/0`);
+each verifier line ends in its type's hint (a line naming a map-like and a scalar
+type gives each its own), and the closing line is "Rename one of them as each
+line says."
 
 ### Import Configuration
 
@@ -206,45 +456,76 @@ in `codegen/shared_types_generator.ex` and `rpc/codegen/typescript_static.ex`):
 ```elixir
 config :ash_typescript,
   import_into_generated: [
-    %{import_name: "CustomTypes", file: "./customTypes"}
+    %{import_name: "CustomTypes", file: "assets/js/customTypes.ts"}
   ]
 ```
 
-### Type Mapping Overrides
+### Scalar Entries
 
-For **dependency types** you can't modify (e.g., `AshUUID.UUID`, `AshMoney.Types.Money`), use `type_mapping_overrides` instead of the callback:
+For scalar types without the callback (dependency types such as
+`SomeLib.ObjectId`, or your own), declare a
+`scalar` in the manifest module's `custom_types` section instead of the callback
+(`config :ash_typescript, :type_mapping_overrides` is no longer read, and setting
+it warns at manifest compile):
 
 ```elixir
-config :ash_typescript,
-  type_mapping_overrides: [
-    {AshUUID.UUID, "string"},
-    {AshMoney.Types.Money, "CustomTypes.MoneyType"}
-  ]
+custom_types do
+  scalar SomeLib.ObjectId, :string                   # maps as its base type
+  scalar MyDep.Code, :string, ts_type: "`code-${string}`"
+  scalar MyDep.Path, :string, ts_type: {MyDep.Ts, :path, []}  # apply(m, f, [constraints | a])
+end
 ```
 
-**Decision rule**: Can you edit the type module? Use `typescript_type_name/0` callback. Can't edit it? Use `type_mapping_overrides`.
+`TypeMapper.unknown_module_mapping/2` takes the first that applies: the manifest
+`scalar` entry's `ts_type`, `typescript_type/0`, the built-in `scalar`
+entry's `ts_type` (only when the manifest has no `scalar` entry for the
+module), then the base type of the manifest entry, else the built-in's. So a
+manifest `scalar` with only `zod`/`valibot` keeps `typescript_type/0`. The
+base type maps with the entry's constraints, or with the node's own when it is a
+field of a declared custom type (`custom_fields?: true`).
+
+**Decision rule**: A `scalar` entry in the manifest is the normal path, for any type module; `typescript_type/0` on the type is the alternative when the type should carry its own TypeScript (an entry's `ts_type` wins over it; a NewType with fields or over a union can't export it). A `scalar` entry must name a scalar module over a scalar base type (`NormalizeCustomTypes` rejects enums, NewTypes with fields, primitive-table modules and map/keyword/tuple/struct/union/resource bases).
 
 ### Unmappable Types (0.18)
 
 A type the manifest generator classifies as `kind: :unknown` must be resolvable to a
 TypeScript type or it is a **compile-time error**. Three layers:
 
-1. **Accept-list** — `TypeMapper.unknown_module_mapping/1`
+1. **Accept-list** — `TypeMapper.unknown_module_mapping/2`
    (`lib/ash_typescript/codegen/type_mapper.ex`) is the single source of truth,
    shared by `map_type/3`, `TypeAliases`, and the verifier. Returns
-   `{:ok, ts_type} | :unsupported`. Accepts: custom types
-   (`Introspection.is_custom_type?/1`, incl. manifest `type_name` decoration),
-   `type_mapping_overrides` entries, and the three third-party modules above.
+   `{:ok, ts_type} | :unsupported`. Accepts: manifest `scalar` entries, custom
+   types (`Introspection.is_custom_type?/1`, incl. manifest `type_name`
+   decoration), and built-in `scalar` entries. It reads the entries from the
+   configured manifest; the verifier wraps its walk in `with_manifest/2` so it
+   reads the manifest being verified.
 
 2. **Compile-time verifier** — `AshTypescript.Manifest.Verifiers.VerifyMappableTypes`
-   walks every reachable type (resource fields, entrypoint action inputs/returns/
-   metadata, `manifest.types` incl. embedded resources, recursing through arrays,
-   unions, and typed-container fields) and raises **one aggregated**
-   `Spark.Error.DslError` listing all offenders with locations:
+   checks every type node of `AshTypescript.Manifest.TypeUses.positions/1`
+   (resource fields, entrypoint action inputs/returns/metadata, `manifest.types`
+   incl. embedded resources, typed controller route arguments and returns,
+   typed channel publication returns, through arrays, unions, and
+   typed-container fields; each located by its owner and path) and the base
+   type of every `scalar` entry rendered through its base (an unmappable base
+   is listed as "the base type of the `scalar` entry for Mod"), and raises
+   **one aggregated** `Spark.Error.DslError` listing all offenders with
+   locations:
 
    ```
    Unsupported types found — AshTypescript cannot map them to TypeScript:
    ```
+
+   The same error has two more headings for custom types whose TypeScript
+   comes from declared fields:
+   `Undeclared map-like custom types found` (a map-like `:unknown` use,
+   `AshRpc.Introspection.map_like_custom_type?/2`, with no fields; ash_rpc
+   rejects wire uses first, so these are off the wire, e.g. an attribute of a
+   resource whose only RPC action is generic), listed with the declaration
+   hint; and `Map-like custom types that declare a TypeScript type` (a
+   declared custom type definition, `AshRpc.Manifest.Custom.custom_type?/1`, or
+   a map-like `:unknown` use, whose module exports `typescript_type/0` or
+   has a `scalar` entry, the manifest's or a built-in), each with the
+   migration message.
 
 3. **Backstop raise** — `TypeMapper.raise_unsupported_type!/1` for paths that
    bypass the manifest:
@@ -272,35 +553,31 @@ Custom types integrate at multiple levels:
 - **Calculation detection failures**: Resource vs primitive calculation misclassification
 
 ### Custom Type Issues
-- **`Unsupported types found — AshTypescript cannot map them to TypeScript:`**: `VerifyMappableTypes` at manifest compile. Add `typescript_type_name/0` or a `type_mapping_overrides` entry for each listed module
+- **`Unsupported types found — AshTypescript cannot map them to TypeScript:`**: `VerifyMappableTypes` at manifest compile. Add `typescript_type/0` or a `custom_types` `scalar` entry for each listed module
+- **`Undeclared map-like custom types found`** / **`returns an undeclared custom type`**: a `storage_type :map` or composite custom type with no declared fields. Declare them (a `map` entry, `typescript_fields/0`, or `composite?/1` + `composite_types/1`)
+- **`Map-like custom types that declare a TypeScript type`**: remove `typescript_type/0` (or turn the `scalar` entry into a `map` one); the TypeScript is generated from the fields
+- **"exports `typescript_type/0`: remove it; its TypeScript is generated from its fields or members."**: a field-bearing or union NewType names its own TypeScript (`CustomTypes.check_alias_names/2`). Remove the callback; opt into an alias to export a name
 - **`unsupported type <Module> — AshTypescript cannot map it to a TypeScript type.`**: same cause, hit via the `TypeMapper` backstop instead of the verifier
-- **Type not detected**: Ensure `typescript_type_name/0` callback implemented
+- **`Types with colliding TypeScript names found`**: `VerifyCustomTypeNames`. Set `ts_alias "…"` on one type's `map` entry, or `typescript_type_alias/0` on the type when no entry sets `ts_alias`
+- **`Duplicate exported type names in …`** / **`… imports types from … that it also declares`** / **`… imports names that it also imports from … or declares`** / an alias or schema that is an `import_name`: the orchestrator backstop; the message names the custom type and how to rename its alias
+- **Type not detected**: Ensure `typescript_type/0` callback implemented
 - **Import not working**: Check `config :ash_typescript, import_into_generated:` (not your own OTP app)
 - **TypeScript compilation fails**: Verify external type definitions exist and are accessible
-- **Invalid field names in map constraints**: See [Field and Argument Name Mapping](./field-argument-name-mapping.md) for using `typescript_field_names/0` callback
+- **`Invalid generated names found.`** (manifest compile, path `names`): a field in map constraints needs a `typescript_field_names/0` callback; see [Field and Argument Name Mapping](./field-argument-name-mapping.md)
 
 ## Unconstrained Map Handling
 
 **Critical**: Actions that accept or return unconstrained maps (`:map` type without specific constraints) bypass standard type processing and field formatting systems.
 
 ### Input Map Behavior
-When an action input is an unconstrained map:
-- **No type constraints applied**: Any arbitrary map structure is accepted
-- **No field name formatting**: Input field names are passed through as-is without applying `input_field_formatter`
-- **No validation**: Standard input validation is bypassed
 
-```elixir
-# Action with unconstrained map input
-action :process_data, :map do
-  argument :raw_data, :map  # Unconstrained map - no field formatting
-end
-```
+> **Runtime:** keys pass through as-is.
 
 ### Output Map Behavior
 When an action returns an unconstrained map:
 - **No fields parameter**: The `fields` parameter is removed from generated function signature
-- **No field selection**: Entire map is returned without field selection processing
-- **No field name formatting**: Output field names are returned as-is without applying `output_field_formatter`
+
+> **Runtime:** the whole map comes back with its keys unchanged.
 
 ```typescript
 // Generated function for unconstrained map output
@@ -321,9 +598,6 @@ type ProcessDataResult = {
 
 ### Type Generation Implications
 - **Schema Generation**: Unconstrained maps generate `Record<string, any>` (the default of `AshTypescript.untyped_map_type/0` — configurable via `config :ash_typescript, untyped_map_type:`)
-- **Field Classification**: Skipped during field processing
-- **Template Building**: No extraction template created for unconstrained outputs
-- **Performance**: Minimal overhead as field processing is bypassed
 
 ### Testing Considerations
 When testing actions with unconstrained maps:

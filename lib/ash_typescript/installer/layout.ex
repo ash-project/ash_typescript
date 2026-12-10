@@ -57,6 +57,7 @@ if Code.ensure_loaded?(Igniter) do
     Create or update the page controller. When `use_spa_layout` is true,
     uses `put_root_layout` to switch to spa_root layout.
     """
+    # sobelow_skip ["DOS.ModuleConcat"]
     def create_or_update_page_controller(igniter, web_module, opts \\ []) do
       use_spa_layout = Keyword.get(opts, :use_spa_layout, false)
       clean = clean_module(web_module)
@@ -107,6 +108,7 @@ if Code.ensure_loaded?(Igniter) do
                         index_function_code =
                           if use_spa_layout do
                             quote do
+                              # sobelow_skip ["DOS.ModuleConcat"]
                               def index(conn, _params) do
                                 conn
                                 |> put_root_layout(

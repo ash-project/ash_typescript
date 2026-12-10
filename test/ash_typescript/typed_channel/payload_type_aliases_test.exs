@@ -10,7 +10,7 @@ defmodule AshTypescript.TypedChannel.PayloadTypeAliasesTest do
   UUID primary key and nothing else.
   """
 
-  # Mutates the global :manifest / :typed_channels config, so must not run async.
+  # Mutates the global :manifest config, so must not run async.
   use ExUnit.Case, async: false
 
   @moduletag :ash_typescript
@@ -52,12 +52,6 @@ defmodule AshTypescript.TypedChannel.PayloadTypeAliasesTest do
     end
   end
 
-  defmodule Manifest do
-    use AshTypescript.Manifest,
-      otp_app: :ash_typescript,
-      domains: [AshTypescript.TypedChannel.PayloadTypeAliasesTest.Domain]
-  end
-
   defmodule Job do
     use Ash.Resource, domain: nil, notifiers: [Ash.Notifier.PubSub]
 
@@ -65,6 +59,7 @@ defmodule AshTypescript.TypedChannel.PayloadTypeAliasesTest do
       module AshTypescript.Test.TestEndpoint
       prefix "alias_jobs"
 
+      # `NaiveDateTime` is reached only through the nested `outcome` typed map.
       publish :create, [:id],
         event: "alias_job_finished",
         public?: true,
@@ -74,8 +69,10 @@ defmodule AshTypescript.TypedChannel.PayloadTypeAliasesTest do
             elapsed: [type: :duration],
             on: [type: :date],
             outcome: [
-              type: :union,
-              constraints: [types: [failed_at: [type: :naive_datetime], note: [type: :string]]]
+              type: :map,
+              constraints: [
+                fields: [failed_at: [type: :naive_datetime], note: [type: :string]]
+              ]
             ]
           ]
         ],
@@ -106,20 +103,22 @@ defmodule AshTypescript.TypedChannel.PayloadTypeAliasesTest do
     end
   end
 
+  # The manifest has a compile-time edge on its typed channels, so it comes last.
+  defmodule Manifest do
+    use AshTypescript.Manifest,
+      otp_app: :ash_typescript,
+      domains: [AshTypescript.TypedChannel.PayloadTypeAliasesTest.Domain],
+      typed_controllers: [],
+      typed_channels: [AshTypescript.TypedChannel.PayloadTypeAliasesTest.JobChannel]
+  end
+
   @otp_app :payload_type_aliases_test_app
 
   setup_all do
-    AshTypescript.Test.TestHelpers.restore_application_env_on_exit([
-      :manifest,
-      :typed_controllers,
-      :typed_channels
-    ])
-
+    AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:manifest])
     AshTypescript.Test.TestHelpers.restore_application_env_on_exit([:ash_domains], @otp_app)
 
     Application.put_env(:ash_typescript, :manifest, Manifest)
-    Application.put_env(:ash_typescript, :typed_controllers, [])
-    Application.put_env(:ash_typescript, :typed_channels, [JobChannel])
     Application.put_env(@otp_app, :ash_domains, [Domain])
 
     {:ok, files} = AshTypescript.Codegen.Orchestrator.generate(@otp_app, [])

@@ -37,18 +37,54 @@ if (todos.success) {
 
 ### Get Single Record
 
+There are two ways to expose a single-record read. With `get_by`, the RPC action looks the record up by the listed fields of any read action, and the generated function takes them as `getBy`:
+
+```elixir
+# In the domain's typescript_rpc block
+rpc_action :get_todo, :read, get_by: [:id]
+```
+
 ```typescript
 import { getTodo } from './ash_rpc';
 
 const todo = await getTodo({
   fields: ["id", "title", "completed", "priority"],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
   console.log("Todo:", todo.data);
 }
 ```
+
+Or write a read action that returns one record itself (`get? true`) and takes the lookup values as arguments, which the generated function takes as `input`:
+
+```elixir
+# On the resource
+read :get_by_id do
+  get? true
+  argument :id, :uuid, allow_nil?: false
+  filter expr(id == ^arg(:id))
+end
+```
+
+```elixir
+# In the domain's typescript_rpc block
+rpc_action :get_todo_by_id, :get_by_id
+```
+
+```typescript
+import { getTodoById } from './ash_rpc';
+
+const todo = await getTodoById({
+  fields: ["id", "title", "completed", "priority"],
+  input: { id: "todo-123" }
+});
+```
+
+Pick `get_by` to look records up by fields of an existing read action without writing a new one. Pick a `get? true` read when the lookup needs logic of its own (arguments that aren't fields, extra filters or preparations), or when other code calls the same action. See [`get?`](../features/rpc-action-options.md#get) and [`get_by`](../features/rpc-action-options.md#get_by). Reads use `get_by`; update and destroy actions take the record's `identity` instead (configured with `identities`, see [Update Operations](#update-operations)).
+
+The other examples in the guides use the `get_by` form, `getTodo({ getBy: { id } })`.
 
 ### Get by Specific Fields
 
@@ -101,12 +137,12 @@ const todo = await getTodo({
     "title",
     { user: ["name", "email"] }
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 
 if (todo.success) {
   console.log("Todo:", todo.data.title);
-  console.log("Created by:", todo.data.user.name);
+  console.log("Created by:", todo.data.user?.name); // a belongs_to is nullable unless allow_nil? false
 }
 ```
 
@@ -123,7 +159,7 @@ const todo = await getTodo({
     "isOverdue",      // Boolean calculation
     "daysUntilDue"    // Integer calculation
   ],
-  input: { id: "todo-123" }
+  getBy: { id: "todo-123" }
 });
 ```
 
@@ -170,12 +206,21 @@ const updatedTodo = await updateTodo({
 
 ### Update with Named Identities
 
-Configure update actions to use named identities instead of the primary key:
+Configure update actions to use named identities instead of the primary key. `identities` takes identity names (or `:_primary_key`), so first define the identity on the resource:
 
 ```elixir
-# Elixir configuration
-rpc_action :update_user_by_email, :update, identities: [:email]
+# On the resource
+identities do
+  identity :unique_email, [:email]
+end
 ```
+
+```elixir
+# In the domain's typescript_rpc block
+rpc_action :update_user_by_email, :update, identities: [:unique_email]
+```
+
+The `identity` parameter's keys are the identity's fields:
 
 ```typescript
 const updated = await updateUserByEmail({
@@ -204,8 +249,8 @@ if (deletedTodo.success) {
 ### Delete with Named Identities
 
 ```elixir
-# Elixir configuration
-rpc_action :destroy_user_by_email, :destroy, identities: [:email]
+# Elixir configuration (with the :unique_email identity above)
+rpc_action :destroy_user_by_email, :destroy, identities: [:unique_email]
 ```
 
 ```typescript
@@ -221,14 +266,16 @@ All RPC functions return a `{success: true/false}` structure:
 ```typescript
 const result = await createTodo({
   fields: ["id", "title"],
-  input: { title: "New Todo", userId: "user-id-123" }
+  input: { title: "New Todo", userId: "user-id-123" },
+  headers: buildCSRFHeaders()
 });
 
 if (result.success) {
   console.log("Created:", result.data);
 } else {
   result.errors.forEach(error => {
-    console.error(`Error: ${error.message}`);
+    // message is a template (%{field}); interpolateMessage fills it in from error.vars
+    console.error(`Error: ${interpolateMessage(error)}`);
     if (error.fields.length > 0) {
       console.error(`Fields: ${error.fields.join(', ')}`);
     }
@@ -236,7 +283,7 @@ if (result.success) {
 }
 ```
 
-See [Error Handling](error-handling.md) for comprehensive error handling strategies.
+`interpolateMessage` is your own helper; see [Message Interpolation](error-handling.md#message-interpolation). See [Error Handling](error-handling.md) for comprehensive error handling strategies.
 
 ## Authentication and Headers
 
@@ -246,13 +293,13 @@ All RPC functions accept optional headers:
 import { listTodos, buildCSRFHeaders } from './ash_rpc';
 
 // With CSRF protection
-const todos = await listTodos({
+const csrfTodos = await listTodos({
   fields: ["id", "title"],
   headers: buildCSRFHeaders()
 });
 
 // With Bearer token
-const todos = await listTodos({
+const bearerTodos = await listTodos({
   fields: ["id", "title"],
   headers: {
     "Authorization": "Bearer your-token-here"
@@ -260,7 +307,7 @@ const todos = await listTodos({
 });
 
 // Combined
-const todos = await listTodos({
+const combinedTodos = await listTodos({
   fields: ["id", "title"],
   headers: {
     ...buildCSRFHeaders(),
@@ -281,46 +328,48 @@ import {
   buildCSRFHeaders
 } from './ash_rpc';
 
-const headers = buildCSRFHeaders();
+async function crudExample() {
+  const headers = buildCSRFHeaders();
 
-// 1. Create
-const createResult = await createTodo({
-  fields: ["id", "title", "createdAt"],
-  input: { title: "Learn AshTypescript CRUD", priority: "high", userId: "user-123" },
-  headers
-});
+  // 1. Create
+  const createResult = await createTodo({
+    fields: ["id", "title", "createdAt"],
+    input: { title: "Learn AshTypescript CRUD", priority: "high", userId: "user-123" },
+    headers
+  });
 
-if (!createResult.success) return;
+  if (!createResult.success) return;
 
-const todoId = createResult.data.id;
+  const todoId = createResult.data.id;
 
-// 2. Read (single)
-const getResult = await getTodo({
-  fields: ["id", "title", "priority", { user: ["name"] }],
-  input: { id: todoId },
-  headers
-});
+  // 2. Read (single)
+  const getResult = await getTodo({
+    fields: ["id", "title", "priority", { user: ["name"] }],
+    getBy: { id: todoId },
+    headers
+  });
 
-// 3. Read (list)
-const listResult = await listTodos({
-  fields: ["id", "title", "completed"],
-  filter: { completed: { eq: false } },
-  headers
-});
+  // 3. Read (list)
+  const listResult = await listTodos({
+    fields: ["id", "title", "completed"],
+    filter: { completed: { eq: false } },
+    headers
+  });
 
-// 4. Update
-const updateResult = await updateTodo({
-  fields: ["id", "title", "updatedAt"],
-  identity: todoId,
-  input: { title: "Mastered AshTypescript CRUD" },
-  headers
-});
+  // 4. Update
+  const updateResult = await updateTodo({
+    fields: ["id", "title", "updatedAt"],
+    identity: todoId,
+    input: { title: "Mastered AshTypescript CRUD" },
+    headers
+  });
 
-// 5. Delete
-const deleteResult = await destroyTodo({
-  identity: todoId,
-  headers
-});
+  // 5. Delete
+  const deleteResult = await destroyTodo({
+    identity: todoId,
+    headers
+  });
+}
 ```
 
 ## Next Steps

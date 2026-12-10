@@ -3,16 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
-  @moduledoc """
-  Generates static TypeScript code for typed controller routes.
-
-  This includes:
-  - Import statements (Zod, custom imports)
-  - Hook context type definitions
-  - TypedControllerConfig interface
-  - TypedControllerResponse type (for routes declaring `returns`)
-  - executeTypedControllerRequest helper function
-  """
+  @moduledoc false
+  # Generates static TypeScript code for typed controller routes.
+  #
+  # This includes:
+  # - Import statements (`generate_imports/1`, in both modes)
+  # - Hook context type definitions
+  # - TypedControllerConfig interface
+  # - TypedControllerResponse type (for routes declaring `returns`)
+  # - executeTypedControllerRequest helper function
 
   import AshTypescript.Helpers
 
@@ -21,24 +20,42 @@ defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
   @doc """
   Generates all static TypeScript code for typed controller routes.
 
-  Returns a string containing imports, config interface, and helper function.
-  Only generates content when `typed_controller_mode() == :full`.
+  Returns a string containing the config interface and helper function.
+  Called only in `:full` mode (the caller checks `typed_controller_mode/0`).
 
   ## Options
 
-    * `:skip_zod` - When true, omits the Zod import (for split-file mode)
+    * `:base_path` - Base URL prefix; a non-empty one adds a `_basePath` constant
   """
   def generate_static_code(opts \\ []) do
-    imports = generate_imports(opts)
     base_path_var = generate_base_path_variable(Keyword.get(opts, :base_path, ""))
     hook_context_type = generate_hook_context_type()
     config_interface = generate_config_interface()
     response_type = generate_response_type()
     helper_function = generate_helper_function()
 
-    [imports, base_path_var, hook_context_type, config_interface, response_type, helper_function]
+    [base_path_var, hook_context_type, config_interface, response_type, helper_function]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n")
+  end
+
+  @doc """
+  The routes file's `pathSegment`, which path helpers call for a param that
+  is a whole path segment (and for each segment of a glob): it throws for
+  `""`, `"."` and `".."`, which would send the request to another path (URL
+  parsing removes dot segments, `%2E` and `%2E%2E` included, and Plug drops
+  empty ones), and encodes anything else with `encodeURIComponent`. Emitted
+  in every mode when a path helper calls it.
+  """
+  def generate_path_segment_function do
+    """
+    export function pathSegment(name: string, value: string | number | boolean): string {
+      const segment = String(value);
+      if (segment === "" || segment === "." || segment === "..")
+        throw new TypeError(`Path param ${name} can't be ${JSON.stringify(segment)}: it would change the request path`);
+      return encodeURIComponent(segment);
+    }
+    """
   end
 
   @doc """
@@ -53,33 +70,28 @@ defmodule AshTypescript.TypedController.Codegen.TypescriptStatic do
     "const _basePath = #{formatted};\n"
   end
 
-  defp generate_imports(opts) do
-    skip_zod = Keyword.get(opts, :skip_zod, false)
-    output_file = Keyword.get(opts, :output_file)
+  @doc """
+  The routes file's custom imports, resolved against `output_file`:
+  `import_into_generated` (route types may render a custom type's
+  `typescript_type/0`, as the RPC file does) and
+  `typed_controller_import_into_generated` (hooks, route-only modules), one
+  import per `import_name`, the typed controller entry winning. `""` when there
+  are none.
+  """
+  def generate_imports(output_file) do
+    typed_controller_imports = AshTypescript.typed_controller_import_into_generated()
+    names = MapSet.new(typed_controller_imports, & &1[:import_name])
 
-    zod_import =
-      if not skip_zod and AshTypescript.Rpc.generate_zod_schemas?() do
-        zod_path = AshTypescript.Rpc.zod_import_path()
-        "import { z } from \"#{zod_path}\";"
-      else
-        ""
-      end
+    imports =
+      Enum.reject(
+        Application.get_env(:ash_typescript, :import_into_generated, []),
+        &MapSet.member?(names, &1[:import_name])
+      ) ++
+        typed_controller_imports
 
-    config_imports =
-      case AshTypescript.typed_controller_import_into_generated() do
-        [] ->
-          ""
-
-        imports when is_list(imports) ->
-          ImportResolver.resolve_custom_imports(output_file, imports)
-      end
-
-    [zod_import, config_imports]
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-    |> case do
+    case ImportResolver.resolve_custom_imports(output_file, imports) do
       "" -> ""
-      imports_str -> imports_str <> "\n"
+      lines -> lines <> "\n"
     end
   end
 

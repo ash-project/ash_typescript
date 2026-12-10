@@ -3,18 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Codegen do
-  @moduledoc """
-  Main code generation module for TypeScript types and schemas from Ash resources.
-
-  This module serves as the primary entry point for code generation. It delegates
-  to specialized submodules in `AshTypescript.Codegen.*` for specific tasks:
-
-  - `TypeDiscovery` - Discovers all types needing TypeScript definitions
-  - `TypeAliases` - Generates TypeScript type aliases for Ash types
-  - `ResourceSchemas` - Generates resource schemas (output and input)
-  - `TypeMapper` - Maps Ash types to TypeScript types
-  - `Helpers` - Shared utility functions
-  """
+  @moduledoc false
+  # Delegates a few codegen helpers (used by SharedTypesGenerator, FunctionCore,
+  # InputTypes and tests); the entry point is
+  # `AshTypescript.Codegen.Orchestrator.generate/2`. It delegates to:
+  #
+  # - `TypeAliases` - Generates TypeScript type aliases for Ash types
+  # - `ResourceSchemas` - Generates resource schemas (output and input)
+  # - `TypeMapper` - Maps Ash types to TypeScript types
+  # - `Helpers` - Shared utility functions
 
   alias AshTypescript.Codegen.{
     Helpers,
@@ -23,6 +20,7 @@ defmodule AshTypescript.Codegen do
     TypeMapper
   }
 
+  @doc false
   defdelegate generate_ash_type_aliases(resources), to: TypeAliases
 
   defdelegate generate_all_schemas_for_resources(
@@ -32,18 +30,11 @@ defmodule AshTypescript.Codegen do
               ),
               to: ResourceSchemas
 
-  defdelegate generate_all_schemas_for_resource(
-                resource,
-                allowed_resources,
-                input_schema_resources \\ []
-              ),
-              to: ResourceSchemas
-
+  @doc false
   defdelegate generate_unified_resource_schema(resource, allowed_resources), to: ResourceSchemas
-  defdelegate generate_input_schema(resource), to: ResourceSchemas
 
   defdelegate get_ts_type(type_and_constraints, select_and_loads \\ nil), to: TypeMapper
   defdelegate get_ts_input_type(attr), to: TypeMapper
-  defdelegate build_map_type(fields, select \\ nil, field_name_mappings \\ nil), to: TypeMapper
+  defdelegate build_map_type(container, select \\ nil), to: TypeMapper
   defdelegate build_resource_type_name(resource_module), to: Helpers
 end

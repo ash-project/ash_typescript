@@ -94,7 +94,7 @@ defmodule MyAppWeb.UserSocket do
   channel "ash_typescript_rpc:*", MyAppWeb.AshTypescriptRpcChannel
 
   @impl true
-  def connect(params, socket, _connect_info) do
+  def connect(_params, socket, _connect_info) do
     # AshTypescript assumes that socket.assigns.ash_actor & socket.assigns.ash_tenant are correctly set if needed.
     # This should be done during the socket connection setup, usually by decrypting the auth token sent by the client.
     # See https://hexdocs.pm/phoenix/channels.html#using-token-authentication for more information.
@@ -108,45 +108,51 @@ end
 # In your my_app_web/channels/ash_typescript_rpc_channel.ex
 defmodule MyAppWeb.AshTypescriptRpcChannel do
   use Phoenix.Channel
+  use AshRpc.Channel, profile: AshTypescript.RpcProfile
 
   @impl true
   def join("ash_typescript_rpc:" <> _user_id, _payload, socket) do
     {:ok, socket}
   end
+end
+```
 
-  def handle_in("run", params, socket) do
-    result =
-      AshTypescript.Rpc.run_action(
-        :my_app,
-        socket,
-        params
-      )
+`use AshRpc.Channel` injects `handle_in/3` clauses for the `"run"` and
+`"validate"` events (replying `{:ok, result}`, with success or failure in the
+result body) plus a catch-all that replies
+`{:error, %{reason: "Unknown event: ...", payload: ...}}` to any other event.
+Your module owns `join/3`, topics and socket authentication. An exception
+raised while handling a request becomes a wire error in the reply instead of
+crashing the channel. Phoenix encodes the reply in the channel process, so an
+untyped value (an unconstrained `:map` or `:term`) that Jason can't encode does
+crash it.
 
-    {:reply, {:ok, result}, socket}
-  end
+Because the injected clauses include a catch-all, don't define further
+`handle_in/3` clauses in the same module. If your channel needs extra events,
+skip the macro and call `AshRpc.Channel.run/3` / `AshRpc.Channel.validate/3`
+from your own `handle_in/3`:
 
-  def handle_in("validate", params, socket) do
-    result =
-      AshTypescript.Rpc.validate_action(
-        :my_app,
-        socket,
-        params
-      )
+```elixir
+defmodule MyAppWeb.AshTypescriptRpcChannel do
+  use Phoenix.Channel
 
-    {:reply, {:ok, result}, socket}
-  end
-
-  # Catch-all for unhandled messages
   @impl true
-  def handle_in(event, payload, socket) do
-    {:reply, {:error, %{reason: "Unknown event: #{event}", payload: payload}}, socket}
-  end
+  def join("ash_typescript_rpc:" <> _user_id, _payload, socket), do: {:ok, socket}
+
+  @impl true
+  def handle_in("run", params, socket),
+    do: {:reply, {:ok, AshRpc.Channel.run(AshTypescript.RpcProfile, socket, params)}, socket}
+
+  def handle_in("validate", params, socket),
+    do: {:reply, {:ok, AshRpc.Channel.validate(AshTypescript.RpcProfile, socket, params)}, socket}
+
+  def handle_in("ping", _payload, socket), do: {:reply, {:ok, %{pong: true}}, socket}
 end
 ```
 
 **Important Notes:**
-- Replace `:my_app` with your actual app's OTP application name (the first argument to `run_action`)
-- The socket connection should set `socket.assigns.ash_actor` and `socket.assigns.ash_tenant` if your app uses authentication or multitenancy
+- Actor, tenant and context are read from `socket.assigns.ash_actor`, `socket.assigns.ash_tenant` and `socket.assigns.ash_context`. Set them during socket connection if your app uses authentication or multitenancy
+- A `tenant` parameter sent with the request overrides `socket.assigns.ash_tenant`, exactly as it does over HTTP. The server doesn't check it against the socket: a value that isn't a string, an integer or a boolean (an object, an array, a float) is rejected with `invalid_tenant_type`, `null` keeps the socket's tenant, and any other value is passed to Ash, where an invalid or unauthorized tenant surfaces as a normal Ash or policy error (see [Multitenancy](multitenancy.md#channel-based-rpc))
 
 ## Channel Function Features
 
@@ -171,7 +177,7 @@ listTodosChannel({
 // Complex field selection
 getTodoChannel({
   channel: ashTypeScriptRpcChannel,
-  input: { id: "todo-123" },
+  getBy: { id: "todo-123" },
   fields: [
     "id", "title", "description",
     {
@@ -204,7 +210,9 @@ createTodoChannel({
     } else {
       // Handle validation errors, etc.
       result.errors.forEach(error => {
-        console.error(`Error: ${error.message}`);
+        // message is a template; interpolateMessage is the helper from
+        // the Error Handling guide's Message Interpolation section
+        console.error(`Error: ${interpolateMessage(error)}`);
         if (error.fields.length > 0) {
           console.error(`Fields: ${error.fields.join(', ')}`);
         }
@@ -212,15 +220,17 @@ createTodoChannel({
     }
   },
   errorHandler: (error) => {
-    // Handle channel-level errors
-    console.error("Channel communication error:", error);
+    // An {:error, ...} reply from the channel
+    console.error("Channel error reply:", error);
   },
   timeoutHandler: () => {
-    // Handle timeouts
+    // No reply in time, including a dropped connection
     console.error("Request timed out");
   }
 });
 ```
+
+Action errors (validation, authorization, not found, …) arrive in `resultHandler` with `success: false`. `errorHandler` only runs when the channel replies `{:error, ...}`: with `use AshRpc.Channel`, that is only for an event it doesn't handle (`%{reason: "Unknown event: ...", payload: ...}`), or when your own `handle_in/3` replies with an error. Connection problems surface as `timeoutHandler`. Without an `errorHandler` or `timeoutHandler`, the generated function logs to the console.
 
 ## Next Steps
 

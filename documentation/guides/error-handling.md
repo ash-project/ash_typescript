@@ -26,8 +26,10 @@ if (result.success) {
 This approach provides:
 - **Explicit error handling** - Forces handling both success and error cases
 - **Type safety** - TypeScript knows the exact shape of each branch
-- **Predictable control flow** - No unexpected thrown exceptions
+- **Predictable control flow** - Every server response, errors included, becomes `{ success, ... }` instead of a thrown exception
 - **Rich error information** - Structured errors with field paths and metadata
+
+A request that gets no response at all still rejects: the generated functions don't catch what `fetch` throws (offline, DNS or CORS failures, an aborted `signal`), nor a response body that isn't JSON. Wrap calls in `try`/`catch` where that matters. A response with a non-2xx status (a 403 from a missing CSRF token, a 500) becomes a `network_error`.
 
 ## Error Structure
 
@@ -45,22 +47,26 @@ export type AshRpcError = {
   vars: Record<string, any>;
   /** List of affected field names (for field-level errors) */
   fields: string[];
-  /** Path to the error location in the data structure */
-  path: string[];
-  /** Optional map with extra details */
+  /** Path to the error location in the data structure (array indexes are numbers) */
+  path: Array<string | number>;
+  /** Optional map with extra details (e.g., suggestions, hints) */
   details?: Record<string, any>;
-  /** Correlation ID, present on internal errors */
+  /** Correlation ID for an error whose details were withheld */
   errorId?: string;
 }
 ```
 
+Array indexes in `path` are numbers: an error on the second item of an `items` input arrives as `path: ["items", 1, "name"]`.
+
 ### Correlation IDs
 
-When an error has no `AshTypescript.Rpc.Error` implementation, or is any other
-term AshTypescript doesn't recognise, the details are withheld from the client —
-the full error goes to the server log instead, keyed by a generated UUID. That UUID is sent as `errorId` (and also
-appears in `message`), so you can show it to the user and match their report to
-the log entry:
+When an Ash error (such as your own `Splode` error module) has no
+`AshRpc.Error` implementation, or an error handler raised while handling an
+error (see [Custom Error Handlers](#custom-error-handlers)), the client gets an
+`internal_error` with the details withheld — the full error goes to the server log instead, keyed by a
+generated UUID. That UUID is sent as `errorId` (and also appears in
+`message`), so you can show it to the user and match their report to the log
+entry:
 
 ```typescript
 if (!result.success) {
@@ -71,6 +77,12 @@ if (!result.success) {
 }
 ```
 
+Other unexpected failures — a plain exception such as `RuntimeError`, an error
+string or tuple your action returns (`{:error, "boom"}`), a plain map, a struct
+that isn't an exception, or a term inside a Reactor step error —
+come back as `unknown_error` ("Something went wrong") without an `errorId`.
+Their details are withheld too.
+
 Validation errors don't carry an `errorId` — they're fully described by `type`,
 `message` and `fields`, and nothing was withheld. To give every error an ID,
 implement the protocol for your own error types and set one yourself.
@@ -80,34 +92,57 @@ implement the protocol for your own error types and set one yourself.
 | Type | Description |
 |------|-------------|
 | `not_found` | Resource or record not found |
-| `required` | Required field missing |
+| `required` | Required attribute or argument missing (from both `run_action` and validation) |
 | `invalid_attribute` | Invalid attribute value |
-| `invalid_argument` | Invalid action argument |
+| `invalid_argument` | Invalid action argument (e.g. a value that fails to cast) |
 | `forbidden` | Authorization failure |
-| `forbidden_field` | Field-level authorization failure |
+| `forbidden_field` | A field the actor may not use in a filter, sort or expression. A selected field hidden by a field policy is not an error: it comes back as `null` |
 | `invalid_changes` | Invalid changeset |
 | `load_not_allowed` | Requested field not in `allowed_loads` |
 | `load_denied` | Requested field in `denied_loads` |
-| `unknown_field` | Unknown or inaccessible field |
+| `invalid_identity` | The `identity` keys match no configured identity (`details.expectedKeys` / `details.providedKeys`), a primary key was sent to an action without a primary-key identity, or an identity value isn't a scalar |
+| `unknown_field` | A field, sort or filter name that isn't a client name of the resource, or a field that isn't accessible |
+| `unknown_input` | An input key (at any depth) that isn't a client name of the action's inputs or of the value's type |
+| `unknown_filter_operator` | A filter operator the field doesn't support (`vars.operator`) |
+| `invalid_filter_value` | A filter value the field's type can't cast (`details.expected`), at the operator's path |
+| `invalid_filter` | A filter statement that isn't an object of fields (a boolean, string, number or `null`), at its path |
+| `invalid_field_selection` | A selection the value can't take, such as a calculation selected in an aggregate's value or under a field of a typed map or struct (`vars.fieldType` `"aggregate"` / `"typed value"`, `vars.field`) |
+| `action_not_found` | The request names no RPC action the server knows: usually a stale client, so regenerate it (`details.hint`) |
+| `missing_identity` | An update or destroy call without an `identity` (`details.expectedKeys`) |
+| `missing_required_input` | A `getBy` call without all of its fields (`fields` lists the missing ones) |
+| `get_by_not_supported` | A `getBy` sent to an action that has no `get_by` |
+| `tenant_required` | The resource is multitenant and the request has no tenant |
+| `invalid_page` / `invalid_keyset` | A `page` the action can't take, or a keyset cursor (`after` / `before`) that doesn't decode |
+| `filter_not_supported` / `sort_not_supported` / `pagination_not_supported` | A `filter`, `sort` or `page` the action can't take: disabled with `enable_filter?` / `enable_sort?` (`details.reason: "disabled"`), or not a list read or without pagination (`"unsupported"`); see [Querying Data](querying-data.md) |
+| `pagination_required` | `page: false` on an action whose pagination is required (`details.hint`, `details.suggestion`); see [Querying Data](querying-data.md) |
+| `invalid_sort` / `unsortable_field` | A `sort` that isn't a string or a list of strings, or a field that can't be sorted on (`vars.field`) |
+| `unknown_metadata_fields` | A `metadataFields` entry that isn't a metadata field the action exposes (misses in `fields`, allowed names in `details.allowedFields`) |
 | `unknown_error` | Unexpected error |
 | `internal_error` | Error details withheld; see `errorId` in the server log |
+| `network_error` | The HTTP response wasn't 2xx (built by the generated client; `vars.statusCode`, `vars.statusText`) |
 | `authentication_failed` | Sign-in failed (requires `ash_authentication`) |
 | `invalid_token` | Token was missing, expired or revoked (requires `ash_authentication`) |
 
 The last two are only produced when `ash_authentication` is a dependency of your
-app; AshTypescript declares it as an optional dependency and implements the error
-protocol for `AshAuthentication.Errors.AuthenticationFailed` and
+app; the `ash_rpc` runtime declares it as an optional dependency and implements
+the error protocol for `AshAuthentication.Errors.AuthenticationFailed` and
 `AshAuthentication.Errors.InvalidToken` when it is present. Without it those
 exceptions never occur in the first place.
+
+The table isn't complete: the union errors (`requires_field_selection`,
+`invalid_union_input`, `unknown_union_field`) are in
+[Union Types](../advanced/union-types.md). Request errors a stale client can
+cause carry `details.hint`.
 
 ## Basic Error Handling
 
 ```typescript
-import { createTodo } from './ash_rpc';
+import { createTodo, buildCSRFHeaders } from './ash_rpc';
 
 const result = await createTodo({
   fields: ["id", "title"],
-  input: { title: "New Todo" }
+  input: { title: "New Todo" },
+  headers: buildCSRFHeaders()
 });
 
 if (result.success) {
@@ -144,10 +179,10 @@ if (!result.success) {
   const dueDateError = getFieldError(result.errors, "dueDate");
 
   if (titleError) {
-    setFieldError("title", titleError.message);
+    setFieldError("title", interpolateMessage(titleError));
   }
   if (dueDateError) {
-    setFieldError("dueDate", dueDateError.message);
+    setFieldError("dueDate", interpolateMessage(dueDateError));
   }
 }
 ```
@@ -167,7 +202,6 @@ function categorizeError(error: AshRpcError): ErrorCategory {
     case "invalid_changes":
       return "validation";
 
-    case "unauthorized":
     case "forbidden":
     case "forbidden_field":
       return "auth";
@@ -175,10 +209,10 @@ function categorizeError(error: AshRpcError): ErrorCategory {
     case "not_found":
       return "not_found";
 
+    case "network_error":
+      return "network";
+
     default:
-      if (error.message.toLowerCase().includes("network")) {
-        return "network";
-      }
       return "other";
   }
 }
@@ -250,41 +284,30 @@ function getUserMessage(error: AshRpcError): string {
 
 ## Retry Logic
 
-Implement retry for transient failures:
+Implement retry for transient failures. A transient failure shows up two ways: a `network_error` (the server answered with a non-2xx status) or a rejected promise (no response at all), so the helper handles both:
 
 ```typescript
-async function withRetry<T>(
-  fn: () => Promise<{ success: boolean; data?: T; errors?: AshRpcError[] }>,
+async function withRetry<T extends { success: boolean; errors?: AshRpcError[] }>(
+  fn: () => Promise<T>,
   maxRetries = 3
-): Promise<{ success: boolean; data?: T; errors?: AshRpcError[] }> {
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const result = await fn();
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await fn();
 
-    if (result.success) return result;
+      // Only retry network errors
+      const isRetryable =
+        !result.success && result.errors?.some(e => e.type === "network_error");
 
-    // Only retry network errors
-    const isRetryable = result.errors?.some(e =>
-      e.message.toLowerCase().includes("network") ||
-      e.message.toLowerCase().includes("timeout")
-    );
-
-    if (!isRetryable || attempt === maxRetries) return result;
+      if (!isRetryable || attempt === maxRetries) return result;
+    } catch (error) {
+      // fetch rejected: offline, DNS, CORS, or an aborted signal
+      if (attempt === maxRetries) throw error;
+    }
 
     // Exponential backoff
     await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
   }
-
-  return {
-    success: false,
-    errors: [{
-      type: "max_retries",
-      message: "Max retries exceeded",
-      shortMessage: "Max retries exceeded",
-      vars: {},
-      fields: [],
-      path: []
-    }]
-  };
 }
 
 // Usage
@@ -295,7 +318,7 @@ const result = await withRetry(() =>
 
 ## Global Error Handling
 
-For global error handling across all RPC calls, use **[Lifecycle Hooks](../features/lifecycle-hooks.md)** instead of wrapper functions. Configure an `afterRequest` hook once, and it automatically runs after every RPC call:
+For global error handling across all RPC calls, use **[Lifecycle Hooks](../features/lifecycle-hooks.md)** instead of wrapper functions. Configure an `afterRequest` hook once, and it automatically runs after every HTTP RPC action call (`validate*` functions use `rpc_validation_after_request_hook`, channel functions the channel hooks):
 
 ```elixir
 # config/config.exs
@@ -314,7 +337,7 @@ For global error handling (logging, monitoring, auth redirects), use [Lifecycle 
 config :ash_typescript,
   rpc_action_after_request_hook: "RpcHooks.afterRequest",
   import_into_generated: [
-    %{import_name: "RpcHooks", file: "./rpcHooks"}
+    %{import_name: "RpcHooks", file: "assets/js/rpcHooks.ts"}
   ]
 ```
 
@@ -341,7 +364,7 @@ export async function afterRequest(
       console.error(`[RPC] ${actionName} error:`, error);
 
       // Global auth error handling
-      if (error.type === "forbidden" || error.type === "unauthorized") {
+      if (error.type === "forbidden") {
         // Redirect to login, show session expired message, etc.
         window.location.href = "/login";
       }
@@ -354,7 +377,7 @@ This approach centralizes error handling without needing wrapper functions aroun
 
 ## Custom Error Protocol
 
-For custom Ash errors, implement the `AshTypescript.Rpc.Error` protocol:
+For custom Ash errors, implement the `AshRpc.Error` protocol:
 
 ```elixir
 defmodule MyApp.CustomError do
@@ -365,7 +388,7 @@ defmodule MyApp.CustomError do
   end
 end
 
-defimpl AshTypescript.Rpc.Error, for: MyApp.CustomError do
+defimpl AshRpc.Error, for: MyApp.CustomError do
   def to_error(error) do
     %{
       message: "Field %{field} failed validation: %{reason}",
@@ -378,6 +401,85 @@ defimpl AshTypescript.Rpc.Error, for: MyApp.CustomError do
   end
 end
 ```
+
+## Custom Error Handlers
+
+Each domain's `typescript_rpc` section can set an `error_handler` that
+post-processes the error maps of that domain's actions (after the
+`AshRpc.Error` protocol has run) before they are sent to the client. Return a
+modified map, or `nil` to drop the error:
+
+```elixir
+defmodule MyApp.CustomErrorHandler do
+  @behaviour AshRpc.ErrorHandler
+
+  @impl true
+  def handle_error(error, _context) do
+    # the second argument is the request's Ash context map (see below)
+    Map.put(error, :short_message, translate(error.short_message))
+  end
+
+  defp translate(message), do: message
+end
+
+defmodule MyApp.Domain do
+  use Ash.Domain, extensions: [AshTypescript.Rpc]
+
+  typescript_rpc do
+    error_handler MyApp.CustomErrorHandler
+    # or: error_handler {MyApp.CustomErrorHandler, :handle_error, []}
+    show_raised_errors? false  # true in development to see raised exception details
+  end
+end
+```
+
+With `show_raised_errors? true`, every error of that domain's actions that is
+an exception, validation errors included, is sent as the raw exception: `type`
+is the underscored exception name, `message` is `Exception.message/1`, and
+`fields` and `vars` are empty, so field-level handling stops working. Filter
+values the field's type can't cast keep their `invalid_filter_value` error.
+Use it for debugging only.
+
+A resource can also define `handle_rpc_error(error, context)`. It runs first,
+for that resource's actions, with the same arguments as the domain handler;
+returning `nil` drops the error before the domain's `error_handler` sees it:
+
+```elixir
+defmodule MyApp.Todo do
+  use Ash.Resource, domain: MyApp.Domain, extensions: [AshTypescript.Resource]
+
+  def handle_rpc_error(%{type: "forbidden"} = error, _context),
+    do: Map.put(error, :message, "You can't change this todo")
+
+  def handle_rpc_error(error, _context), do: error
+end
+```
+
+The handlers and `show_raised_errors?` apply to the errors of building and
+running the action, in both `validate_action` and `run_action`: Ash's own
+errors and exceptions (`forbidden`, `not_found`, ...). The default is
+`AshRpc.DefaultErrorHandler`, which returns errors unchanged. They don't see
+the errors the runtime reports while parsing the request (`action_not_found`,
+`unknown_input`, field-selection errors, `load_denied`, ...), nor an exception
+that escapes the action and is caught by the runtime (logged, and returned as a
+generic error). Errors found inside a `filter` or `sort` value do reach them,
+because they become Ash errors on the query. Redacting in a handler therefore
+covers the action's own errors and those of `filter` and `sort`, not the
+request-parsing errors.
+
+A handler that raises (or throws) fails closed: the error it was handling is
+logged with a generated error ID and replaced by an `internal_error` carrying
+that `errorId` (see [Correlation IDs](#correlation-ids)), never sent
+unredacted. A bug in a domain's handler therefore turns that domain's errors
+into `internal_error`s.
+
+The `context` argument is the request's Ash context map: the
+`Ash.PlugHelpers` context on a conn, the `ash_context` assign on a socket, or
+the `context` of an `%AshRpc.Context{}`. The domain isn't in the context; each
+domain's `error_handler` handles that domain's errors.
+
+To include Ash's policy breakdown in `forbidden` error messages (useful in
+development), set `config :ash_typescript, policies: [show_policy_breakdowns?: true]`.
 
 ## Phoenix Channel Errors
 
@@ -403,16 +505,19 @@ createTodoChannel({
   },
 
   errorHandler: (error) => {
-    // Handle channel-level errors (connection issues)
+    // An {:error, ...} reply from the channel: with `use AshRpc.Channel`,
+    // only for an unknown event (or from your own handle_in/3)
     console.error("Channel error:", error);
   },
 
   timeoutHandler: () => {
-    // Handle request timeout
+    // No reply in time, which is also how connection problems show up
     console.error("Request timed out");
   }
 });
 ```
+
+`AshRpc.Channel` replies `{:ok, result}` to `run` and `validate`, so application errors arrive in `resultHandler`. A dropped connection, or a channel whose join hasn't completed, gets no reply, so it reaches `timeoutHandler`, not `errorHandler`. On a channel whose `join()` was never called, Phoenix's `push` throws: the promise the channel function returns rejects and none of the handlers is called, so join the channel before calling a channel function (and `await` the call or add a `.catch` where that can happen).
 
 ## Best Practices
 

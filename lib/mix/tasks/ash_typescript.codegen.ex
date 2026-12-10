@@ -4,20 +4,48 @@
 
 defmodule Mix.Tasks.AshTypescript.Codegen do
   @moduledoc """
-  Generates TypeScript types for Ash Rpc-calls.
+  Generates the TypeScript RPC client, types, Zod/Valibot schemas, route
+  helpers, typed channel helpers and the Markdown/JSON manifests, as configured.
 
   Output file locations are controlled by configuration (`output_file` and
-  friends) — see the Configuration Reference. `--output` overrides the
-  `output_file` config for a single run.
+  friends) — see the [configuration reference](configuration.md). `--output`
+  overrides the `output_file` config for a single run. Only files whose content
+  changed are written.
 
   Usage:
-    mix ash_typescript.codegen [--check | --dry-run] [--dev]
-      [--output PATH] [--run-endpoint PATH] [--validate-endpoint PATH]
+
+      mix ash_typescript.codegen [--check | --dry-run] [--dev]
+        [--output PATH] [--run-endpoint PATH] [--validate-endpoint PATH]
+
+  ## Options
+
+    * `--check` - Writes nothing; raises `Ash.Error.Framework.PendingCodegen`
+      if any generated file, the Markdown and JSON manifests included, is out
+      of date (the JSON manifest's `generatedAt` date alone doesn't count).
+      With `--dev` and `config :ash_typescript, always_regenerate: true`, the
+      files are written instead.
+
+    * `--dev` - Marks a development invocation
+      (`AshPhoenix.Plug.CheckCodegenStatus` passes `--dev --check`). On its
+      own it changes nothing; see `--check`.
+
+    * `--dry-run` - Prints the files that would change to stdout, each under a
+      `#<path>:` header, without writing them.
+
+    * `--output PATH` (`-o`) - Overrides the `output_file` config for this
+      run; see below.
+
+    * `--run-endpoint PATH` (`-r`) - The RPC run endpoint the generated client
+      calls. Defaults to the `run_endpoint` config, else `/rpc/run`.
+
+    * `--validate-endpoint PATH` (`-v`) - The RPC validate endpoint. Defaults
+      to the `validate_endpoint` config, else `/rpc/validate`.
 
   ## `--output`
 
-  Overrides the `output_file` config, which every other generated path
-  auto-derives from. A path ending in `.ts` is used verbatim as the RPC
+  Overrides the `output_file` config, from which the types, Zod, Valibot and
+  routes files (and the RPC namespace files) derive their locations when their
+  own keys are unset. A path ending in `.ts` is used verbatim as the RPC
   functions file; anything else is treated as a directory and gets
   `ash_rpc.ts` appended.
 
@@ -29,12 +57,14 @@ defmodule Mix.Tasks.AshTypescript.Codegen do
       mix ash_typescript.codegen --output myfolder/client.ts
 
   Paths set explicitly via `types_output_file`, `zod_output_file`,
-  `valibot_output_file`, `routes_output_file` or `typed_channels_output_file`
-  still win over the derived location — `--output` only moves the paths that
-  were left to auto-derive.
+  `valibot_output_file` or `routes_output_file` still win over the derived
+  location — `--output` only moves the paths that were left to auto-derive.
+  `typed_channels_output_file`, `manifest_file` and `json_manifest_file` have
+  no derived location: they are written only where configured, and `--output`
+  doesn't move them.
   """
 
-  @shortdoc "Generates TypeScript types for Ash Rpc-calls"
+  @shortdoc "Generates the TypeScript RPC client, types, schemas and helpers for AshTypescript"
 
   use Mix.Task
 
@@ -107,7 +137,7 @@ defmodule Mix.Tasks.AshTypescript.Codegen do
           end)
 
         files
-        |> Map.merge(manifest_files(otp_app))
+        |> Map.merge(manifest_files(otp_app, Map.keys(files)))
         |> handle_files(opts)
 
       {:error, error_message} ->
@@ -188,13 +218,16 @@ defmodule Mix.Tasks.AshTypescript.Codegen do
   # The Markdown and JSON manifests are generated artifacts like any other, so
   # they join the same changed-file map — otherwise `--check` would pass with a
   # stale manifest and `--dry-run` would not preview it.
-  defp manifest_files(otp_app) do
+  defp manifest_files(otp_app, generated_paths) do
     %{}
     |> put_manifest(AshTypescript.Rpc.manifest_file(), fn _path ->
       ManifestGenerator.generate_manifest()
     end)
     |> put_manifest(AshTypescript.Rpc.json_manifest_file(), fn path ->
-      stabilize_generated_at(path, JsonManifestGenerator.generate_json_manifest(otp_app))
+      stabilize_generated_at(
+        path,
+        JsonManifestGenerator.generate_json_manifest(otp_app, generated_paths)
+      )
     end)
   end
 

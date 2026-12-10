@@ -23,6 +23,7 @@ defmodule AshTypescript.CodegenCheckTest do
       :valibot_output_file,
       :warn_on_missing_rpc_config,
       :warn_on_non_rpc_references,
+      :warn_on_unlisted_typed_modules,
       :zod_output_file
     ])
   end
@@ -30,14 +31,15 @@ defmodule AshTypescript.CodegenCheckTest do
   setup %{tmp_dir: tmp_dir} do
     original_config =
       Map.new(
-        ~w[output_file types_output_file zod_output_file valibot_output_file always_regenerate enable_namespace_files namespace_output_dir routes_output_file typed_channels_output_file manifest_file json_manifest_file warn_on_missing_rpc_config warn_on_non_rpc_references]a,
+        ~w[output_file types_output_file zod_output_file valibot_output_file always_regenerate enable_namespace_files namespace_output_dir routes_output_file typed_channels_output_file manifest_file json_manifest_file warn_on_missing_rpc_config warn_on_non_rpc_references warn_on_unlisted_typed_modules]a,
         &{&1, Application.get_env(:ash_typescript, &1)}
       )
 
     # These tests exercise the real Mix task, whose codegen would otherwise emit
-    # the NotExposed RPC-reference warnings on every run (restored via on_exit).
+    # the NotExposed RPC-reference and unlisted-fixture warnings on every run (restored via on_exit).
     Application.put_env(:ash_typescript, :warn_on_missing_rpc_config, false)
     Application.put_env(:ash_typescript, :warn_on_non_rpc_references, false)
+    Application.put_env(:ash_typescript, :warn_on_unlisted_typed_modules, false)
 
     output_file = Path.join(tmp_dir, "generated.ts")
     Application.put_env(:ash_typescript, :output_file, output_file)
@@ -159,6 +161,17 @@ defmodule AshTypescript.CodegenCheckTest do
       assert Jason.decode!(File.read!(json_path))["generatedAt"] == "2020-01-01"
     end
 
+    test "the Markdown manifest carries no date, so --check is stable", %{tmp_dir: tmp_dir} do
+      Mix.Tasks.AshTypescript.Codegen.run([])
+
+      # Nothing in the Markdown manifest depends on the day it was written, so
+      # a later run compares equal byte for byte
+      md = tmp_dir |> Path.join("MANIFEST.md") |> File.read!()
+      refute md =~ ~r/\d{4}-\d{2}-\d{2}/
+
+      Mix.Tasks.AshTypescript.Codegen.run(["--check"])
+    end
+
     test "--dry-run previews a stale manifest without writing it", %{tmp_dir: tmp_dir} do
       Mix.Tasks.AshTypescript.Codegen.run([])
 
@@ -172,6 +185,58 @@ defmodule AshTypescript.CodegenCheckTest do
 
       assert output =~ md_path
       assert File.read!(md_path) == "# stale\n"
+    end
+  end
+
+  defmodule MapQueryArgument do
+    use AshTypescript.TypedController
+
+    typed_controller do
+      module_name AshTypescript.CodegenCheckTest.MapQueryArgumentController
+
+      get :search do
+        run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
+
+        argument :range, :map,
+          constraints: [fields: [from: [type: :integer], to: [type: :integer]]]
+      end
+    end
+  end
+
+  describe "route errors" do
+    test "mix ash_typescript.codegen reports a route error as a Mix error" do
+      manifest =
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [MapQueryArgument],
+          typed_channels: []
+        )
+
+      AshTypescript.with_manifest(manifest, fn ->
+        assert_raise Mix.Error, ~r/Route :search sends the arguments :range in its URL/, fn ->
+          Mix.Tasks.AshTypescript.Codegen.run(["--dry-run"])
+        end
+      end)
+    end
+  end
+
+  describe "typed channel errors" do
+    test "mix ash_typescript.codegen reports a payload type conflict as a Mix error" do
+      manifest =
+        AshTypescript.Test.InlineManifest.build!(
+          typed_controllers: [],
+          typed_channels: [
+            AshTypescript.Test.TypedChannel.ConflictChannelA,
+            AshTypescript.Test.TypedChannel.ConflictChannelB
+          ]
+        )
+
+      AshTypescript.with_manifest(manifest, fn ->
+        assert_raise Mix.Error,
+                     ~r/Payload type name conflict detected across typed channels/,
+                     fn ->
+                       Mix.Tasks.AshTypescript.Codegen.run(["--dry-run"])
+                     end
+      end)
     end
   end
 

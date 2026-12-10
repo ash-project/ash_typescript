@@ -151,6 +151,25 @@ defmodule AshTypescript.Test.Todo do
                   ]
     end
 
+    # Array of unions with an embedded resource member, for load restrictions
+    # through union members.
+    attribute :blocks, {:array, :union} do
+      public? true
+      default []
+
+      constraints items: [
+                    types: [
+                      text: [
+                        type: AshTypescript.Test.TodoContent.TextContent,
+                        tag: :content_type,
+                        tag_value: "text"
+                      ],
+                      note: [type: :string]
+                    ],
+                    storage: :type_and_value
+                  ]
+    end
+
     # Union type with :map_with_tag storage for testing alternative storage mode
     attribute :status_info, :union do
       public? true
@@ -801,6 +820,20 @@ defmodule AshTypescript.Test.Todo do
                  max_page_size: 100
     end
 
+    # Required pagination without offset: keyset-only, and both kinds
+    read :list_keyset_required do
+      pagination keyset?: true, required?: true, default_limit: 10
+    end
+
+    read :list_mixed_required do
+      pagination offset?: true, keyset?: true, required?: true, default_limit: 10
+    end
+
+    # Required pagination without a default limit: the client must send `limit`
+    read :list_offset_required do
+      pagination offset?: true, required?: true
+    end
+
     # Read action with no pagination (should not have page field)
     read :list_high_priority do
       filter expr(priority in [:high, :urgent])
@@ -810,6 +843,21 @@ defmodule AshTypescript.Test.Todo do
     # RPC action's configured read_action (see CVE-3201 regression test).
     read :read_incomplete do
       filter expr(completed == false)
+    end
+
+    # Struct argument on a domain resource that is not exposed over RPC: its
+    # nested keys are decorated with formatter-only names (display_name -> displayName)
+    action :assign_to_not_exposed, :map do
+      constraints fields: [target_name: [type: :string]]
+
+      argument :target, :struct do
+        constraints instance_of: AshTypescript.Test.NotExposed
+        allow_nil? false
+      end
+
+      run fn input, _context ->
+        {:ok, %{target_name: input.arguments.target.display_name}}
+      end
     end
 
     action :assign_to_user, :map do

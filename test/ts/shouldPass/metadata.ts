@@ -8,10 +8,16 @@
 import {
   readTasksWithMetadata,
   readTasksWithMappedMetadata,
+  readTasksWithSnakeMappedMetadata,
+  readTasksWithRichMetadata,
   createTask,
   updateTask,
   markCompletedTask,
   destroyTask,
+} from "../generated";
+import type {
+  ReadTasksWithRichMetadataMetadata,
+  ReadTasksWithTypedMapMetadataMetadata,
 } from "../generated";
 
 // Test 1: Read action with metadata - selecting all metadata fields
@@ -117,6 +123,10 @@ if (createWithMetadata.success) {
   const metaNumber: number = createWithMetadata.metadata.someNumber;
   const metaBoolean: boolean | null | undefined =
     createWithMetadata.metadata.someBoolean;
+
+  // A nilable metadata field is always sent, as null when unset
+  const metaBooleanKey: { someBoolean: boolean | null } =
+    createWithMetadata.metadata;
 }
 
 // Test 6: Update action with metadata - must explicitly request metadata fields
@@ -322,5 +332,41 @@ if (readMappedMetadataConst.success) {
     const isValid: boolean = task.isValid;
   }
 }
+
+// A mapped metadata name containing "_" is used as written (some_string -> "some_string_value")
+export const readWithSnakeMappedMetadata = await readTasksWithSnakeMappedMetadata({
+  fields: ["id"],
+  metadataFields: ["some_string_value"],
+});
+
+if (readWithSnakeMappedMetadata.success) {
+  for (const task of readWithSnakeMappedMetadata.data) {
+    const someStringValue: string = task.some_string_value;
+  }
+}
+
+// Typed-map metadata values are plain data (no TypedMap markers), so a value
+// can be written by hand
+export const completionInfo: ReadTasksWithTypedMapMetadataMetadata["completionInfo"] = {
+  completedAt: null,
+  completedBy: "a",
+};
+
+// Resource, union and recursive resource metadata are plain data
+export const readWithRichMetadata = await readTasksWithRichMetadata({
+  fields: ["id"],
+  metadataFields: ["assignee", "outcome", "node"],
+});
+
+if (readWithRichMetadata.success) {
+  for (const task of readWithRichMetadata.data) {
+    const assigneeName: string | null | undefined = task.assignee?.name;
+    const reason: string | undefined =
+      task.outcome && "reason" in task.outcome ? task.outcome.reason : undefined;
+    const parentLabel: unknown = task.node?.parent?.label;
+  }
+}
+
+export const outcome: ReadTasksWithRichMetadataMetadata["outcome"] = { done: true };
 
 console.log("Metadata tests should compile successfully!");

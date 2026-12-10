@@ -3,75 +3,21 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes do
-  @moduledoc """
-  Generates TypeScript metadata types for RPC actions.
+  @moduledoc false
+  # Generates TypeScript metadata types for RPC actions.
+  #
+  # Metadata types define the shape of metadata that can be returned from RPC actions.
+  # Actions can expose specific metadata fields via the `show_metadata` option.
 
-  Metadata types define the shape of metadata that can be returned from RPC actions.
-  Actions can expose specific metadata fields via the `show_metadata` option.
-  """
+  alias AshTypescript.Codegen.{ClientNames, TypeMapper}
+  alias AshTypescript.Rpc.Codegen.FunctionNames
+  alias AshTypescript.Rpc.Codegen.Helpers.EntrypointOptions
 
-  import AshTypescript.Codegen
+  defdelegate metadata_enabled?(exposed_fields), to: AshRpc.Introspection
 
-  @doc """
-  Gets the list of metadata fields that should be exposed for an RPC action.
-
-  ## Parameters
-
-    * `rpc_action` - The RPC action configuration
-    * `ash_action` - The underlying Ash action
-
-  ## Returns
-
-  A list of metadata field names (atoms) that should be exposed.
-
-  ## Examples
-
-      # No metadata override - expose all metadata fields
-      iex> get_exposed_metadata_fields(%{}, %{metadata: [%{name: :total_count}]})
-      [:total_count]
-
-      # Empty list - expose no metadata fields
-      iex> get_exposed_metadata_fields(%{show_metadata: []}, %{metadata: [%{name: :total_count}]})
-      []
-
-      # Specific fields - expose only listed fields
-      iex> get_exposed_metadata_fields(%{show_metadata: [:total_count]}, %{metadata: [...]})
-      [:total_count]
-  """
-  def get_exposed_metadata_fields(rpc_action, ash_action) do
-    show_metadata = Map.get(rpc_action, :show_metadata, nil)
-
-    case show_metadata do
-      nil -> Enum.map(Map.get(ash_action, :metadata, []), & &1.name)
-      false -> []
-      [] -> []
-      field_list when is_list(field_list) -> field_list
-    end
-  end
-
-  @doc """
-  Checks if metadata is enabled for an action based on exposed fields.
-
-  ## Parameters
-
-    * `exposed_fields` - List of metadata fields that are exposed
-
-  ## Returns
-
-  Boolean indicating if metadata is enabled (has at least one exposed field).
-  """
-  def metadata_enabled?(exposed_fields) do
-    not Enum.empty?(exposed_fields)
-  end
-
-  @doc """
-  Reads the precomputed exposed metadata fields off the decorated entrypoint for
-  a `{resource, rpc_action}` pair, falling back to `[]` when no entrypoint matches.
-  """
-  def exposed_metadata_fields(resource, rpc_action) do
-    AshTypescript.Manifest.Custom.exposed_metadata_fields(
-      AshTypescript.Rpc.Codegen.RpcConfigCollector.entrypoint_for(resource, rpc_action)
-    )
+  @doc "The metadata fields an rpc_action's wire entrypoint exposes."
+  def exposed_metadata_fields(rpc_action) do
+    rpc_action |> EntrypointOptions.entrypoint!() |> EntrypointOptions.exposed_metadata_fields()
   end
 
   @doc """
@@ -81,17 +27,18 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes do
 
   ## Parameters
 
-    * `resource` - The Ash resource module
     * `action` - The Ash action
     * `rpc_action` - The RPC action configuration
-    * `rpc_action_name_pascal` - The PascalCase name of the RPC action
+    * `rpc_action_name` - The name of the RPC action
 
   ## Returns
 
   A string containing the TypeScript metadata type definition, or an empty string if no metadata is exposed.
   """
-  def generate_action_metadata_type(resource, action, rpc_action, rpc_action_name_pascal) do
-    exposed_fields = exposed_metadata_fields(resource, rpc_action)
+  def generate_action_metadata_type(action, rpc_action, rpc_action_name) do
+    metadata_type_name = FunctionNames.metadata_type(rpc_action_name)
+
+    exposed_fields = exposed_metadata_fields(rpc_action)
 
     if metadata_enabled?(exposed_fields) do
       all_metadata_fields = Map.get(action, :metadata, [])
@@ -101,27 +48,25 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes do
           metadata_field.name in exposed_fields
         end)
 
+      wire = ClientNames.wire_entrypoint!(rpc_action.name)
+
       metadata_field_defs =
         Enum.map(metadata_fields_to_include, fn metadata_field ->
-          ts_type = get_ts_type(metadata_field)
+          ts_type = TypeMapper.map_plain_type(metadata_field.type, :output)
 
-          optional = Map.get(metadata_field, :allow_nil?, true)
+          # The runtime sends every requested metadata field, a nilable unset
+          # one as `null`, so the key is always present.
+          ts_type =
+            if Map.get(metadata_field, :allow_nil?, true), do: "#{ts_type} | null", else: ts_type
 
-          mapped_name =
-            AshTypescript.Rpc.Info.get_mapped_metadata_field_name(rpc_action, metadata_field.name)
+          formatted_name = ClientNames.metadata_field(wire, metadata_field.name)
 
-          formatted_name =
-            AshTypescript.FieldFormatter.format_field_name(
-              mapped_name,
-              AshTypescript.Rpc.output_field_formatter()
-            )
-
-          "  #{formatted_name}#{if optional, do: "?", else: ""}: #{ts_type};"
+          "  #{formatted_name}: #{ts_type};"
         end)
 
       """
 
-      export type #{rpc_action_name_pascal}Metadata = {
+      export type #{metadata_type_name} = {
       #{Enum.join(metadata_field_defs, "\n")}
       };
       """

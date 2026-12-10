@@ -6,9 +6,13 @@ defmodule AshTypescript.TypedController.Dsl do
   @moduledoc """
   Spark DSL extension for defining typed controller routes.
 
-  This extension generates TypeScript path helper functions and a thin Phoenix
-  controller from routes configured in the DSL. Unlike `AshTypescript.ControllerResource`,
-  this is a standalone Spark DSL — not attached to `Ash.Resource`.
+  This extension generates TypeScript path helpers, typed fetch functions with
+  input and result types (in the default `:full` mode), Zod/Valibot schemas for
+  route arguments (when schema generation is enabled), and a thin Phoenix
+  controller from routes configured in the DSL. This is a standalone Spark DSL —
+  not attached to `Ash.Resource`. List the module in the manifest module's
+  `typed_controllers:` option and set `config :ash_typescript, router: ...` (see
+  `AshTypescript.TypedController`).
 
   Routes contain colocated arguments and handler functions (inline closures or
   handler modules implementing `AshTypescript.TypedController.Route`).
@@ -25,7 +29,7 @@ defmodule AshTypescript.TypedController.Dsl do
 
           # Verb shortcut (preferred)
           post :login do
-            run fn conn, params -> Plug.Conn.send_resp(conn, 200, "OK") end
+            run fn conn, _params -> Plug.Conn.send_resp(conn, 200, "OK") end
             argument :code, :string, allow_nil?: false
             argument :remember_me, :boolean
           end
@@ -95,7 +99,11 @@ defmodule AshTypescript.TypedController.Dsl do
         # works here too — including `{:array, inner_type}`.
         type: Ash.OptionsHelpers.ash_type(),
         required: true,
-        doc: "The Ash type (e.g. `:string`, `:boolean`, `{:array, :string}`)"
+        doc: """
+        The Ash type (e.g. `:string`, `:boolean`, `{:array, :string}`, a typed map).
+        Plain data only: resources, embedded resources, unions and recursive types
+        are rejected at any depth when the manifest module compiles.
+        """
       ],
       constraints: [
         type: :keyword_list,
@@ -107,12 +115,22 @@ defmodule AshTypescript.TypedController.Dsl do
         type: :boolean,
         required: false,
         default: true,
-        doc: "Whether this argument can be nil. Set to false to make it required."
+        doc:
+          "Whether this argument can be nil. Set to false to make it required (unless it has a `default`)."
       ],
       default: [
         type: :any,
         required: false,
-        doc: "Default value for this argument"
+        doc:
+          "Value used when the request omits the argument, whatever `allow_nil?`, like a " <>
+            "create/update action argument. A literal is cast and constraint-checked at compile " <>
+            "time (an invalid one is a compile error, and so is one that casts to nil when " <>
+            "`allow_nil?` is false); a zero-arity function or `{m, f, a}` is " <>
+            "called on each request and its result cast and checked. " <>
+            "A sent `null` (or a value that casts to `nil`) " <>
+            "stays `nil`, and is a `required` error when `allow_nil?` is false. " <>
+            "An argument with a default is optional in the generated TypeScript; in a GET " <>
+            "route's query string, where `null` is omitted, a nilable one also takes no `null`."
       ]
     ],
     args: [:name, :type]
@@ -123,7 +141,8 @@ defmodule AshTypescript.TypedController.Dsl do
     name: [
       type: :atom,
       required: true,
-      doc: "The controller action name (e.g. :login, :auth)"
+      doc:
+        "The controller action name (e.g. :login, :auth). It names the generated functions, so it must give valid TypeScript names: no `?` or underscore before a digit, and, for a route with a fetch function (a mutation, or a GET with `returns`, in `:full` mode), not a JavaScript reserved word (`:delete`, `:new`, `:import`, …)"
     ],
     run: [
       type: {:or, [{:fun, 2}, :atom]},
@@ -134,7 +153,8 @@ defmodule AshTypescript.TypedController.Dsl do
     description: [
       type: :string,
       required: false,
-      doc: "JSDoc description for the generated TypeScript path helper"
+      doc:
+        "JSDoc description for the route's generated path helper and fetch function (replaces the default `Path helper for …` / `POST …` line)."
     ],
     deprecated: [
       type: {:or, [:boolean, :string]},
@@ -146,7 +166,8 @@ defmodule AshTypescript.TypedController.Dsl do
       type: {:list, :atom},
       required: false,
       default: [],
-      doc: "List of related route names to reference in JSDoc @see tags."
+      doc:
+        "List of related route names to reference in JSDoc @see tags. Each tag names the route's generated function: its fetch function, or its path helper when it has none."
     ],
     zod_schema_name: [
       type: :string,
@@ -164,7 +185,7 @@ defmodule AshTypescript.TypedController.Dsl do
       type: :string,
       required: false,
       doc:
-        "Namespace for organizing this route into a separate file (becomes the filename). Overrides controller-level namespace."
+        "Namespace for this route: with `config :ash_typescript, enable_controller_namespace_files: true`, the name of a file that re-exports it (the helpers stay in the routes file). Overrides controller-level namespace."
     ],
     returns: [
       # Same spec Ash uses for generic action `returns`.
@@ -172,9 +193,10 @@ defmodule AshTypescript.TypedController.Dsl do
       required: false,
       doc: """
       The Ash type of the JSON response body, used to generate a TypeScript result
-      type (and a fetch function for GET routes). Plain data only — no resources or
-      unions. The handler still sends the body; use `AshTypescript.TypedController.json/2`
-      to format it to match.
+      type (and a fetch function for GET routes). Plain data only: resources,
+      embedded resources, unions and recursive types are rejected at any depth
+      when the manifest module compiles. The handler still sends the body; use
+      `AshTypescript.TypedController.json/2` to format it to match.
       """
     ],
     constraints: [
@@ -207,7 +229,10 @@ defmodule AshTypescript.TypedController.Dsl do
           type: {:in, [:get, :post, :patch, :put, :delete]},
           required: false,
           default: :get,
-          doc: "The HTTP method. Defaults to :get."
+          doc:
+            "The HTTP method the route is meant for. Defaults to :get. The router's verb " <>
+              "wins: the generated code uses the verb the router mounts the action with, and " <>
+              "codegen warns when the two differ."
         ]
       ] ++ @common_route_schema,
     args: [:name, {:optional, :method}]
@@ -219,7 +244,8 @@ defmodule AshTypescript.TypedController.Dsl do
                        name: method,
                        target: Route,
                        describe:
-                         "Define a #{method |> to_string() |> String.upcase()} route. Shorthand for `route :name, :#{method}`.",
+                         "Define a #{method |> to_string() |> String.upcase()} route. Shorthand for `route :name, :#{method}`. " <>
+                           "For a mounted route, the router's verb decides the generated code; codegen warns when it differs.",
                        entities: [arguments: [@route_argument]],
                        auto_set_fields: [method: method],
                        schema: @common_route_schema,
@@ -242,7 +268,7 @@ defmodule AshTypescript.TypedController.Dsl do
         type: :string,
         required: false,
         doc:
-          "Default namespace (filename) for all routes in this controller. Can be overridden per-route."
+          "Default namespace for all routes in this controller (see `namespace` on a route). Can be overridden per-route."
       ]
     ]
   }

@@ -18,7 +18,7 @@ For optimal user experience, combine both validation layers:
 
 ```typescript
 import { createTodoZodSchema } from './ash_zod';
-import { validateCreateTodo, createTodo } from './ash_rpc';
+import { validateCreateTodo, createTodo, buildCSRFHeaders } from './ash_rpc';
 
 async function handleSubmit(formData: unknown) {
   // Layer 1: Instant client-side validation
@@ -28,7 +28,10 @@ async function handleSubmit(formData: unknown) {
   }
 
   // Layer 2: Server-side validation (only if Zod passes)
-  const serverResult = await validateCreateTodo({ input: zodResult.data });
+  const serverResult = await validateCreateTodo({
+    input: zodResult.data,
+    headers: buildCSRFHeaders()
+  });
   if (!serverResult.success) {
     return serverResult;
   }
@@ -36,7 +39,8 @@ async function handleSubmit(formData: unknown) {
   // Both passed - submit the form
   return await createTodo({
     fields: ["id", "title"],
-    input: zodResult.data
+    input: zodResult.data,
+    headers: buildCSRFHeaders()
   });
 }
 ```
@@ -56,16 +60,16 @@ config :ash_typescript,
 
 ### Generated Schemas
 
-For each action, AshTypescript generates a Zod schema based on the action's arguments:
+For each action with inputs, AshTypescript generates a Zod schema based on the action's inputs (accepted attributes and arguments):
 
 ```typescript
 // Generated schema
 export const createTodoZodSchema = z.object({
-  title: z.string().min(1).max(100),
-  description: z.string().optional(),
-  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
-  dueDate: z.string().datetime().optional(),
-  tags: z.array(z.string()).optional()
+  title: z.string().min(1),
+  description: z.string().min(1).nullable().optional(),
+  priority: z.enum(["high", "low", "medium", "urgent"]).nullable().optional(),
+  dueDate: z.iso.date().nullable().optional(),
+  tags: z.array(z.string().min(1)).nullable().optional()
 });
 ```
 
@@ -172,16 +176,24 @@ config :ash_typescript,
 Validation functions perform server-side validation without executing the action:
 
 ```typescript
-import { validateCreateTodo, createTodo } from './ash_rpc';
+import {
+  validateCreateTodo,
+  createTodo,
+  buildCSRFHeaders,
+  type CreateTodoInput
+} from './ash_rpc';
 
-async function handleSubmit(formData) {
+async function handleSubmit(formData: CreateTodoInput) {
   // Validate on server
-  const validation = await validateCreateTodo({ input: formData });
+  const validation = await validateCreateTodo({
+    input: formData,
+    headers: buildCSRFHeaders()
+  });
 
   if (!validation.success) {
     validation.errors.forEach(error => {
       const field = error.fields[0] || 'form';
-      showFieldError(field, error.message);
+      showFieldError(field, interpolateMessage(error));
     });
     return;
   }
@@ -189,40 +201,55 @@ async function handleSubmit(formData) {
   // Validation passed - submit
   const result = await createTodo({
     fields: ["id", "title"],
-    input: formData
+    input: formData,
+    headers: buildCSRFHeaders()
   });
 }
 ```
+
+Error messages are templates (`"attribute %{field} is required"`), so the
+examples on this page show them through `interpolateMessage`, the helper from
+[Message Interpolation](error-handling.md#message-interpolation) (or show
+`error.shortMessage`).
+
+Server-side validation builds the action's query, changeset or action input
+with Ash directly (it doesn't use AshPhoenix) and reports errors with the same
+types as running the action: a missing required input is `required` (message
+`"attribute %{field} is required"` or `"argument %{field} is required"`, with
+the client name in `vars.field` and `fields`), and a bad value is
+`invalid_attribute` / `invalid_argument`. For update and destroy actions, the
+target record is loaded with the RPC action's `read_action` (the primary read
+action when unset), so a record that action doesn't return is `not_found`.
+
+> Atomic validations on update/destroy actions only run when the action is
+> executed, so a validation call can succeed where the real call then fails.
+> Always handle errors from the action call itself too.
 
 ### Validation Response
 
 ```typescript
 type ValidationResult =
   | { success: true }
-  | {
-      success: false;
-      errors: Array<{
-        type: string;
-        message: string;
-        shortMessage: string;
-        vars: Record<string, any>;
-        fields: string[];
-        path: string[];
-        details?: Record<string, any>;
-      }>;
-    };
+  | { success: false; errors: AshRpcError[] };  // see Error Handling for AshRpcError
 ```
 
 ### Real-time Validation with Phoenix Channels
 
-For real-time feedback, use channel-based validation:
+For real-time feedback, use channel-based validation. The `validate<Action>Channel` functions are generated only when both `generate_validation_functions: true` and `generate_phx_channel_rpc_actions: true` are set (see [Phoenix Channels](../features/phoenix-channels.md)):
+
+```elixir
+config :ash_typescript,
+  generate_validation_functions: true,
+  generate_phx_channel_rpc_actions: true
+```
 
 ```typescript
-import { validateCreateTodoChannel } from './ash_rpc';
+import { Channel } from "phoenix";
+import { validateCreateTodoChannel, type CreateTodoInput } from './ash_rpc';
 
-let validationTimeout: NodeJS.Timeout;
+let validationTimeout: ReturnType<typeof setTimeout>;
 
-function onInputChange(channel: Channel, formData: unknown) {
+function onInputChange(channel: Channel, formData: CreateTodoInput) {
   clearTimeout(validationTimeout);
 
   validationTimeout = setTimeout(() => {
@@ -234,7 +261,7 @@ function onInputChange(channel: Channel, formData: unknown) {
           clearAllErrors();
         } else {
           result.errors.forEach(error => {
-            showFieldError(error.fields[0], error.message);
+            showFieldError(error.fields[0], interpolateMessage(error));
           });
         }
       },
@@ -258,6 +285,7 @@ import {
   createTodo,
   buildCSRFHeaders
 } from './ash_rpc';
+import { interpolateMessage } from './errors'; // your Message Interpolation helper
 
 type FormData = z.infer<typeof createTodoZodSchema>;
 type FieldErrors = Partial<Record<keyof FormData | 'form', string>>;
@@ -302,7 +330,7 @@ export function TodoForm({ onSuccess }: { onSuccess: () => void }) {
         const fieldErrors: FieldErrors = {};
         validation.errors.forEach(error => {
           const field = (error.fields[0] || 'form') as keyof FormData | 'form';
-          fieldErrors[field] = error.message;
+          fieldErrors[field] = interpolateMessage(error);
         });
         setErrors(fieldErrors);
         return;
@@ -318,7 +346,8 @@ export function TodoForm({ onSuccess }: { onSuccess: () => void }) {
       if (result.success) {
         onSuccess();
       } else {
-        setErrors({ form: result.errors[0]?.message || 'Submission failed' });
+        const firstError = result.errors[0];
+        setErrors({ form: firstError ? interpolateMessage(firstError) : 'Submission failed' });
       }
     } finally {
       setIsSubmitting(false);
@@ -409,13 +438,12 @@ Both Zod and Valibot can be enabled simultaneously — they generate into separa
 | `valibot_import_path` | `string` | `"valibot"` | Import path for Valibot library |
 | `valibot_schema_suffix` | `string` | `"ValibotSchema"` | Suffix for schema names |
 | `generate_validation_functions` | `boolean` | `false` | Generate server validation functions |
-| `zod_mapping_overrides` | `list` | `[]` | Override the Zod schema for a custom Ash type |
-| `valibot_mapping_overrides` | `list` | `[]` | Override the Valibot schema for a custom Ash type |
 | `zod_import_into_generated` | `list` | `[]` | Extra imports for the generated Zod schema file |
 | `valibot_import_into_generated` | `list` | `[]` | Extra imports for the generated Valibot schema file |
 
-Custom Ash types get their schema from their constraints (for `Ash.Type.NewType`)
-or from their storage type (for hand-rolled types). See
+Custom Ash types get their schema from their constraints (for `Ash.Type.NewType`),
+from their declared fields (for map-like types), from a `custom_types` entry in
+the manifest module, or from their storage type (for hand-rolled scalars). See
 [Custom Types](../advanced/custom-types.md#validation-schemas-for-custom-types)
 for how to control that.
 

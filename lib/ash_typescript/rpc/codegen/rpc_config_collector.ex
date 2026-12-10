@@ -3,27 +3,17 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshTypescript.Rpc.Codegen.RpcConfigCollector do
-  @moduledoc """
-  Collects RPC configuration from domains including resources, actions, and typed queries.
-  """
+  @moduledoc false
+  # Collects RPC configuration from domains including resources, actions, and typed queries.
 
   @doc """
   Gets RPC action entrypoint configs for building the spec with extension-specific metadata.
 
   Returns a list of maps suitable for `Ash.Info.Manifest.Generator.generate/1`'s
   `:action_entrypoints` option, with RPC config under `config.ash_typescript`.
+  `domains` are the ones the manifest is built from.
   """
-  def get_rpc_action_entrypoint_configs(otp_app) when is_atom(otp_app) do
-    otp_app
-    |> Ash.Info.domains()
-    |> get_rpc_action_entrypoint_configs_from_domains()
-  end
-
   def get_rpc_action_entrypoint_configs(domains) when is_list(domains) do
-    get_rpc_action_entrypoint_configs_from_domains(domains)
-  end
-
-  defp get_rpc_action_entrypoint_configs_from_domains(domains) do
     domains
     |> Enum.flat_map(fn domain ->
       rpc_config = AshTypescript.Rpc.Info.typescript_rpc(domain)
@@ -154,7 +144,6 @@ defmodule AshTypescript.Rpc.Codegen.RpcConfigCollector do
   """
   def get_typed_queries(entrypoints, action_lookup) when is_list(entrypoints) do
     entrypoints
-    |> Enum.filter(&has_ash_typescript_config?/1)
     |> Enum.flat_map(fn e ->
       typed_queries = Map.get(e.config.ash_typescript.resource_config, :typed_queries, [])
 
@@ -174,7 +163,6 @@ defmodule AshTypescript.Rpc.Codegen.RpcConfigCollector do
   """
   def get_rpc_config_by_domain(entrypoints) when is_list(entrypoints) do
     entrypoints
-    |> Enum.filter(&has_ash_typescript_config?/1)
     |> Enum.group_by(fn e -> e.config.ash_typescript.domain end)
     |> Enum.map(fn {domain, entries} ->
       # Group entries by resource_config to reconstruct the domain's rpc_config shape
@@ -193,27 +181,9 @@ defmodule AshTypescript.Rpc.Codegen.RpcConfigCollector do
     |> get_rpc_config_by_domain()
   end
 
-  @doc """
-  Finds the decorated entrypoint for a `{resource, rpc_action}` pair, so codegen
-  can read precomputed values (e.g. exposed metadata fields) off `Custom`.
-  """
-  def entrypoint_for(resource, rpc_action) when is_atom(resource) do
-    rpc_name = rpc_action.name
-
-    Enum.find(AshTypescript.entrypoints(), fn e ->
-      rpc = AshTypescript.Manifest.Custom.rpc_action(e)
-      e.resource == resource and rpc != nil and rpc.name == rpc_name
-    end)
-  end
-
   # ─────────────────────────────────────────────────────────────────
   # Helpers
   # ─────────────────────────────────────────────────────────────────
-
-  defp has_ash_typescript_config?(%Ash.Info.Manifest.Entrypoint{config: %{ash_typescript: _}}),
-    do: true
-
-  defp has_ash_typescript_config?(_), do: false
 
   defp get_entrypoints do
     AshTypescript.entrypoints()

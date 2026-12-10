@@ -16,7 +16,7 @@ defmodule AshTypescript.TypedController.Route do
         @behaviour AshTypescript.TypedController.Route
 
         @impl true
-        def run(conn, params) do
+        def run(conn, _params) do
           # Handle login...
           Plug.Conn.send_resp(conn, 200, "OK")
         end
@@ -24,7 +24,8 @@ defmodule AshTypescript.TypedController.Route do
 
   Then in the DSL:
 
-      route :login, method: :post, run: MyApp.LoginHandler do
+      post :login do
+        run MyApp.LoginHandler
         argument :code, :string, allow_nil?: false
       end
   """

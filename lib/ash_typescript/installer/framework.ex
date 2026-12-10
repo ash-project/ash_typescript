@@ -8,6 +8,9 @@ if Code.ensure_loaded?(Igniter) do
 
     @valid_frameworks ["react", "vue", "svelte", "solid"]
 
+    @doc "The frameworks `--framework` accepts."
+    def valid_frameworks, do: @valid_frameworks
+
     def validate_framework(igniter, nil), do: igniter
     def validate_framework(igniter, f) when f in @valid_frameworks, do: igniter
 
