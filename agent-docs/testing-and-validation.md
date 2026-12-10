@@ -242,7 +242,6 @@ cd test/ts && npm run compileGenerated
 **Key test fixtures:**
 - `test/support/resources/session.ex` — test typed controller module
 - `test/support/routes_test_router.ex` — single-mount and multi-mount test routers
-- `test/ts/generated_routes.ts` — generated output for TS compilation validation
 
 **Argument semantics (0.18 / B11):** route arguments follow Ash action-argument
 semantics end to end. Constraints are validated and folded at compile time by

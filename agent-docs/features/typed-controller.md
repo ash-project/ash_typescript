@@ -837,7 +837,6 @@ The `Orchestrator` coordinates all file generation (types, Zod, Valibot, RPC, ro
 | `test/support/inline_manifest.ex` | `InlineManifest.build!/1`: scoped manifests with other typed module lists |
 | `test/support/resources/session.ex` | Test typed controller module |
 | `test/support/routes_test_router.ex` | Test Phoenix router (single mount) |
-| `test/ts/generated_routes.ts` | Generated output for TS compilation validation |
 
 ### Test Fixtures
 

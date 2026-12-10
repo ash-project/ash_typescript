@@ -376,7 +376,6 @@ runtime.entrypoints["list_todos"]
 | **Typed channel tests** | `test/ash_typescript/typed_channel/` |
 | **Test typed controller** | `test/support/resources/session.ex` |
 | **Test router** | `test/support/routes_test_router.ex` |
-| **Generated route helpers** | `test/ts/generated_routes.ts` |
 
 ## Command Reference
 
