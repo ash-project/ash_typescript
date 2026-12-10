@@ -102,7 +102,8 @@ defmodule AshTypescript.MixProject do
   def ash_rpc_version do
     case System.get_env("ASH_RPC_VERSION") do
       "local" -> [path: "../ash_rpc", override: true]
-      _ -> [github: "ash-project/ash_rpc", branch: "main"]
+      "main" -> [github: "ash-project/ash_rpc", branch: "main", override: true]
+      _ -> "~> 0.2.0"
     end
   end
 
@@ -256,7 +257,7 @@ defmodule AshTypescript.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:ash, ash_version("~> 3.40")},
+      {:ash, ash_version("~> 3.40 and >= 3.40.1")},
       {:ash_rpc, ash_rpc_version()},
       {:phoenix, "~> 1.7"},
       {:ash_postgres, "~> 2.0", only: [:dev, :test]},
