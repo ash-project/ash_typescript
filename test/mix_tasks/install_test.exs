@@ -136,4 +136,15 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
     assert count(router, "AshTypescriptRpcController, :run") == 1
     assert count(router, "AshTypescriptRpcController, :validate") == 1
   end
+
+  test "requires a phoenix_vite version that supports Phoenix 1.8.9+ with --bundler vite" do
+    info = Mix.Tasks.AshTypescript.Install.info(["--bundler", "vite"], nil)
+
+    assert [{:phoenix_vite, requirement}] = info.installs
+
+    # phoenix_vite 0.4.x only looks for live_reload config in config/dev.exs,
+    # which crashes on Phoenix 1.8.9+ (live_reload moved to config/runtime.exs).
+    # 0.5.0 fixes this, so the requirement must allow it.
+    assert Version.match?("0.5.0", requirement)
+  end
 end

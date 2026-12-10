@@ -38,7 +38,7 @@ if Code.ensure_loaded?(Igniter) do
     def info(argv, _source) do
       installs =
         if "--bundler" in argv and vite_requested?(argv),
-          do: [{:phoenix_vite, "~> 0.4.2"}],
+          do: [{:phoenix_vite, "~> 0.5.0"}],
           else: []
 
       %Igniter.Mix.Task.Info{
