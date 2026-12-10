@@ -268,6 +268,8 @@ defmodule AshTypescript.MixProject do
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:dialyxir, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:igniter, "~> 0.7", only: [:dev, :test]},
+      # Igniter.Test.phx_test_project/1 (installer tests) needs Phx.New.Generator
+      {:phx_new, "~> 1.8", only: :test, runtime: false},
       {:ex_doc, "~> 0.37", only: [:dev, :test], runtime: false},
       {:makeup_syntect, "~> 0.1", only: [:dev, :test], runtime: false},
       {:sobelow, ">= 0.0.0", only: [:dev, :test], runtime: false},
