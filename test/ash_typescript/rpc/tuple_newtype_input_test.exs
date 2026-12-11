@@ -171,23 +171,14 @@ defmodule AshTypescript.Rpc.TupleNewtypeInputTest do
       assert Keyword.has_key?(fields, :is_verified?)
     end
 
-    test "LocationTuple rejects map input - requires actual tuple" do
+    test "LocationTuple casts an actual tuple" do
       type = AshTypescript.Test.InputParsing.LocationTuple
       {:ok, constraints} = Ash.Type.init(type, [])
 
-      # Maps are NOT valid input for tuple types - must be actual tuples
-      # The RPC pipeline's convert_map_to_tuple handles this conversion
-      map_inputs = [
-        %{lat_1: 37.7749, lng_1: -122.4194, is_verified?: true},
-        %{"lat_1" => 37.7749, "lng_1" => -122.4194, "is_verified?" => true}
-      ]
-
-      for input <- map_inputs do
-        result = Ash.Type.cast_input(type, input, constraints)
-        assert {:error, _} = result, "Expected map input to be rejected"
-      end
-
-      # Actual tuple should work
+      # Whether Ash.Type.Tuple itself casts a map depends on the Ash version
+      # (3.40 does, earlier versions don't). The RPC pipeline converts map
+      # input to a tuple before casting (convert_map_to_tuple), so it doesn't
+      # rely on either.
       {:ok, cast_value} = Ash.Type.cast_input(type, {37.7749, -122.4194, true}, constraints)
       assert is_tuple(cast_value)
     end
