@@ -12,6 +12,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.Helpers
+  alias AshTypescript.TypeSystem.CustomTypeFields
   alias AshTypescript.TypeSystem.Introspection
 
   import AshTypescript.Helpers, only: [format_mapped_output_field: 2]
@@ -163,23 +164,39 @@ defmodule AshTypescript.Codegen.TypeMapper do
   """
   @spec map_type(atom() | tuple() | Ash.Info.Manifest.Type.t(), keyword(), direction()) ::
           String.t()
-  def map_type(type, constraints, direction)
+  def map_type(type, constraints, direction), do: map_type(type, constraints, direction, [])
+
+  @doc """
+  `map_type/3` with options:
+
+  - `custom_type_fields: false` leaves the `__customTypeFields` marker
+    (`custom_type_fields_marker/1`) out of typed map and union literals, for
+    positions without field selection (filter types, route results, channel
+    payloads).
+  """
+  @spec map_type(
+          atom() | tuple() | Ash.Info.Manifest.Type.t(),
+          keyword(),
+          direction(),
+          keyword()
+        ) :: String.t()
+  def map_type(type, constraints, direction, opts)
 
   # Nil type
-  def map_type(nil, _constraints, _direction), do: "null"
+  def map_type(nil, _constraints, _direction, _opts), do: "null"
 
   # ── %Ash.Info.Manifest.Type{} dispatch ──────────────────────────────────
   # Eliminates unwrap_new_type + cond cascade when pre-resolved types
   # are available (e.g., from ResourceBuilder or persisted Resource specs).
-  def map_type(%Ash.Info.Manifest.Type{} = type_info, _constraints, direction) do
+  def map_type(%Ash.Info.Manifest.Type{} = type_info, _constraints, direction, opts) do
     case type_info.kind do
       :type_ref ->
         # Resolve the named type module to its full definition and re-dispatch
         full_type = Introspection.named_type_definition(type_info.module)
-        map_type(full_type, [], direction)
+        map_type(full_type, [], direction, opts)
 
       :array ->
-        inner_ts = map_type(type_info.item_type, [], direction)
+        inner_ts = map_type(type_info.item_type, [], direction, opts)
         wrap_array(inner_ts)
 
       kind when kind in [:resource, :embedded_resource] ->
@@ -190,13 +207,13 @@ defmodule AshTypescript.Codegen.TypeMapper do
         map_enum_from_type(type_info)
 
       :union ->
-        map_union(type_info, direction)
+        map_union(type_info, direction, opts)
 
       :struct ->
-        map_struct(type_info, direction)
+        map_struct(type_info, direction, opts)
 
       kind when kind in [:map, :keyword, :tuple] ->
-        map_typed_container(type_info, direction)
+        map_typed_container(type_info, direction, opts)
 
       _ ->
         # For primitive kinds: check module lookup, then the shared
@@ -210,18 +227,18 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
   # Aggregate kind atoms (e.g., :count, :sum) are not real Ash types
   # and are not handled by TypeResolver. Handle them directly.
-  def map_type(type, _constraints, _direction)
+  def map_type(type, _constraints, _direction, _opts)
       when is_atom(type) and is_map_key(@aggregate_kinds, type) do
     Map.get(@aggregate_kinds, type)
   end
 
   # :map atom (Ecto shorthand, not Ash.Type.Map) is not handled by TypeResolver.
-  def map_type(:map, _constraints, _direction), do: AshTypescript.untyped_map_type()
+  def map_type(:map, _constraints, _direction, _opts), do: AshTypescript.untyped_map_type()
 
-  def map_type(type, constraints, direction) do
+  def map_type(type, constraints, direction, opts) do
     # Build an %Ash.Info.Manifest.Type{} from raw Ash types for backward compatibility
     type_info = Ash.Info.Manifest.Generator.TypeResolver.resolve(type, constraints)
-    map_type(type_info, constraints, direction)
+    map_type(type_info, constraints, direction, opts)
   end
 
   @doc """
@@ -351,7 +368,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
   defp type_suffix(:input), do: "InputSchema"
   defp type_suffix(:output), do: "ResourceSchema"
 
-  defp map_struct(%Type{} = type_info, direction) do
+  defp map_struct(%Type{} = type_info, direction, opts) do
     fields = Type.get_fields(type_info)
     # Use instance_of (not effective_module) — we only want the explicit
     # TypedStruct/NewType backing module, not the generic Ash.Type.Struct module.
@@ -363,14 +380,14 @@ defmodule AshTypescript.Codegen.TypeMapper do
       fields != [] ->
         case direction do
           :input -> build_field_input_type(fields, field_name_mappings)
-          :output -> build_map_type(fields, nil, field_name_mappings)
+          :output -> build_map_type(fields, nil, field_name_mappings, opts)
         end
 
       # instance_of pointing to TypedStruct (output only uses this)
       # Note: resource instance_of types are already handled as kind: :resource
       # by the TypeResolver, so they never reach this :struct branch
       inst && direction == :output ->
-        build_map_type([], nil, field_name_mappings)
+        build_map_type([], nil, field_name_mappings, opts)
 
       # Fallback to untyped map
       true ->
@@ -378,7 +395,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
     end
   end
 
-  defp map_typed_container(%Type{} = type_info, direction) do
+  defp map_typed_container(%Type{} = type_info, direction, opts) do
     fields = Type.get_fields(type_info)
 
     if fields == [] do
@@ -389,22 +406,22 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
       case direction do
         :input -> build_field_input_type(fields, field_name_mappings)
-        :output -> build_map_type(fields, nil, field_name_mappings)
+        :output -> build_map_type(fields, nil, field_name_mappings, opts)
       end
     end
   end
 
-  defp map_union(%Type{} = type_info, direction) do
-    build_union_type_for_direction_from_members(type_info.members || [], direction)
+  defp map_union(%Type{} = type_info, direction, opts) do
+    build_union_type_for_direction_from_members(type_info.members || [], direction, opts)
   end
 
-  defp build_union_type_for_direction_from_members(members, :input),
+  defp build_union_type_for_direction_from_members(members, :input, _opts),
     do: build_union_input_type_from_members(members)
 
-  defp build_union_type_for_direction_from_members(members, :output),
-    do: build_union_type_from_members(members)
+  defp build_union_type_for_direction_from_members(members, :output, opts),
+    do: build_union_type_from_members(members, opts)
 
-  defp map_union_member_from_spec(%Type{} = member_type, direction) do
+  defp map_union_member_from_spec(%Type{} = member_type, direction, opts) do
     cond do
       # Struct with instance_of and fields (TypedStruct)
       member_type.kind == :struct and member_type.instance_of != nil and
@@ -423,7 +440,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
       # Other types - recurse
       true ->
-        map_type(member_type, [], direction)
+        map_type(member_type, [], direction, opts)
     end
   end
 
@@ -499,11 +516,11 @@ defmodule AshTypescript.Codegen.TypeMapper do
           field_name_mappings = get_field_name_mappings_from_module(instance_of)
           build_plain_map_type(fields, field_name_mappings)
         else
-          map_type(type, constraints, :output)
+          map_type(type, constraints, :output, custom_type_fields: false)
         end
 
       true ->
-        map_type(type, constraints, :output)
+        map_type(type, constraints, :output, custom_type_fields: false)
     end
   end
 
@@ -563,13 +580,20 @@ defmodule AshTypescript.Codegen.TypeMapper do
     end
   end
 
-  defp map_plain_output_type(type_info), do: map_type(type_info, [], :output)
+  defp map_plain_output_type(type_info),
+    do: map_type(type_info, [], :output, custom_type_fields: false)
 
   defp build_plain_map_type(fields, field_name_mappings) do
     field_types =
       fields
       |> Enum.map_join(", ", fn {field_name, field_config} ->
-        field_type = map_type(field_config[:type], field_config[:constraints] || [], :output)
+        field_type =
+          map_type(
+            field_config[:type],
+            field_config[:constraints] || [],
+            :output,
+            custom_type_fields: false
+          )
 
         formatted_field_name = format_mapped_output_field(field_name, field_name_mappings)
 
@@ -584,7 +608,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
   @doc """
   Builds a TypeScript map type with optional field filtering and name mapping.
   """
-  def build_map_type(fields, select \\ nil, field_name_mappings \\ nil) do
+  def build_map_type(fields, select \\ nil, field_name_mappings \\ nil, opts \\ []) do
     selected_fields =
       if select do
         Enum.filter(fields, fn
@@ -598,7 +622,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
     field_types =
       selected_fields
       |> Enum.map_join(", ", fn field ->
-        {field_name, field_type_str, allow_nil} = extract_field_info(field)
+        {field_name, field_type_str, allow_nil} = extract_field_info(field, opts)
 
         formatted_field_name = format_mapped_output_field(field_name, field_name_mappings)
 
@@ -631,7 +655,66 @@ defmodule AshTypescript.Codegen.TypeMapper do
         end
       end
 
-    "{#{field_types}, __type: \"TypedMap\", __primitiveFields: #{primitive_fields_union}}"
+    custom_type_fields =
+      for %{name: field_name, type: %Type{} = type} <- selected_fields do
+        {format_mapped_output_field(field_name, field_name_mappings), type}
+      end
+      |> custom_type_fields_marker(opts)
+      |> case do
+        nil -> ""
+        marker -> ", __customTypeFields: #{marker}"
+      end
+
+    "{#{field_types}, __type: \"TypedMap\", __primitiveFields: #{primitive_fields_union}#{custom_type_fields}}"
+  end
+
+  @doc """
+  The `__customTypeFields` marker of a schema or literal: for each entry
+  (`{client_key, %Ash.Info.Manifest.Type{}}`) whose type is a custom type with
+  declared fields, or an array of one
+  (`AshTypescript.TypeSystem.CustomTypeFields.declared_or_array?/1`), its
+  key and the object type of its sub-fields by client name, nullable as
+  declared: `{ price: { currency: string; amount: Decimal } }`. `nil` when
+  no entry is declared.
+  """
+  @spec custom_type_fields_marker([{String.t(), Type.t()}]) :: String.t() | nil
+  def custom_type_fields_marker(entries) do
+    case Enum.filter(entries, fn {_key, type} -> CustomTypeFields.declared_or_array?(type) end) do
+      [] ->
+        nil
+
+      declared ->
+        members =
+          Enum.map_join(declared, "; ", fn {key, type} ->
+            "#{key}: #{custom_type_subfields(CustomTypeFields.fields_of(type))}"
+          end)
+
+        "{ #{members} }"
+    end
+  end
+
+  defp custom_type_fields_marker(entries, opts) do
+    if Keyword.get(opts, :custom_type_fields, true), do: custom_type_fields_marker(entries)
+  end
+
+  @doc """
+  The object type of declared fields
+  (`AshTypescript.TypeSystem.CustomTypeFields.fields/1`) by client name,
+  nullable as declared: `{ currency: string; amount: Decimal }`.
+  """
+  @spec custom_type_subfields([CustomTypeFields.field()]) :: String.t()
+  def custom_type_subfields(fields) do
+    formatter = AshTypescript.Rpc.output_field_formatter()
+
+    sub_fields =
+      Enum.map_join(fields, "; ", fn field ->
+        null_suffix = if field.allow_nil?, do: " | null", else: ""
+
+        "#{CustomTypeFields.client_name(field, formatter)}: " <>
+          "#{map_type(field.type, [], :output)}#{null_suffix}"
+      end)
+
+    "{ #{sub_fields} }"
   end
 
   # Extracts field info from spec field maps.
@@ -643,7 +726,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
   # branches and the field would be unselectable at the type level. Nullability
   # lives inside `__resource` (matching resource schemas); an outer `| null`
   # would break the `extends { __type: "Relationship" }` match.
-  defp extract_field_info(%{name: field_name, type: %Type{} = type, allow_nil?: allow_nil}) do
+  defp extract_field_info(%{name: field_name, type: %Type{} = type, allow_nil?: allow_nil}, opts) do
     case resource_member(type) do
       {resource, array?} ->
         resource_type = map_resource(resource, :output)
@@ -658,11 +741,11 @@ defmodule AshTypescript.Codegen.TypeMapper do
       nil ->
         case typed_map_array_item(type) do
           %Type{} = item ->
-            inner_content = item |> map_type([], :output) |> String.slice(1..-2//1)
+            inner_content = item |> map_type([], :output, opts) |> String.slice(1..-2//1)
             {field_name, "{ __array: true; #{inner_content} }", allow_nil || false}
 
           nil ->
-            {field_name, map_type(type, [], :output), allow_nil || false}
+            {field_name, map_type(type, [], :output, opts), allow_nil || false}
         end
     end
   end
@@ -733,7 +816,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
   @doc """
   Builds a union output type from spec members (list of `%{name, type}` maps).
   """
-  def build_union_type_from_members(members) do
+  def build_union_type_from_members(members, opts \\ []) do
     primitive_fields =
       members
       |> Enum.filter(fn %{type: type} -> is_primitive_union_member?(type) end)
@@ -741,23 +824,33 @@ defmodule AshTypescript.Codegen.TypeMapper do
 
     primitive_union = generate_primitive_fields_union(primitive_fields)
 
+    formatted_name = fn name ->
+      AshTypescript.FieldFormatter.format_field_name(
+        name,
+        AshTypescript.Rpc.output_field_formatter()
+      )
+    end
+
     member_properties =
       members
       |> Enum.map_join("; ", fn %{name: name, type: type} ->
-        formatted_name =
-          AshTypescript.FieldFormatter.format_field_name(
-            name,
-            AshTypescript.Rpc.output_field_formatter()
-          )
+        ts_type = map_union_member_from_spec(type, :output, opts)
 
-        ts_type = map_union_member_from_spec(type, :output)
-
-        "#{formatted_name}?: #{ts_type}"
+        "#{formatted_name.(name)}?: #{ts_type}"
       end)
 
+    metadata =
+      members
+      |> Enum.map(&{formatted_name.(&1.name), &1.type})
+      |> custom_type_fields_marker(opts)
+      |> case do
+        nil -> "__primitiveFields: #{primitive_union};"
+        marker -> "__primitiveFields: #{primitive_union}; __customTypeFields: #{marker};"
+      end
+
     case member_properties do
-      "" -> "{ __type: \"Union\"; __primitiveFields: #{primitive_union}; }"
-      properties -> "{ __type: \"Union\"; __primitiveFields: #{primitive_union}; #{properties}; }"
+      "" -> "{ __type: \"Union\"; #{metadata} }"
+      properties -> "{ __type: \"Union\"; #{metadata} #{properties}; }"
     end
   end
 
@@ -774,7 +867,7 @@ defmodule AshTypescript.Codegen.TypeMapper do
             AshTypescript.Rpc.output_field_formatter()
           )
 
-        ts_type = map_union_member_from_spec(type, :input)
+        ts_type = map_union_member_from_spec(type, :input, [])
 
         "{ #{formatted_name}: #{ts_type} }"
       end)

@@ -19,6 +19,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
   import AshTypescript.Helpers
 
   alias AshTypescript.Codegen.Helpers
+  alias AshTypescript.Codegen.ResourceSchemas
 
   def has_load_restrictions?(rpc_action) do
     not is_nil(Map.get(rpc_action, :allowed_loads)) or
@@ -83,7 +84,13 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
     {flat_denies, nested_denies} = partition_restrictions(denied_loads)
 
     if Enum.empty?(nested_denies) do
-      generate_simple_deny_schema(resource, flat_denies, schema_name, base_schema)
+      generate_simple_deny_schema(
+        resource,
+        flat_denies,
+        schema_name,
+        base_schema,
+        resource_lookup
+      )
     else
       generate_nested_deny_schema(
         resource,
@@ -96,12 +103,19 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
     end
   end
 
-  defp generate_simple_deny_schema(resource, denied_fields, schema_name, base_schema) do
+  defp generate_simple_deny_schema(
+         resource,
+         denied_fields,
+         schema_name,
+         base_schema,
+         resource_lookup
+       ) do
     build_restricted_schema(
       schema_name,
       base_schema,
       format_fields_for_typescript(resource, denied_fields),
-      ""
+      "",
+      custom_type_fields?(resource, resource_lookup)
     )
   end
 
@@ -138,7 +152,8 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
         schema_name,
         base_schema,
         format_fields_for_typescript(resource, all_fields_to_omit),
-        generate_override_fields(overrides)
+        generate_override_fields(overrides),
+        custom_type_fields?(resource, resource_lookup)
       )
 
     """
@@ -299,7 +314,13 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
     all_loadable_fields = get_loadable_field_names(resource, resource_lookup)
 
     if Enum.empty?(nested_allows) and Enum.empty?(flat_allows) do
-      generate_simple_deny_schema(resource, all_loadable_fields, schema_name, base_schema)
+      generate_simple_deny_schema(
+        resource,
+        all_loadable_fields,
+        schema_name,
+        base_schema,
+        resource_lookup
+      )
     else
       generate_nested_allow_only_schema(
         resource,
@@ -366,7 +387,8 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
         schema_name,
         base_schema,
         format_fields_for_typescript(resource, all_fields_to_omit),
-        generate_override_fields(all_overrides)
+        generate_override_fields(all_overrides),
+        custom_type_fields?(resource, resource_lookup)
       )
 
     """
@@ -817,21 +839,45 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema do
   # from `__primitiveFields` (`LeafFieldSelection<T> = T["__primitiveFields"]`),
   # a string-literal union that `Omit` does not touch. Calculations and
   # aggregates therefore stayed selectable no matter what was omitted, so every
-  # restricted schema rewrites that union with the same key list.
-  defp build_restricted_schema(schema_name, base_schema, formatted_omits, override_fields) do
+  # restricted schema rewrites that union with the same key list. The
+  # `__customTypeFields` marker (when the resource has one) lists the keys
+  # selectable by sub-field, so it loses the same keys.
+  defp build_restricted_schema(
+         schema_name,
+         base_schema,
+         formatted_omits,
+         override_fields,
+         custom_type_fields?
+       ) do
+    {marker_omit, marker_line} =
+      if custom_type_fields? do
+        {"'__customTypeFields' | ",
+         ~s(  __customTypeFields: Omit<#{base_schema}["__customTypeFields"], #{formatted_omits}>;)}
+      else
+        {"", nil}
+      end
+
     body =
       [
         ~s(  __primitiveFields: Exclude<#{base_schema}["__primitiveFields"], #{formatted_omits}>;),
+        marker_line,
         override_fields
       ]
       |> Enum.reject(&(&1 in [nil, ""]))
       |> Enum.join("\n")
 
     """
-    type #{schema_name} = Omit<#{base_schema}, '__primitiveFields' | #{formatted_omits}> & {
+    type #{schema_name} = Omit<#{base_schema}, '__primitiveFields' | #{marker_omit}#{formatted_omits}> & {
     #{body}
     };
     """
+  end
+
+  # Whether the resource's schema has a `__customTypeFields` marker.
+  defp custom_type_fields?(resource, resource_lookup) do
+    resource_lookup
+    |> Ash.Info.Manifest.get_resource!(resource)
+    |> ResourceSchemas.custom_type_fields_marker?()
   end
 
   defp format_fields_for_typescript(_resource, fields) when fields == [], do: "never"

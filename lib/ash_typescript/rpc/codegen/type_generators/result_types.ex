@@ -16,10 +16,12 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
   import AshTypescript.Codegen
   import AshTypescript.Helpers
 
+  alias AshTypescript.Codegen.TypeMapper
   alias AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection
   alias AshTypescript.Rpc.Codegen.TypeGenerators.MetadataTypes
   alias AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes
   alias AshTypescript.Rpc.Codegen.TypeGenerators.RestrictedSchema
+  alias AshTypescript.TypeSystem.CustomTypeFields
 
   @doc """
   Generates the TypeScript result type for an RPC action.
@@ -345,29 +347,59 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             """
 
           _ ->
-            if action.returns do
-              return_type =
-                case action.returns do
-                  %Ash.Info.Manifest.Type{} = type ->
-                    AshTypescript.Codegen.TypeMapper.map_type(type, [], :output)
+            cond do
+              custom_type_fields = ActionIntrospection.action_returns_custom_type(action) ->
+                custom_type_result_types(action, rpc_action_name_pascal, custom_type_fields)
 
-                  _ ->
-                    get_ts_type(%{
-                      type: action.returns,
-                      constraints: Map.get(action, :constraints, [])
-                    })
-                end
+              action.returns ->
+                primitive_result_type(action, rpc_action_name_pascal)
 
-              """
-              export type Infer#{rpc_action_name_pascal}Result = #{return_type};
-              """
-            else
-              """
-              export type Infer#{rpc_action_name_pascal}Result = {};
-              """
+              true ->
+                """
+                export type Infer#{rpc_action_name_pascal}Result = {};
+                """
             end
         end
     end
+  end
+
+  # A generic action returning a custom type with declared fields (or an array
+  # of one): an optional selection of its sub-fields, the bare type without it
+  # (also when the result type is used without a type argument, as in 0.19.3).
+  defp custom_type_result_types(action, rpc_action_name_pascal, fields) do
+    formatter = AshTypescript.Rpc.output_field_formatter()
+
+    sub_field_names =
+      Enum.map_join(fields, " | ", &~s("#{CustomTypeFields.client_name(&1, formatter)}"))
+
+    return_type = TypeMapper.map_type(action.returns, [], :output)
+    sub_fields = TypeMapper.custom_type_subfields(fields)
+
+    """
+    export type #{rpc_action_name_pascal}Fields = Array<#{sub_field_names}>;
+
+    export type Infer#{rpc_action_name_pascal}Result<
+      Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined,
+    > = InferCustomTypeResult<#{return_type}, #{sub_fields}, Fields>;
+    """
+  end
+
+  defp primitive_result_type(action, rpc_action_name_pascal) do
+    return_type =
+      case action.returns do
+        %Ash.Info.Manifest.Type{} = type ->
+          TypeMapper.map_type(type, [], :output)
+
+        _ ->
+          get_ts_type(%{
+            type: action.returns,
+            constraints: Map.get(action, :constraints, [])
+          })
+      end
+
+    """
+    export type Infer#{rpc_action_name_pascal}Result = #{return_type};
+    """
   end
 
   # Emits explicit F/S type arguments only when a flag is disabled, keeping

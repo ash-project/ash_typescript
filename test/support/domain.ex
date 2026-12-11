@@ -336,6 +336,51 @@ defmodule AshTypescript.Test.Domain do
       rpc_action :get_nested_stats, :get_nested_stats
       rpc_action :get_metadata_report, :get_metadata_report
     end
+
+    # Declared-fields custom types in every position (sub-field selection)
+    resource AshTypescript.Test.SubfieldItem do
+      rpc_action :list_subfield_items, :read
+      rpc_action :create_subfield_item, :create
+      rpc_action :list_subfield_items_denied, :read, denied_loads: [:display_palette]
+      rpc_action :quote_price, :quote_price
+      rpc_action :quote_palette, :quote_palette
+      rpc_action :quote_coords, :quote_coords
+      rpc_action :quote_point, :quote_point
+      rpc_action :quote_prices, :quote_prices
+      rpc_action :quote_palettes, :quote_palettes
+      rpc_action :quote_coords_list, :quote_coords_list
+      rpc_action :quote_points, :quote_points
+      rpc_action :quote_positive_price, :quote_positive_price
+      rpc_action :quote_brand_palette, :quote_brand_palette
+      rpc_action :quote_precise_coords, :quote_precise_coords
+      rpc_action :quote_grid_point, :quote_grid_point
+      rpc_action :quote_positive_prices, :quote_positive_prices
+      rpc_action :quote_brand_palettes, :quote_brand_palettes
+      rpc_action :quote_precise_coords_list, :quote_precise_coords_list
+      rpc_action :quote_grid_points, :quote_grid_points
+      rpc_action :quote_summary, :quote_summary
+      rpc_action :quote_pair, :quote_pair
+
+      typed_query :subfield_item_selection, :read do
+        ts_fields_const_name "subfieldItemSelection"
+        ts_result_type_name "SubfieldItemSelectionResult"
+
+        fields [
+          :id,
+          %{price: [:currency, :amount]},
+          %{palette: [:accent]},
+          %{coords: [:lat, :recorded_at]},
+          %{point: [:x]},
+          %{brand_palette: [:accent]},
+          %{pick_palette: %{args: %{pick: "second"}, fields: [:accent]}},
+          %{offers: [%{price: [:amount]}]}
+        ]
+      end
+    end
+
+    resource AshTypescript.Test.SubfieldOffer do
+      rpc_action :list_subfield_offers, :read
+    end
   end
 
   resources do
@@ -359,5 +404,7 @@ defmodule AshTypescript.Test.Domain do
     resource AshTypescript.Test.InputParsing.Resource
     resource AshTypescript.Test.NestedMapResource
     resource AshTypescript.Test.StructFilterUser
+    resource AshTypescript.Test.SubfieldItem
+    resource AshTypescript.Test.SubfieldOffer
   end
 end

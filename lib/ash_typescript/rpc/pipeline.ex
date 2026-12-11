@@ -304,6 +304,18 @@ defmodule AshTypescript.Rpc.Pipeline do
                     request.resource_lookups
                   )
 
+                # A custom type selected by sub-field is extracted against
+                # the declared return type too. A bare one (no template)
+                # keeps the path below, so its output stays as it was.
+                custom_type_return?(request.action) and request.extraction_template != [] ->
+                  ResultProcessor.extract_value(
+                    result,
+                    request.action.returns,
+                    [],
+                    request.extraction_template,
+                    request.resource_lookups
+                  )
+
                 true ->
                   ResultProcessor.process(
                     result,
@@ -1112,6 +1124,9 @@ defmodule AshTypescript.Rpc.Pipeline do
       _ -> false
     end
   end
+
+  defp custom_type_return?(action),
+    do: ActionIntrospection.action_returns_custom_type(action) != nil
 
   defp typed_map_return?(action) do
     case ActionIntrospection.action_returns_field_selectable_type?(action) do

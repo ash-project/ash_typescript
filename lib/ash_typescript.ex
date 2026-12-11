@@ -27,6 +27,36 @@ defmodule AshTypescript do
   end
 
   @doc """
+  Gets the declared fields of map-like custom types from application configuration.
+
+  This declares the fields of a map-like custom type (`storage_type :map`, or
+  `composite?/1`) that you can't modify (e.g., one from a dependency), so it can
+  be selected by sub-field. The type still needs its bare TypeScript type, for
+  example from `type_mapping_overrides`. See `AshTypescript.TypeSystem.CustomTypeFields`.
+
+  ## Configuration
+
+      config :ash_typescript,
+        custom_type_fields: [
+          {SomeLib.Coordinates,
+           [
+             lat: [type: :float, allow_nil?: false],
+             lng: [type: :float, allow_nil?: false],
+             accuracy: [type: :decimal, client_name: "accuracyMeters"]
+           ]}
+        ]
+
+  Each field takes `type` (required), `constraints`, `allow_nil?` (default `true`),
+  `description` and `client_name`.
+
+  ## Returns
+  A list of {type_module, field_specs} tuples, or an empty list if not configured.
+  """
+  def custom_type_fields do
+    Application.get_env(:ash_typescript, :custom_type_fields, [])
+  end
+
+  @doc """
   Gets the TypeScript type to use for untyped maps from application configuration.
 
   This controls the TypeScript type generated for Ash.Type.Map, Ash.Type.Keyword,

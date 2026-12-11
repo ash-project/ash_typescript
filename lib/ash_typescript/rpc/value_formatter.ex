@@ -22,6 +22,7 @@ defmodule AshTypescript.Rpc.ValueFormatter do
   alias AshTypescript.FieldFormatter
   alias AshTypescript.Helpers
   alias AshTypescript.Manifest.Custom
+  alias AshTypescript.Rpc.SelectedFields
   alias AshTypescript.TypeSystem.Introspection
 
   @type direction :: :input | :output
@@ -127,6 +128,19 @@ defmodule AshTypescript.Rpc.ValueFormatter do
       ) do
     format_resource(value, dest, formatter, direction, lookups)
   end
+
+  # A custom type selected by sub-field: ResultProcessor already keyed and
+  # converted the selected fields as 0.20 returns them (see SelectedFields).
+  def format(
+        %SelectedFields{values: values},
+        %Ash.Info.Manifest.Type{},
+        _constraints,
+        _formatter,
+        _direction,
+        _resource_lookups,
+        _type_index
+      ),
+      do: values
 
   # %Ash.Info.Manifest.Type{} — primary dispatch, all type info is in the struct
   def format(

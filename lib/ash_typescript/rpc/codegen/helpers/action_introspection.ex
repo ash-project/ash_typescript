@@ -15,6 +15,7 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection do
   `classify_return_type/2` for consistent handling of all type variants.
   """
 
+  alias AshTypescript.TypeSystem.CustomTypeFields
   alias AshTypescript.TypeSystem.Introspection
 
   # Container types that can have field constraints for field selection
@@ -184,6 +185,21 @@ defmodule AshTypescript.Rpc.Codegen.Helpers.ActionIntrospection do
       end
     end
   end
+
+  @doc """
+  The declared fields of the custom type a generic action returns (or of an
+  array's item type), when it is a custom type with declared fields
+  (`AshTypescript.TypeSystem.CustomTypeFields`); `nil` otherwise.
+
+  Such an action takes an optional `fields` selection of the sub-fields. It is
+  separate from `action_returns_field_selectable_type?/1`, which would make
+  `fields` required.
+  """
+  @spec action_returns_custom_type(map()) :: [CustomTypeFields.field()] | nil
+  def action_returns_custom_type(%{type: :action, returns: %Ash.Info.Manifest.Type{} = returns}),
+    do: CustomTypeFields.fields_of(returns)
+
+  def action_returns_custom_type(_action), do: nil
 
   @doc """
   Checks if a generic action returns a field-selectable type.

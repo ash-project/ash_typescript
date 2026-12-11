@@ -151,7 +151,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
               {config_fields, false, nil}
 
             _ ->
-              {config_fields, false, nil}
+              optional_custom_type_fields(config_fields, action, rpc_action_name_pascal)
           end
 
         :read ->
@@ -165,6 +165,19 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
           {updated_fields, true,
            "Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined"}
       end
+    else
+      {config_fields, false, nil}
+    end
+  end
+
+  # A generic action returning a custom type with declared fields takes an
+  # optional sub-field selection, as create and update actions do.
+  defp optional_custom_type_fields(config_fields, action, rpc_action_name_pascal) do
+    if ActionIntrospection.action_returns_custom_type(action) do
+      updated_fields = config_fields ++ ["  #{formatted_fields_field()}?: Fields;"]
+
+      {updated_fields, true,
+       "Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined"}
     else
       {config_fields, false, nil}
     end

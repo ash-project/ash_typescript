@@ -9,6 +9,7 @@ defmodule AshTypescript.Codegen.TypeAliases do
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Codegen.TypeMapper
+  alias AshTypescript.TypeSystem.CustomTypeFields
   alias AshTypescript.TypeSystem.Introspection
 
   # Primitive kinds whose TypeScript rendering is a declared alias, mapped to
@@ -90,7 +91,8 @@ defmodule AshTypescript.Codegen.TypeAliases do
   # Collects every type module whose alias the type mapper may reference when
   # rendering `type`, walking nested positions the mapper also renders inline:
   # array items, union members, typed map/keyword/struct fields, tuple
-  # elements and the definitions of named types (NewTypes). Resources and
+  # elements, the definitions of named types (NewTypes) and the declared
+  # fields of custom types (`CustomTypeFields`). Resources and
   # embedded resources are leaves — their fields are collected per resource.
   defp collect_type_module(%Type{kind: :array, item_type: item_type}, types) do
     collect_type_module(item_type, types)
@@ -126,10 +128,17 @@ defmodule AshTypescript.Codegen.TypeAliases do
     end
   end
 
+  # A custom type with declared fields renders them in the
+  # `__customTypeFields` marker, so their types are walked too.
   defp collect_type_module(%Type{} = type, types) do
-    type
-    |> put_type_module(types)
-    |> put_kind_alias_module(type)
+    types =
+      type
+      |> put_type_module(types)
+      |> put_kind_alias_module(type)
+
+    Enum.reduce(CustomTypeFields.fields_of(type) || [], types, fn field, types ->
+      collect_type_module(field.type, types)
+    end)
   end
 
   defp collect_type_module(_, types), do: types

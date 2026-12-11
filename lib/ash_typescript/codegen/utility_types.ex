@@ -60,6 +60,54 @@ defmodule AshTypescript.Codegen.UtilityTypes do
       ? I
       : never;
 
+    // Map-like custom types with declared fields: their schema keys are listed
+    // in __customTypeFields with their sub-field types (client names to TS
+    // types). They stay primitives (a bare selection infers the bare type)
+    // and also take a list of sub-fields. CustomTypeFieldKeys tests the marker
+    // itself, since keyof never is string | number | symbol.
+    export type CustomTypeFieldMap<T> = T extends { __customTypeFields: infer M } ? M : never;
+
+    export type CustomTypeFieldKeys<T> = T extends { __customTypeFields: infer M }
+      ? keyof M & string
+      : never;
+
+    export type CustomTypeSubfield<T, K> = K extends keyof CustomTypeFieldMap<T>
+      ? keyof CustomTypeFieldMap<T>[K] & string
+      : never;
+
+    export type CustomTypeFieldSelection<T> = [CustomTypeFieldKeys<T>] extends [never]
+      ? never
+      : { [K in CustomTypeFieldKeys<T>]?: CustomTypeSubfield<T, K>[] };
+
+    // The value of a sub-field selection: an object of the selected sub-fields
+    // (an array of them for an array field), nullable as the field is.
+    export type InferCustomTypeValue<FieldType, SubFields, Selection> =
+      Selection extends readonly (infer S extends keyof SubFields)[]
+        ?
+            | (NonNullable<FieldType> extends readonly any[]
+                ? Array<{ [P in S]: SubFields[P] }>
+                : { [P in S]: SubFields[P] })
+            | (null extends FieldType ? null : never)
+            | (undefined extends FieldType ? undefined : never)
+        : never;
+
+    // The result of a generic action or a calculation with arguments
+    // returning such a type: the bare type without fields or with an empty
+    // list (`fields: []` infers never[]), else the selected sub-fields.
+    export type InferCustomTypeResult<ReturnType, SubFields, Fields> =
+      Fields extends readonly never[] | undefined
+        ? ReturnType
+        : InferCustomTypeValue<ReturnType, SubFields, Fields>;
+
+    // The value of one selected member of a TypedMap.
+    export type InferTypedMapEntry<Map, Key, Selection> = Key extends CustomTypeFieldKeys<Map>
+      ? InferCustomTypeValue<
+          Map[Key & keyof Map],
+          CustomTypeFieldMap<Map>[Key & keyof CustomTypeFieldMap<Map>],
+          Selection
+        >
+      : InferTypedMapMemberValue<Map[Key & keyof Map], Selection>;
+
     // Helper type to infer union field values, avoiding duplication between array and non-array unions
     // Selection-object walkers use key remapping to drop keys whose value is
     // undefined: hoisting a selection with `satisfies` widens the array to a
@@ -80,7 +128,9 @@ defmodule AshTypescript.Codegen.UtilityTypes do
               : never
             : Sel extends Record<string, any>
               ? {
-                  [UnionKey in keyof Sel as Sel[UnionKey] extends undefined ? never : UnionKey]: UnionKey extends keyof UnionSchema
+                  [UnionKey in keyof Sel as Sel[UnionKey] extends undefined ? never : UnionKey]: UnionKey extends CustomTypeFieldKeys<UnionSchema>
+                    ? InferCustomTypeValue<UnionSchema[UnionKey & keyof UnionSchema], CustomTypeFieldMap<UnionSchema>[UnionKey & keyof CustomTypeFieldMap<UnionSchema>], Sel[UnionKey]>
+                    : UnionKey extends keyof UnionSchema
                     ? NonNullable<UnionSchema[UnionKey]> extends { __array: true; __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
                       ? Sel[UnionKey] extends any[]
                         ? Array<
@@ -119,14 +169,14 @@ defmodule AshTypescript.Codegen.UtilityTypes do
 
     export type HasComplexFields<T extends TypedSchema> = keyof Omit<
       T,
-      "__primitiveFields" | "__type" | T["__primitiveFields"]
+      "__primitiveFields" | "__type" | "__customTypeFields" | T["__primitiveFields"]
     > extends never
       ? false
       : true;
 
     export type ComplexFieldKeys<T extends TypedSchema> = keyof Omit<
       T,
-      "__primitiveFields" | "__type" | T["__primitiveFields"]
+      "__primitiveFields" | "__type" | "__customTypeFields" | T["__primitiveFields"]
     >;
 
     export type LeafFieldSelection<T extends TypedSchema> = T["__primitiveFields"];
@@ -188,7 +238,9 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   #{formatted_args_field()}: Args;
                   #{formatted_fields_field()}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[];
                 }
-              : { #{formatted_args_field()}: Args }
+              : T[K] extends { __subFields: infer SubFields }
+                ? { #{formatted_args_field()}: Args; #{formatted_fields_field()}?: Array<keyof SubFields & string> }
+                : { #{formatted_args_field()}: Args }
             : NonNullable<ReturnType> extends TypedSchema
               ? { #{formatted_fields_field()}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[] }
               : never
@@ -199,33 +251,41 @@ defmodule AshTypescript.Codegen.UtilityTypes do
             : T[K] extends { __type: "Union"; __primitiveFields: infer PrimitiveFields }
               ? T[K] extends { __array: true }
                 ? (PrimitiveFields | {
-                    [UnionKey in keyof Omit<T[K], "__type" | "__primitiveFields" | "__array">]?: NonNullable<T[K][UnionKey]> extends { __type: "TypedMap"; __primitiveFields: any }
-                      ? NonNullable<T[K][UnionKey]>["__primitiveFields"][]
-                      : NonNullable<T[K][UnionKey]> extends TypedSchema
-                        ? UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
-                        : never;
+                    [UnionKey in keyof Omit<T[K], "__type" | "__primitiveFields" | "__customTypeFields" | "__array">]?: UnionKey extends CustomTypeFieldKeys<T[K]>
+                      ? CustomTypeSubfield<T[K], UnionKey>[]
+                      : NonNullable<T[K][UnionKey]> extends { __type: "TypedMap"; __primitiveFields: any }
+                        ? NonNullable<T[K][UnionKey]>["__primitiveFields"][]
+                        : NonNullable<T[K][UnionKey]> extends TypedSchema
+                          ? UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
+                          : never;
                   })[]
                 : (PrimitiveFields | {
-                    [UnionKey in keyof Omit<T[K], "__type" | "__primitiveFields">]?: NonNullable<T[K][UnionKey]> extends { __type: "TypedMap"; __primitiveFields: any }
-                      ? NonNullable<T[K][UnionKey]>["__primitiveFields"][]
-                      : NonNullable<T[K][UnionKey]> extends TypedSchema
-                        ? UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
-                        : never;
+                    [UnionKey in keyof Omit<T[K], "__type" | "__primitiveFields" | "__customTypeFields">]?: UnionKey extends CustomTypeFieldKeys<T[K]>
+                      ? CustomTypeSubfield<T[K], UnionKey>[]
+                      : NonNullable<T[K][UnionKey]> extends { __type: "TypedMap"; __primitiveFields: any }
+                        ? NonNullable<T[K][UnionKey]>["__primitiveFields"][]
+                        : NonNullable<T[K][UnionKey]> extends TypedSchema
+                          ? UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
+                          : never;
                   })[]
                 : NonNullable<T[K]> extends TypedSchema
                   ? UnifiedFieldSelection<NonNullable<T[K]>, F, S>[]
                   : never;
     };
 
-    // Main type: Use explicit base case detection to prevent infinite recursion
+    // Main type: Use explicit base case detection to prevent infinite recursion.
+    // Keys of custom types with declared fields may share one selection object
+    // with complex keys (`{ price: ["amount"], offers: ["id"] }`).
     export type UnifiedFieldSelection<
       T extends TypedSchema,
       F extends boolean = true,
       S extends boolean = true,
     > =
       HasComplexFields<T> extends false
-        ? LeafFieldSelection<T> // Base case: only primitives, no recursion
-        : LeafFieldSelection<T> | ComplexFieldSelection<T, F, S>; // Recursive case
+        ? LeafFieldSelection<T> | CustomTypeFieldSelection<T> // Base case: only primitives, no recursion
+        : LeafFieldSelection<T> | ([CustomTypeFieldKeys<T>] extends [never]
+            ? ComplexFieldSelection<T, F, S>
+            : ComplexFieldSelection<T, F, S> & CustomTypeFieldSelection<T>); // Recursive case
 
     // Infers the result value of one selected member inside a TypedMap:
     // Relationship-wrapped members (embedded resources) recurse through the
@@ -263,7 +323,9 @@ defmodule AshTypescript.Codegen.UtilityTypes do
         : never
       : Field extends Record<string, any>
         ? {
-            [K in keyof Field as Field[K] extends undefined ? never : K]: K extends keyof T
+            [K in keyof Field as Field[K] extends undefined ? never : K]: K extends CustomTypeFieldKeys<T>
+              ? InferCustomTypeValue<T[K & keyof T], CustomTypeFieldMap<T>[K & keyof CustomTypeFieldMap<T>], Field[K]>
+              : K extends keyof T
               ? T[K] extends {
                   __type: "Relationship";
                   __resource: infer Resource;
@@ -295,7 +357,11 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   ? null extends ReturnType
                     ? InferResult<NonNullable<ReturnType>, Field[K]["fields"]> | null
                     : InferResult<NonNullable<ReturnType>, Field[K]["fields"]>
-                  : ReturnType
+                  : T[K] extends { __subFields: infer SubFields }
+                    ? Field[K] extends { #{formatted_fields_field()}: infer CalcFields }
+                      ? InferCustomTypeResult<ReturnType, SubFields, CalcFields>
+                      : ReturnType
+                    : ReturnType
                 : NonNullable<T[K]> extends { __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
                   ? NonNullable<T[K]> extends { __array: true }
                     ? Field[K] extends any[]
@@ -311,7 +377,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                     : E extends Record<string, any>
                                       ? {
                                           [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
-                                              ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
+                                              ? InferTypedMapEntry<NonNullable<T[K]>, NestedKey, E[NestedKey]>
                                             : never;
                                         }
                                       : E extends keyof NonNullable<T[K]>
@@ -332,7 +398,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                     : E extends Record<string, any>
                                       ? {
                                           [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
-                                              ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
+                                              ? InferTypedMapEntry<NonNullable<T[K]>, NestedKey, E[NestedKey]>
                                             : never;
                                         }
                                       : E extends keyof NonNullable<T[K]>
@@ -355,7 +421,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                   : E extends Record<string, any>
                                     ? {
                                         [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
-                                            ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
+                                            ? InferTypedMapEntry<NonNullable<T[K]>, NestedKey, E[NestedKey]>
                                           : never;
                                       }
                                     : E extends keyof NonNullable<T[K]>
@@ -374,7 +440,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                   : E extends Record<string, any>
                                     ? {
                                         [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
-                                            ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
+                                            ? InferTypedMapEntry<NonNullable<T[K]>, NestedKey, E[NestedKey]>
                                           : never;
                                       }
                                     : E extends keyof NonNullable<T[K]>

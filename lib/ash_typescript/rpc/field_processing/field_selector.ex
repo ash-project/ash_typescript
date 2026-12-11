@@ -34,6 +34,7 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
   | Union | `:union` | `select_union_fields/5` |
   | Array | `:array` | Recurse with `item_type` |
   | Named type reference | `:type_ref` | Resolve via `AshTypescript.type_lookup`, re-dispatch |
+  | Custom type with declared fields, selected by sub-field | Default, `CustomTypeFields.declared?/1` | `select_custom_type_fields/4` |
   | Primitive | Default | Validate no fields requested |
   """
 
@@ -43,6 +44,7 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
   alias AshTypescript.Manifest.Custom
   alias AshTypescript.Rpc.FieldProcessing.FieldSelector.Validation
   alias AshTypescript.Rpc.LoadRestrictions
+  alias AshTypescript.TypeSystem.CustomTypeFields
   alias AshTypescript.TypeSystem.Introspection
 
   @type select_result :: {select :: [atom()], load :: [term()], template :: [term()]}
@@ -256,11 +258,16 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
         end
 
       _ ->
-        if requested_fields != [] do
-          throw({:invalid_field_selection, :primitive_type, type_info, requested_fields, path})
-        end
+        cond do
+          requested_fields == [] ->
+            {[], [], []}
 
-        {[], [], []}
+          is_list(requested_fields) and CustomTypeFields.declared?(type_info) ->
+            select_custom_type_fields(type_info, requested_fields, path, ctx)
+
+          true ->
+            throw({:invalid_field_selection, :primitive_type, type_info, requested_fields, path})
+        end
     end
   end
 
@@ -470,8 +477,7 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
     end
 
     # Aggregates that don't return complex types don't support nested field selection
-    if category == :aggregate &&
-         !requires_nested_selection?(field_type, field_constraints, ctx) do
+    if category == :aggregate && !supports_nesting?(field_type, field_constraints, ctx) do
       throw({:invalid_field_selection, internal_name, :aggregate, path})
     end
 
@@ -479,13 +485,11 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
       throw({:invalid_calculation_args, internal_name, path})
     end
 
-    if category == :calculation &&
-         !requires_nested_selection?(field_type, field_constraints, ctx) do
+    if category == :calculation && !supports_nesting?(field_type, field_constraints, ctx) do
       throw({:field_does_not_support_nesting, internal_name, path})
     end
 
-    if category == :attribute &&
-         !requires_nested_selection?(field_type, field_constraints, ctx) do
+    if category == :attribute && !supports_nesting?(field_type, field_constraints, ctx) do
       throw({:field_does_not_support_nesting, internal_name, path})
     end
 
@@ -556,7 +560,14 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
 
       :calculation ->
         check_load_allowed!(path, internal_name, ctx)
-        load_spec = build_load_spec(internal_name, nested_select, nested_load)
+
+        # A custom type's sub-fields are extracted by the template from the
+        # loaded value, as for aggregates.
+        load_spec =
+          if CustomTypeFields.declared_or_array?(field_type),
+            do: internal_name,
+            else: build_load_spec(internal_name, nested_select, nested_load)
+
         {select, load ++ [load_spec], template ++ [{internal_name, nested_template}]}
 
       :calculation_complex ->
@@ -620,6 +631,9 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
     field_type = calc_field.type
     new_path = path ++ [internal_name]
     is_complex_return_type = requires_nested_selection?(field_type, [], ctx)
+    # A custom type with declared fields (or an array of one) is returned
+    # bare without `fields`, and selected by sub-field with them.
+    declared_return_type? = CustomTypeFields.declared_or_array?(field_type)
 
     calc_accepts_args = has_any_arguments?(calc_field)
     calc_requires_args = has_required_arguments?(calc_field)
@@ -644,7 +658,7 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
 
     {nested_select, nested_load, nested_template} =
       cond do
-        not is_nil(fields) and not is_complex_return_type ->
+        not is_nil(fields) and not is_complex_return_type and not declared_return_type? ->
           throw({:invalid_field_selection, internal_name, :calculation, path})
 
         is_list(fields) and fields != [] ->
@@ -652,6 +666,10 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
 
         is_complex_return_type ->
           throw({:requires_field_selection, :complex_type, internal_name, path})
+
+        # An empty (or non-list) sub-field selection, with 0.20's error.
+        not is_nil(fields) ->
+          throw({:requires_field_selection, :calculation, internal_name, path})
 
         true ->
           {[], [], []}
@@ -1090,10 +1108,16 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
           validate_field_exists_in_fields!(internal_name, fields, path)
 
           sub_type = Type.find_field_type(type_info, internal_name)
-          new_path = path ++ [internal_name]
 
           {_nested_select, _nested_load, nested_template} =
-            select_fields(sub_type, [], nested_fields, new_path, ctx)
+            select_nested_fields(
+              sub_type,
+              nested_fields,
+              internal_name,
+              path,
+              ctx,
+              :field_constrained_type
+            )
 
           {select, load, template ++ [{internal_name, nested_template}]}
 
@@ -1129,6 +1153,100 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
 
   defp resolve_typed_struct_field(field_name, _reverse_map) when is_atom(field_name),
     do: field_name
+
+  # ---------------------------------------------------------------------------
+  # Custom Types With Declared Fields
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Selects sub-fields of a custom type with declared fields
+  (`AshTypescript.TypeSystem.CustomTypeFields`), as 0.20 does: each requested
+  name is a declared field's client name (or its internal name, as an atom).
+  An unknown one is an error of 0.20's type: `unknown_field` (as a typed
+  struct's) when a declared field has an explicit client name, else
+  `unknown_map_field` (as a typed map's).
+
+  The template lists the selected fields' internal names. A declared field is
+  scalar, so a nested selection under it fails as a primitive's, and an empty
+  one (`{ amount: [] }`) selects it, as in 0.20.
+  """
+  def select_custom_type_fields(
+        %Ash.Info.Manifest.Type{} = type_info,
+        requested_fields,
+        path,
+        _ctx
+      ) do
+    fields = CustomTypeFields.fields_of(type_info)
+    formatter = AshTypescript.Rpc.output_field_formatter()
+    error_type = unknown_sub_field_error_type(fields)
+
+    if requested_fields == [] do
+      throw({:requires_field_selection, :field_constrained_type, nil})
+    end
+
+    Validation.check_for_duplicates(requested_fields, path)
+
+    resolve! = fn field_name ->
+      internal_name = CustomTypeFields.resolve_requested(field_name, fields, formatter)
+      validate_field_exists_in_fields!(internal_name, fields, path, error_type)
+      Enum.find(fields, &(&1.name == internal_name))
+    end
+
+    template =
+      Enum.map(requested_fields, fn field ->
+        case parse_field_request(field) do
+          {:simple, field_name} ->
+            resolve!.(field_name).name
+
+          {:nested, field_name, nested_fields} ->
+            %{name: internal_name, type: sub_type} = resolve!.(field_name)
+            reject_scalar_selection!(sub_type, nested_fields, path ++ [internal_name])
+            internal_name
+
+          _other ->
+            throw({:invalid_field_format, field, path})
+        end
+      end)
+
+    {[], [], template}
+  end
+
+  # Declared fields are scalar, so a nested selection under one may only be
+  # empty. It throws the primitive error `select_fields/5` throws, without
+  # dispatching through it: a named type used only in a declared field's spec
+  # isn't in the type lookup.
+  defp reject_scalar_selection!(_sub_type, [], _path), do: :ok
+
+  defp reject_scalar_selection!(
+         %Ash.Info.Manifest.Type{kind: :array, item_type: item},
+         nested,
+         path
+       ),
+       do: reject_scalar_selection!(item, nested, path)
+
+  defp reject_scalar_selection!(sub_type, nested, path),
+    do: throw({:invalid_field_selection, :primitive_type, sub_type, nested, path})
+
+  # 0.20 selects a declared custom type with explicit client names as a typed
+  # struct, and any other as a typed map, so their unknown fields fail with
+  # different error types.
+  defp unknown_sub_field_error_type(fields) do
+    if Enum.any?(fields, &is_binary(&1.client_name)),
+      do: "field_constrained_type",
+      else: "map"
+  end
+
+  # Selects the nested fields of a field (or union member) of a typed struct,
+  # typed map, tuple or union. An empty selection of a custom type with
+  # declared fields is an error, as at the resource level, instead of
+  # selecting it bare.
+  defp select_nested_fields(sub_type, nested_fields, field_name, parent_path, ctx, error_kind) do
+    if nested_fields == [] and CustomTypeFields.declared_or_array?(sub_type) do
+      throw({:requires_field_selection, error_kind, field_name, parent_path})
+    end
+
+    select_fields(sub_type, [], nested_fields, parent_path ++ [field_name], ctx)
+  end
 
   # ---------------------------------------------------------------------------
   # Typed Map Field Selection
@@ -1170,10 +1288,16 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
             validate_field_exists_in_fields!(internal_name, fields, path, error_type)
 
             sub_type = Type.find_field_type(type_info, internal_name)
-            new_path = path ++ [internal_name]
 
             {_nested_select, _nested_load, nested_template} =
-              select_fields(sub_type, [], nested_fields, new_path, ctx)
+              select_nested_fields(
+                sub_type,
+                nested_fields,
+                internal_name,
+                path,
+                ctx,
+                :field_constrained_type
+              )
 
             {select, load, template ++ [{internal_name, nested_template}]}
 
@@ -1186,10 +1310,16 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
               validate_field_exists_in_fields!(internal_name, fields, path, error_type)
 
               sub_type = Type.find_field_type(type_info, internal_name)
-              new_path = path ++ [internal_name]
 
               {_nested_select, _nested_load, nested_template} =
-                select_fields(sub_type, [], nested, new_path, ctx)
+                select_nested_fields(
+                  sub_type,
+                  nested,
+                  internal_name,
+                  path,
+                  ctx,
+                  :field_constrained_type
+                )
 
               {s, l, t ++ [{internal_name, nested_template}]}
             end)
@@ -1244,10 +1374,16 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
             end
 
             sub_type = Type.find_field_type(type_info, field_atom)
-            new_path = path ++ [field_atom]
 
             {_nested_select, _nested_load, nested_template} =
-              select_fields(sub_type, [], nested_fields, new_path, ctx)
+              select_nested_fields(
+                sub_type,
+                nested_fields,
+                field_atom,
+                path,
+                ctx,
+                :field_constrained_type
+              )
 
             {select, load, template ++ [{field_name, nested_template}]}
 
@@ -1264,10 +1400,16 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
 
               if is_list(nested_fields) do
                 sub_type = Type.find_field_type(type_info, field_atom)
-                new_path = path ++ [field_atom]
 
                 {_nested_select, _nested_load, nested_template} =
-                  select_fields(sub_type, [], nested_fields, new_path, ctx)
+                  select_nested_fields(
+                    sub_type,
+                    nested_fields,
+                    field_atom,
+                    path,
+                    ctx,
+                    :field_constrained_type
+                  )
 
                 {s, l, t ++ [{field_atom, nested_template}]}
               else
@@ -1399,16 +1541,8 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
       throw({:unknown_field, internal_name, error_type, path})
     end
 
-    new_path = path ++ [internal_name]
-
     {_nested_select, nested_load, nested_template} =
-      select_fields(
-        member.type,
-        [],
-        nested_fields,
-        new_path,
-        ctx
-      )
+      select_nested_fields(member.type, nested_fields, internal_name, path, ctx, :complex_type)
 
     if nested_load != [] do
       check_load_allowed!(path, internal_name, ctx)
@@ -1675,6 +1809,13 @@ defmodule AshTypescript.Rpc.FieldProcessing.FieldSelector do
       _ ->
         false
     end
+  end
+
+  # Fields of a custom type with declared fields are selectable by sub-field,
+  # like the complex types that require a nested selection.
+  defp supports_nesting?(field_type, constraints, ctx) do
+    requires_nested_selection?(field_type, constraints, ctx) or
+      CustomTypeFields.declared_or_array?(field_type)
   end
 
   # Called at every point where this module appends to the Ash load statement:

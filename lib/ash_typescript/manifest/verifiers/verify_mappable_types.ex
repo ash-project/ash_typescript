@@ -41,14 +41,26 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
 
   defp do_verify(%Ash.Info.Manifest{} = manifest, module) do
     offenders =
-      collect_from_resources(manifest.resources) ++
-        collect_from_entrypoints(manifest.entrypoints) ++
-        collect_from_types(manifest.types)
+      for {type, context} <- unknown_types(manifest),
+          TypeMapper.unknown_module_mapping(type) == :unsupported,
+          do: {type.module, context}
 
     case offenders do
       [] -> :ok
       _ -> {:error, build_error(offenders, module)}
     end
+  end
+
+  @doc """
+  Every `kind: :unknown` type with a module that `manifest` reaches, with a
+  description of where (`"resource Mod, field :name"`), in the walk described
+  in the module doc. Shared with `VerifyCustomTypeFields`.
+  """
+  @spec unknown_types(Ash.Info.Manifest.t()) :: [{Type.t(), String.t()}]
+  def unknown_types(%Ash.Info.Manifest{} = manifest) do
+    collect_from_resources(manifest.resources) ++
+      collect_from_entrypoints(manifest.entrypoints) ++
+      collect_from_types(manifest.types)
   end
 
   # ─────────────────────────────────────────────────────────────────
@@ -103,12 +115,8 @@ defmodule AshTypescript.Manifest.Verifiers.VerifyMappableTypes do
   # ─────────────────────────────────────────────────────────────────
 
   defp walk(%Type{kind: :unknown, module: mod} = type, context)
-       when is_atom(mod) and not is_nil(mod) do
-    case TypeMapper.unknown_module_mapping(type) do
-      {:ok, _ts} -> []
-      :unsupported -> [{mod, context}]
-    end
-  end
+       when is_atom(mod) and not is_nil(mod),
+       do: [{type, context}]
 
   defp walk(%Type{kind: :array, item_type: item}, context), do: walk(item, context)
 

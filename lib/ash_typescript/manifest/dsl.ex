@@ -14,6 +14,7 @@ defmodule AshTypescript.Manifest.Dsl do
       AshTypescript.Manifest.Verifiers.VerifyRpc,
       AshTypescript.Manifest.Verifiers.VerifyActionTypes,
       AshTypescript.Manifest.Verifiers.VerifyMappableTypes,
+      AshTypescript.Manifest.Verifiers.VerifyCustomTypeFields,
       AshTypescript.Manifest.Verifiers.VerifyUniqueInputFieldNames,
       AshTypescript.Manifest.Verifiers.VerifyMetadataFieldNames,
       AshTypescript.Manifest.Verifiers.VerifyTypedQueryFields,

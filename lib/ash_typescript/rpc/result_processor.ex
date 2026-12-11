@@ -19,13 +19,16 @@ defmodule AshTypescript.Rpc.ResultProcessor do
      ├─> extract_typed_map_value/4   (Map/Struct/Tuple/Keyword with fields)
      ├─> extract_union_value/4       (Ash.Type.Union)
      ├─> extract_array_value/5       (Arrays - recurse)
+     ├─> extract_custom_type_value/3 (Custom types selected by sub-field)
      └─> normalize_primitive/1       (Primitives)
   ```
   """
 
   alias Ash.Info.Manifest.Type
   alias AshTypescript.Helpers
-  alias AshTypescript.Rpc.FieldExtractor
+  alias AshTypescript.Rpc.{FieldExtractor, SelectedFields}
+  alias AshTypescript.TypeSystem.CustomTypeFields
+  alias AshTypescript.TypeSystem.Introspection
 
   @doc """
   Main entry point for processing Ash results.
@@ -243,7 +246,11 @@ defmodule AshTypescript.Rpc.ResultProcessor do
         end
 
       _ ->
-        normalize_primitive(value)
+        if template != [] and CustomTypeFields.declared?(type_info) do
+          extract_custom_type_value(value, CustomTypeFields.fields_of(type_info), template)
+        else
+          normalize_primitive(value)
+        end
     end
   end
 
@@ -387,8 +394,31 @@ defmodule AshTypescript.Rpc.ResultProcessor do
   end
 
   # Array Handler
+  #
+  # Items of a custom type selected by sub-field keep the items that were nil
+  # to begin with, as 0.20 does; every other array drops nil items (0.19.3).
   defp extract_array_value(value, inner_type, template, resource_lookups)
-       when is_list(value) do
+       when is_list(value) and template != [] do
+    if CustomTypeFields.declared?(inner_type) do
+      Enum.flat_map(value, fn item ->
+        case extract_value(item, inner_type, [], template, resource_lookups) do
+          :skip -> []
+          nil when not is_nil(item) -> []
+          result -> [result]
+        end
+      end)
+    else
+      drop_nil_items(value, inner_type, template, resource_lookups)
+    end
+  end
+
+  defp extract_array_value(value, inner_type, template, resource_lookups)
+       when is_list(value),
+       do: drop_nil_items(value, inner_type, template, resource_lookups)
+
+  defp extract_array_value(value, _inner_type, _template, _resource_lookups), do: value
+
+  defp drop_nil_items(value, inner_type, template, resource_lookups) do
     value
     |> Enum.map(fn item ->
       case extract_value(item, inner_type, [], template, resource_lookups) do
@@ -398,8 +428,6 @@ defmodule AshTypescript.Rpc.ResultProcessor do
     end)
     |> Enum.reject(&is_nil/1)
   end
-
-  defp extract_array_value(value, _inner_type, _template, _resource_lookups), do: value
 
   # TypedStruct Handler — types with typescript_field_names
   defp extract_typed_struct_value(value, type_info, template, resource_lookups)
@@ -496,14 +524,77 @@ defmodule AshTypescript.Rpc.ResultProcessor do
     end
   end
 
+  # Element positions come from the type, not the template: an entry that
+  # nests into an element (`{field, nested_template}`) carries no index.
   defp extract_typed_map_value(value, type_info, template, resource_lookups)
        when is_tuple(value) do
-    normalized = FieldExtractor.normalize_for_extraction(value, template)
+    positions =
+      type_info
+      |> Type.get_fields()
+      |> Enum.with_index(fn field, index -> %{field_name: field.name, index: index} end)
+
+    normalized = FieldExtractor.normalize_for_extraction(value, positions)
     extract_typed_map_value(normalized, type_info, template, resource_lookups)
   end
 
   defp extract_typed_map_value(value, _type_info, _template, _resource_lookups),
     do: normalize_primitive(value)
+
+  # Custom type selected by sub-field: the selected declared fields, keyed by
+  # client name, as 0.20 extracts a typed map. A struct or keyword list is read
+  # as a map, a tuple by the declared fields' positions. Untyped sub-fields (an
+  # unconstrained map or a term, also through a named type) are kept as
+  # produced; the others are normalized. The values are wrapped so that ValueFormatter leaves them as
+  # they are (see SelectedFields).
+  defp extract_custom_type_value(value, fields, template) do
+    case custom_type_map(value, fields) do
+      {:ok, map} ->
+        formatter = AshTypescript.Rpc.output_field_formatter()
+
+        values =
+          Map.new(template, fn field_name ->
+            field = Enum.find(fields, &(&1.name == field_name))
+            field_value = plain_map_field(map, field_name)
+
+            {CustomTypeFields.client_name(field, formatter),
+             convert_custom_type_field(field_value, field.type)}
+          end)
+
+        %SelectedFields{values: values}
+
+      :error ->
+        normalize_primitive(value)
+    end
+  end
+
+  defp custom_type_map(value, _fields) when is_map(value), do: {:ok, value}
+
+  defp custom_type_map(value, _fields) when is_list(value) and value != [] do
+    if Keyword.keyword?(value), do: {:ok, Map.new(value)}, else: :error
+  end
+
+  defp custom_type_map(value, fields) when is_tuple(value) do
+    {:ok,
+     fields
+     |> Enum.take(tuple_size(value))
+     |> Enum.with_index(fn field, index -> {field.name, elem(value, index)} end)
+     |> Map.new()}
+  end
+
+  defp custom_type_map(_value, _fields), do: :error
+
+  defp convert_custom_type_field(value, type) do
+    if untyped?(type), do: value, else: normalize_primitive(value)
+  end
+
+  defp untyped?(%Type{kind: :array, item_type: item_type}), do: untyped?(item_type)
+
+  defp untyped?(%Type{kind: :type_ref, module: module}),
+    do: untyped?(Introspection.named_type_definition(module))
+
+  defp untyped?(%Type{kind: :map} = type), do: Type.get_fields(type) == []
+  defp untyped?(%Type{kind: :term, module: Ash.Type.Term}), do: true
+  defp untyped?(_type), do: false
 
   defp extract_plain_map_value(value, template) when is_map(value) do
     Enum.reduce(template, %{}, fn field_spec, acc ->

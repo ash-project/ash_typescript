@@ -13,6 +13,7 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
 
   alias AshTypescript.Codegen.{Helpers, TypeMapper}
   alias AshTypescript.Manifest.Custom
+  alias AshTypescript.TypeSystem.CustomTypeFields
 
   # ─────────────────────────────────────────────────────────────────
   # Field Classification
@@ -250,6 +251,31 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
     classify_field(attr) != :primitive
   end
 
+  @doc """
+  Whether the resource schema of `api_resource` has a `__customTypeFields`
+  marker: one of its primitive fields (`classify_field/1`) is a custom type
+  with declared fields, or an array of one. A calculation with arguments is
+  a complex field, so it never adds one.
+  """
+  @spec custom_type_fields_marker?(Ash.Info.Manifest.Resource.t()) :: boolean()
+  def custom_type_fields_marker?(%Ash.Info.Manifest.Resource{} = api_resource) do
+    api_resource
+    |> Ash.Info.Manifest.Resource.all_fields()
+    |> Enum.any?(&(not is_complex_attr?(&1) and CustomTypeFields.declared_or_array?(&1.type)))
+  end
+
+  # The `__customTypeFields` line of a schema whose primitive fields include a
+  # custom type with declared fields, as a list of zero or one line.
+  defp custom_type_fields_line(resource, primitive_fields) do
+    primitive_fields
+    |> Enum.map(&{format_client_field_name(resource, &1.name), &1.type})
+    |> TypeMapper.custom_type_fields_marker()
+    |> case do
+      nil -> []
+      marker -> ["  __customTypeFields: #{marker};"]
+    end
+  end
+
   defp generate_primitive_fields_union(fields, resource) do
     if Enum.empty?(fields) do
       "never"
@@ -306,10 +332,11 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
     primitive_fields_union =
       generate_primitive_fields_union(Enum.map(primitive_fields, & &1.name), resource)
 
-    metadata_schema_fields = [
-      "  __type: \"Resource\";",
-      "  __primitiveFields: #{primitive_fields_union};"
-    ]
+    metadata_schema_fields =
+      [
+        "  __type: \"Resource\";",
+        "  __primitiveFields: #{primitive_fields_union};"
+      ] ++ custom_type_fields_line(resource, primitive_fields)
 
     all_field_lines =
       primitive_fields
@@ -355,10 +382,11 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
     primitive_fields_union =
       generate_primitive_fields_union(Enum.map(primitive_attrs, & &1.name), resource)
 
-    metadata_schema_fields = [
-      "  __type: \"Resource\";",
-      "  __primitiveFields: #{primitive_fields_union};"
-    ]
+    metadata_schema_fields =
+      [
+        "  __type: \"Resource\";",
+        "  __primitiveFields: #{primitive_fields_union};"
+      ] ++ custom_type_fields_line(resource, primitive_attrs)
 
     all_field_lines =
       primitive_attrs
@@ -425,8 +453,12 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
          allowed_resources,
          resource_lookup
        ) do
-    # Check for custom type name first
-    if type_str = spec_type_name(field.type) do
+    # Check for custom type name first, except for a calculation with
+    # arguments returning a custom type with declared fields, which stays a
+    # complex calculation to take its arguments and sub-fields.
+    type_str = if not declared_calculation_with_args?(field), do: spec_type_name(field.type)
+
+    if type_str do
       formatted_name = format_client_field_name(resource, field.name)
 
       if field.allow_nil? do
@@ -655,10 +687,30 @@ defmodule AshTypescript.Codegen.ResourceSchemas do
         "{ __type: \"ComplexCalculation\"; __returnType: #{return_type}; }"
       else
         args_type = spec_calculation_args_type(arguments)
-        "{ __type: \"ComplexCalculation\"; __returnType: #{return_type}; __args: #{args_type}; }"
+
+        "{ __type: \"ComplexCalculation\"; __returnType: #{return_type}; __args: #{args_type}; " <>
+          "#{calculation_sub_fields(field)}}"
       end
 
     "  #{formatted_name}: #{metadata};"
+  end
+
+  # A calculation returning a custom type with declared fields (or an array of
+  # one) is a complex field only when it has arguments: without them it is a
+  # primitive field, selected through the `__customTypeFields` marker.
+  defp declared_calculation_with_args?(%Ash.Info.Manifest.Field{} = field) do
+    field.kind == :calculation and CustomTypeFields.declared_or_array?(field.type)
+  end
+
+  # The `__subFields` of a calculation with arguments returning a custom type
+  # with declared fields (or an array of one): the object type of its
+  # sub-fields by client name, which its optional `fields` selects from.
+  defp calculation_sub_fields(%Ash.Info.Manifest.Field{type: type} = field) do
+    if declared_calculation_with_args?(field) do
+      "__subFields: #{TypeMapper.custom_type_subfields(CustomTypeFields.fields_of(type))}; "
+    else
+      ""
+    end
   end
 
   defp spec_calculation_return_type(%Ash.Info.Manifest.Field{type: type, allow_nil?: allow_nil?}) do

@@ -93,9 +93,24 @@ if Mix.env() == :test do
       }
     ],
     type_mapping_overrides: [
-      {AshTypescript.Test.CustomIdentifier, "string"}
+      {AshTypescript.Test.CustomIdentifier, "string"},
+      {AshTypescript.Test.ThirdParty.Coordinates, "CustomTypes.Coordinates"}
     ],
-    # Validation-schema counterparts to the TypeScript override above. Two
+    # The declared fields of Coordinates, a map-storage type with no
+    # ash_typescript callbacks. Its values' `internal` key is left out on
+    # purpose, as an undeclared key.
+    custom_type_fields: [
+      {AshTypescript.Test.ThirdParty.Coordinates,
+       [
+         lat: [type: :float, allow_nil?: false],
+         lng: [type: :float, allow_nil?: false],
+         recorded_on: [type: :date],
+         recorded_at: [type: :utc_datetime_usec],
+         source: [type: :atom],
+         accuracy: [type: :decimal, client_name: "accuracyMeters"]
+       ]}
+    ],
+    # Validation-schema counterparts to the CustomIdentifier override above. Two
     # overrides per library, covering both reasons to reach for one:
     #
     #   CustomIdentifier — a hand-rolled Ash.Type with no `typescript_type_name`,
