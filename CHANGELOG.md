@@ -11,7 +11,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
-## Unreleased
+## [v0.20.0](https://github.com/ash-project/ash_typescript/compare/v0.19.3...v0.20.0) (2026-12-10)
 
 ### Breaking Changes:
 
@@ -269,7 +269,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * typed channels: an event matching several publications of a resource (`publish :create` and `publish :update` with one `event:`) with different `returns` is a manifest compile error; identical `returns` stay allowed, and the `public?` warning checks every matching publication. Before, the first publication's `returns` typed and formatted them all, so the others' payloads were formatted down to `%{}`. `AshTypescript.TypedChannel.Info.find_publication/2` is now `find_publications/2`, returning every match
 
-* typed controllers: an exception raised by a route handler is logged as an error with its stacktrace (and `crash_reason` metadata); before, the 500 left no trace. An exception with a `Plug.Exception` status below 500 (`plug_status: 404`) answers that status with its message, logged at debug
+* typed controllers: an exception raised by a route handler is logged as an error with its stacktrace (and `crash_reason` metadata); before, the 500 left no trace. An exception with a `Plug.Exception` status below 500 (`plug_status: 404`) answers that status, logged at debug. Its message is sent only when `typed_controller_show_raised_errors` is `true`, as a 500's is; otherwise the message is the status's reason phrase (`"Not Found"`)
 
 * typed controllers: a route argument's literal `default` is cast and constraint-checked at compile time (`default: "25"` on an `:integer` gives the handler `25`; an invalid default, or one that casts to `nil` on an `allow_nil?: false` argument, is a compile error), and a zero-arity function or `{m, f, a}` default is called on each request and its result cast and checked (a 500 if it fails). Before, the handler got the default as written: `"25"`, or the function itself
 
@@ -383,7 +383,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 * typed-controller: under `typed_controller_path_params_style: :args`, a path parameter whose client name is a JavaScript reserved word is bound as the name plus `Param` (`showItemPath(newParam: string)` for `/items/:new`); before, the generated function didn't compile
 
-* installer: the RPC routes are always mounted at `/rpc/run` and `/rpc/validate`, whatever `run_endpoint` / `validate_endpoint` say (those keys only set the URL the generated client calls). Before, the paths were read from that config: a fresh install wrote empty paths because it wasn't set yet, and a `{:runtime_expr, …}` value crashed a rerun
+* installer: the RPC routes are always mounted at `/rpc/run` and `/rpc/validate`, whatever `run_endpoint` / `validate_endpoint` say (those keys only set the URL the generated client calls). Before, the paths were read from that config: a fresh install wrote empty paths because it wasn't set yet, and a `{:runtime_expr, …}` value crashed a rerun ([#102](https://github.com/ash-project/ash_typescript/pull/102) by [@thomasgarrett455](https://github.com/thomasgarrett455))
 
 * installer: without `--bun` or `--inertia` (and without `--yes`), the installer asks whether to use Bun (for a framework with esbuild) and, where Inertia applies (a framework other than solid, with esbuild), whether to set it up, as documented; before, both were silently off
 
