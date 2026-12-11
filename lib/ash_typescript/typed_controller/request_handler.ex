@@ -115,11 +115,14 @@ defmodule AshTypescript.TypedController.RequestHandler do
 
   # Answered with the exception's `Plug.Exception.status/1`, as Phoenix would.
   # Below 500 the exception is the answer (a `plug_status: 404` "not found"):
-  # its message is sent and it is logged at debug. A 500 is a bug: it is logged
-  # as an error with its stacktrace and `crash_reason`, and its message is sent
-  # only under `typed_controller_show_raised_errors`.
+  # it is logged at debug and the client gets the status's reason phrase. A 500
+  # is a bug: it is logged as an error with its stacktrace and `crash_reason`.
+  # Either way the exception's message, which can carry internals (the query of
+  # an `Ecto.NoResultsError`), is sent only under
+  # `typed_controller_show_raised_errors`.
   defp send_exception(conn, exception, stacktrace, context) do
     status = Plug.Exception.status(exception)
+    show_message? = AshTypescript.typed_controller_show_raised_errors?()
 
     log_message = fn ->
       "#{route_label(context)} raised\n" <> Exception.format(:error, exception, stacktrace)
@@ -127,14 +130,15 @@ defmodule AshTypescript.TypedController.RequestHandler do
 
     if status < 500 do
       Logger.debug(log_message)
-      send_errors(conn, status, [status_error(status, Exception.message(exception))], context)
+      message = if show_message?, do: Exception.message(exception)
+      send_errors(conn, status, [status_error(status, message)], context)
     else
       # `crash_reason` is the metadata key Logger's handlers read for a crash.
       # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
       Logger.error(log_message, crash_reason: {exception, stacktrace})
 
       error_msg =
-        if AshTypescript.typed_controller_show_raised_errors?(),
+        if show_message?,
           do: Exception.message(exception),
           else: "Internal server error"
 
@@ -366,12 +370,13 @@ defmodule AshTypescript.TypedController.RequestHandler do
     }
   end
 
+  # A `nil` message is replaced by the status's reason phrase.
   defp status_error(status, message) do
     {type, short_message} = status_reason(status)
 
     %{
       type: type,
-      message: message,
+      message: message || short_message,
       short_message: short_message,
       vars: %{},
       fields: [],

@@ -121,7 +121,7 @@ Handlers **must** return `%Plug.Conn{}` — the request handler returns a 500 JS
 
 **Error transformation:** When `typed_controller_error_handler` is configured, errors are passed through the handler before being sent to the client. The handler is called for both 422 validation errors and 500 server errors. Returning `nil` from the handler suppresses that error.
 
-**Exception handling:** The entire handler is wrapped in a `rescue` block, answered with `Plug.Exception.status/1`. Below 500 the response has that status, the exception's message and a `type` named after the status (`Plug.Conn.Status.reason_atom/1`), logged at debug. A 500 is logged as an error (`Exception.format/3`, `crash_reason` metadata); when `typed_controller_show_raised_errors` is `true`, the actual exception message is included in the 500 response, otherwise a generic "Internal server error" is returned.
+**Exception handling:** The entire handler is wrapped in a `rescue` block, answered with `Plug.Exception.status/1`. Below 500 the response has that status and a `type` named after the status (`Plug.Conn.Status.reason_atom/1`), logged at debug. A 500 is logged as an error (`Exception.format/3`, `crash_reason` metadata). The exception's message is sent only when `typed_controller_show_raised_errors` is `true`, since it can carry internals (an `Ecto.NoResultsError` holds its query); otherwise a 4xx carries the status's reason phrase (`"Not Found"`) and a 500 a generic "Internal server error".
 
 ### Routes in the Manifest
 

@@ -397,8 +397,12 @@ stacktrace (and `crash_reason` metadata). With
 
 An exception whose `Plug.Exception.status/1` is below 500 (one with a
 `plug_status: 404` field, like `Ecto.NoResultsError`) answers that status
-instead, with its message and a `type` named after the status (`"not_found"`),
-whatever `typed_controller_show_raised_errors`. It is logged at debug level.
+instead, with a `type` named after the status (`"not_found"`), and is logged at
+debug level. Like a 500, its `message` is the exception's message only with
+`typed_controller_show_raised_errors: true`, since that message can carry
+internals (an `Ecto.NoResultsError` holds its query). Otherwise `message` is
+the status's reason phrase (`"Not Found"`). To send a specific message with a
+4xx, have the handler send the response itself rather than raise.
 
 ## Generated TypeScript
 

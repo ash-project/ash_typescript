@@ -1326,7 +1326,9 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
                        }}
     end
 
-    test "an exception with a status below 500 answers that status with its message" do
+    # A 4xx exception's message can carry internals (`Ecto.NoResultsError`
+    # holds the query), so like a 500 it is only sent under show_raised_errors.
+    test "an exception with a status below 500 answers that status with its reason phrase" do
       Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, false)
 
       {conn, log} =
@@ -1339,7 +1341,7 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       assert json_body(conn)["errors"] == [
                %{
                  "type" => "gone",
-                 "message" => "the thing is gone",
+                 "message" => "Gone",
                  "shortMessage" => "Gone",
                  "vars" => %{},
                  "fields" => [],
@@ -1347,11 +1349,29 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
                }
              ]
 
+      refute conn.resp_body =~ "the thing is gone"
       assert log =~ "[debug]"
+      assert log =~ "the thing is gone"
       refute log =~ "[error]"
     end
 
+    test "an exception with a status below 500 sends its message when show_raised_errors is true" do
+      Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, true)
+
+      {conn, _log} =
+        ExUnit.CaptureLog.with_log([level: :debug], fn ->
+          request(HandlerSession, :gone, query: %{})
+        end)
+
+      assert conn.status == 410
+      error = conn |> json_body() |> Map.fetch!("errors") |> hd()
+      assert error["type"] == "gone"
+      assert error["message"] == "the thing is gone"
+    end
+
     test "an exception with a status Plug doesn't know answers it with a generic type" do
+      Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, false)
+
       {conn, _log} =
         ExUnit.CaptureLog.with_log([level: :debug], fn ->
           request(HandlerSession, :client_closed, query: %{})
@@ -1362,13 +1382,15 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       assert json_body(conn)["errors"] == [
                %{
                  "type" => "error",
-                 "message" => "the client went away",
+                 "message" => "Error",
                  "shortMessage" => "Error",
                  "vars" => %{},
                  "fields" => [],
                  "path" => []
                }
              ]
+
+      refute conn.resp_body =~ "the client went away"
     end
 
     test "returns actual message when show_raised_errors is true" do
