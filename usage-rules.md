@@ -60,6 +60,7 @@ SPDX-License-Identifier: MIT
 | **Channel Function** | `actionNameChannel({channel, resultHandler})` | Phoenix channel RPC |
 | **Validation Fn** | `validateActionName({...})` | Client-side validation |
 | **Type Overrides** | `type_mapping_overrides: [{Module, "TSType"}]` | Map dependency types |
+| **Custom Type Fields** | `def typescript_fields` or `custom_type_fields: [{Module, [lat: [type: :float]]}]` | Map-like custom types (and Money) also selectable by sub-field: `{ price: ["amount"] }` (0.19.4, the step before 0.20) |
 | **Typed Controller** | `use AshTypescript.TypedController` | Controller-style routes |
 | **Controller Module** | `typed_controller do module_name MyWeb.Ctrl` | Generated controller module |
 | **Verb Shortcut** | `get :auth do run fn ... end end` | Preferred route syntax |
@@ -436,6 +437,7 @@ config :ash_typescript,
   # Imports/Types
   import_into_generated: [%{import_name: "CustomTypes", file: "./customTypes"}],
   type_mapping_overrides: [{MyApp.CustomType, "string"}],
+  custom_type_fields: [],                # Declared fields of map-like custom types you can't modify
   # Typed Controller (route helpers)
   typed_controllers: [MyApp.Session],
   router: MyAppWeb.Router,

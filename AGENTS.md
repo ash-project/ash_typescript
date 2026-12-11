@@ -259,12 +259,14 @@ AshTypescript.Rpc.RequestedFieldsProcessor.process(
 |---------|----------|
 | **Core type generation (entry point)** | `lib/ash_typescript/codegen.ex` (delegator) |
 | **Type system introspection** | `lib/ash_typescript/type_system/introspection.ex` |
+| **Declared fields of map-like custom types (sub-field selection, 0.19.4)** | `lib/ash_typescript/type_system/custom_type_fields.ex` (`CustomTypeFields.fields/1`, read by runtime, codegen and the verifier) |
 | **RPC resource discovery & warnings** | `lib/ash_typescript/codegen/type_discovery.ex` |
 | **Reachability analysis** | `Ash.Info.Manifest.Generator.Reachability` (ash core) |
 | **Manifest module (Spark DSL, required per-app)** | `lib/ash_typescript/manifest.ex` |
 | **Manifest Custom decoration accessors** | `lib/ash_typescript/manifest/custom.ex` |
 | **Manifest decorator & transformers** | `lib/ash_typescript/manifest/decorator.ex`, `lib/ash_typescript/manifest/transformers/` |
 | **Manifest verifiers (RPC-extension scope)** | `lib/ash_typescript/manifest/verifiers/` |
+| **Custom type field declarations verifier** | `lib/ash_typescript/manifest/verifiers/verify_custom_type_fields.ex` (`VerifyCustomTypeFields`) |
 | **Action introspection helper** | `lib/ash_typescript/rpc/codegen/helpers/action_introspection.ex` |
 | **Type aliases generation** | `lib/ash_typescript/codegen/type_aliases.ex` |
 | **TypeScript type mapping** | `lib/ash_typescript/codegen/type_mapper.ex` |
@@ -293,6 +295,7 @@ AshTypescript.Rpc.RequestedFieldsProcessor.process(
 | **Field validation helpers** | `lib/ash_typescript/rpc/field_processing/field_selector/validation.ex` |
 | **Load restriction enforcement** | `lib/ash_typescript/rpc/load_restrictions.ex` (checked from `field_selector.ex`) |
 | **Result extraction** | `lib/ash_typescript/rpc/result_processor.ex` |
+| **Sub-field selection result wrapper** | `lib/ash_typescript/rpc/selected_fields.ex` (`%SelectedFields{}`, built by `ResultProcessor`, unwrapped by `ValueFormatter`) |
 | **Unified field extraction** | `lib/ash_typescript/rpc/field_extractor.ex` |
 | **Unified value formatting** | `lib/ash_typescript/rpc/value_formatter.ex` |
 | **Input formatting** | `lib/ash_typescript/rpc/input_formatter.ex` (delegates to ValueFormatter) |
@@ -373,7 +376,7 @@ mix credo --strict                   # Linting
 
 | Working On | See Documentation | Test Files |
 |------------|-------------------|------------|
-| **Type generation or custom types** | [features/type-system.md](agent-docs/features/type-system.md) | `test/ash_typescript/typescript_codegen_test.exs` |
+| **Type generation or custom types** | [features/type-system.md](agent-docs/features/type-system.md) | `test/ash_typescript/typescript_codegen_test.exs`; sub-field selection of custom types: `test/ash_typescript/type_system/custom_type_fields_test.exs`, `test/ash_typescript/manifest/verify_custom_type_fields_test.exs`, `test/ash_typescript/rpc/custom_type_{bare_selection,field_selector,subfield_selection}_test.exs`, `test/ash_typescript/codegen/custom_type_subfields_codegen_test.exs`, `test/ts/shouldPass/customTypeSubfields.ts`, `test/ts/shouldFail/customTypeSubfields.ts` |
 | **Field/argument name mapping** | [features/field-argument-name-mapping.md](agent-docs/features/field-argument-name-mapping.md) | `test/ash_typescript/rpc/rpc_field_argument_mapping_test.exs` |
 | **Action metadata** | [features/action-metadata.md](agent-docs/features/action-metadata.md) | `test/ash_typescript/rpc/rpc_metadata_test.exs`, `test/ash_typescript/rpc/verify_metadata_field_names_test.exs` |
 | **RPC pipeline or field processing** | [features/rpc-pipeline.md](agent-docs/features/rpc-pipeline.md) | `test/ash_typescript/rpc/rpc_*_test.exs` |
@@ -428,6 +431,7 @@ mix credo --strict                   # Linting
 - **Field Selection**: Unified format supporting nested relationships and calculations
 - **Embedded Resources**: Full relationship-like architecture with calculation support
 - **Union Field Selection**: Selective member fetching with `{ content: ["field1", { nested: ["field2"] }] }`
+- **Custom Type Sub-Field Selection (0.19.4)**: a map-like custom type with declared fields (`custom_type_fields` config > `typescript_fields/0` > built-in Money > a NewType's subtype's > `composite_types/1`) is selected bare (0.19.3 output, every key) or by sub-field (`{ price: ["amount"] }`, only declared fields by client name, as 0.20), also as a calculation with arguments (`{ args, fields }`); schemas list such fields in `__customTypeFields`
 - **Nested Relationship Query Options**: has_many/many_to_many loads accept an envelope `{ comments: { page, filter, sort, limit, offset, fields } }` — capability-gated in TS, validated at runtime, `page` yields the top-level page shape
 - **Union Input Format**: REQUIRED wrapped format `{member_name: value}` for all union inputs
 - **Headers Support**: All RPC functions accept optional headers for custom authentication
@@ -442,6 +446,10 @@ mix credo --strict                   # Linting
 | "Invalid field names found" | Field/arg with `_1` or `?` | Use `field_names` or `argument_names` DSL options |
 | "Invalid field names found in map/keyword/tuple type constraints" | Map constraint fields invalid | Create `Ash.Type.NewType` with `typescript_field_names/0` callback |
 | "Unsupported types found — AshTypescript cannot map them" | Reachable type module has no TS mapping | Implement `typescript_type_name/0` on the type, or add `config :ash_typescript, type_mapping_overrides: [{Mod, "<ts type>"}]` |
+| "Invalid custom type field declarations found:" (manifest compile, `VerifyCustomTypeFields`) | A malformed `custom_type_fields` entry (checked whether reached or not) or `typescript_fields/0` result of a reached map-like type, two entries for one module, an entry for a module that isn't map-like (`storage_type :map` or composite), Money, or a NewType over one, a field type that isn't an Ash type or isn't scalar, or a sub-field client name that isn't an identifier or that two fields share | Fix the listed entry: `name: [type: …]` with only `constraints`, `allow_nil?`, `description`, `client_name`; a scalar type; or remove the declaration (the type stays bare-only). `custom_type_fields` is checked when the manifest compiles: recompile after changing it to have it checked |
+| Warning "Mod is a composite type with non-scalar fields (…), so it stays selectable bare only in 0.19.x" | A reached composite type has a non-scalar `composite_types/1` entry, so it declares no fields | Expected: it stays bare-only until 0.20 |
+| `unknown_map_field` or `unknown_field` on a sub-field selection of a custom type | The name isn't a declared field's client name (input-formatter names and bare-value keys don't select). The type is `unknown_field` when a declared field has an explicit client name (`client_name`, `typescript_field_names/0`), as in 0.20 | Use the client name from the generated `__customTypeFields` |
+| `field_does_not_support_nesting` on a map-like custom type | The type declares no fields (a NewType over it inherits its subtype's) | Declare its fields: `typescript_fields/0`, a `custom_type_fields` entry, or `composite_types/1` |
 | Zod/Valibot schema is `z.any()` for a custom type | Hand-rolled type whose `storage_type/1` has no unambiguous JSON form | Add `zod_mapping_overrides` / `valibot_mapping_overrides`, or express the type as an `Ash.Type.NewType` with constraints |
 | Zod/Valibot schema too permissive (e.g. `z.record`) for a custom type | Hand-rolled `:map`-storage type — the shape lives in `cast_input/2` and can't be introspected | Use an `Ash.Type.NewType` with `fields` constraints, or a schema mapping override |
 | `Cannot find name 'X'` in generated `ash_zod.ts` / `ash_valibot.ts` | A mapping override references an imported symbol with no matching import | Add `zod_import_into_generated` / `valibot_import_into_generated` (`import_into_generated` does **not** apply to schema files) |

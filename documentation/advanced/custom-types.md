@@ -88,7 +88,7 @@ Some common third-party Ash types are mapped out of the box — no callback or o
 
 | Type module | Generated TypeScript |
 |-------------|---------------------|
-| `AshMoney.Types.Money` | `Money` alias (`{ amount, currency }`, with matching Zod/Valibot object schemas) |
+| `AshMoney.Types.Money` | `Money` alias (`{ amount, currency }`, with matching Zod/Valibot object schemas). Its fields `currency` and `amount` are built in, so it can also be [selected by sub-field](#declaring-fields-sub-field-selection) |
 | `AshPostgres.Ltree` | `AshPostgresLtreeArray` / `AshPostgresLtreeFlexible` alias (depending on the `escape?` constraint) |
 | `AshDoubleEntry.ULID` | `ULID` (string) alias |
 
@@ -180,6 +180,219 @@ interface ProductResourceSchema {
 |----------|----------|
 | `typescript_type_name/0` callback | You control the Ash type definition |
 | `type_mapping_overrides` | The type is from a dependency you can't modify |
+
+## Declaring Fields (Sub-Field Selection)
+
+Since 0.19.4, a **map-like custom type** (`storage_type :map`, or a composite
+type with `composite?/1` and `composite_types/1`) can declare its fields. A
+type with declared fields can be selected two ways:
+
+- **bare**, as before: `fields: ["palette"]` returns the whole value, exactly
+  as 0.19.3 does (every key);
+- **by sub-field**: `fields: [{ palette: ["primary"] }]` returns only the
+  selected declared fields.
+
+0.20 accepts only the sub-field selection. Declaring the fields on 0.19.4 lets
+you switch your clients to it before you upgrade the server; see
+[Moving to 0.20](#moving-to-0-20). The client side is described in
+[Field Selection](../guides/field-selection.md#map-like-custom-types-money-and-others).
+
+A map-like type without declared fields stays bare-only, as in 0.19.3.
+
+### Where Fields Come From
+
+Fields are read from the first of these sources that applies (the order 0.20
+uses):
+
+1. a `custom_type_fields` config entry, for types you can't modify;
+2. `typescript_fields/0` on the type, for types you own;
+3. built in, for `AshMoney.Types.Money`: `currency` (string) and `amount`
+   (decimal), both non-null;
+4. the type's `composite_types/1`, all non-null.
+
+A NewType over a map-like custom type (`use Ash.Type.NewType, subtype_of:
+MyApp.Palette`) inherits its subtype's fields: its own `custom_type_fields`
+entry or `typescript_fields/0`, if it has one, else the subtype's sources 1 to
+3, else the `composite_types/1` it delegates. Its own
+`typescript_field_names/0` renames the inherited fields, over the subtype's
+(except a config entry's fields, named by the entry only).
+
+Declaring fields doesn't change the TypeScript type of a bare selection. The
+type still needs one, as in 0.19.3: `typescript_type_name/0`, a
+`type_mapping_overrides` entry, or Money's built-in `Money`. A NewType needs its
+own, as in 0.19.3.
+
+### A Type You Own
+
+Add `typescript_fields/0` beside `typescript_type_name/0`:
+
+```elixir
+defmodule MyApp.Palette do
+  use Ash.Type
+
+  def storage_type(_), do: :map
+  # cast_input/2, cast_stored/2, dump_to_native/2, ...
+
+  # The TypeScript type of a bare selection, as before
+  def typescript_type_name, do: "CustomTypes.Palette"
+
+  # The declared fields, in 0.20's format
+  def typescript_fields do
+    [
+      primary: [type: :string, allow_nil?: false],
+      accent: [type: :string]
+    ]
+  end
+end
+```
+
+### A Type You Don't Own
+
+Declare the fields in config. The type keeps its bare TypeScript type from
+`type_mapping_overrides`:
+
+```elixir
+# config/config.exs
+config :ash_typescript,
+  type_mapping_overrides: [
+    {GeoLib.Coordinates, "CustomTypes.Coordinates"}
+  ],
+  custom_type_fields: [
+    {GeoLib.Coordinates,
+     [
+       lat: [type: :float, allow_nil?: false],
+       lng: [type: :float, allow_nil?: false],
+       recorded_on: [type: :date],
+       accuracy: [type: :decimal, client_name: "accuracyMeters"]
+     ]}
+  ]
+```
+
+A config entry takes precedence over the type's own declaration. See the
+[Configuration Reference](../reference/configuration.md#custom-type-fields).
+
+### Field Specs
+
+Each field of a `custom_type_fields` entry or of `typescript_fields/0` is
+`name: [type: …]` with these options:
+
+| Option | Description |
+|--------|-------------|
+| `type` | Required. An Ash type with scalar values (see below) |
+| `constraints` | The type's constraints (a keyword list) |
+| `allow_nil?` | Whether the value can be `null` (default `true`) |
+| `description` | A description (a string) |
+| `client_name` | The field's name in the client, used as written (a TypeScript identifier) |
+
+Keys a value has but the declaration doesn't list are left out of a sub-field
+selection's result. A bare selection still returns them.
+
+### Client Names
+
+A sub-field is named, in requests and in the result:
+
+1. for a `custom_type_fields` entry, by the field's `client_name`;
+2. for `typescript_fields/0`, Money and `composite_types/1`, by the type's
+   `typescript_field_names/0`, then (for `typescript_fields/0`) by the field's
+   `client_name`;
+3. otherwise by the `output_field_formatter` (`recorded_on` becomes
+   `recordedOn`).
+
+Only these names select a sub-field, as in 0.20, whatever the
+`input_field_formatter`: with `accent` named `accentColor`,
+`{ palette: ["accent"] }` is an `unknown_field` error. As in 0.20, an unknown
+sub-field is `unknown_field` when one of the type's fields has an explicit client
+name, and `unknown_map_field` otherwise. Client names apply to sub-field
+selections only. A bare selection keeps its 0.19.3 keys: every key
+formatted by the output formatter for a `storage_type :map` type, Money's keys
+as they are.
+
+### Declared Fields Must Be Scalars
+
+A declared field must have a scalar type: strings, numbers, booleans, dates and
+times, decimals, atoms, enums, scalar NewTypes, unconstrained `:map` or
+`:term`, and arrays of these. A field whose type would need its own field
+selection (a typed map or struct, a union, a resource, or another map-like
+type) is a compile error naming the type and the field:
+
+```
+Invalid custom type field declarations found:
+
+  • GeoLib.Coordinates
+      - config :ash_typescript, custom_type_fields: field :area has a non-scalar type :map with fields
+
+Declared fields of map-like custom types must have scalar types in 0.19.x
+(a typed map, struct, union, resource or another map-like type needs its own
+field selection). Use a scalar type, or remove the declaration: the type stays
+selectable bare until 0.20.
+```
+
+A composite type with a non-scalar type among its `composite_types/1` declares
+nothing and stays bare-only. Compiling the manifest warns about it ("… is a
+composite type with non-scalar fields (…), so it stays selectable bare only in
+0.19.x") instead of failing, since such a type compiled on 0.19.3.
+
+### Compile-Time Checks
+
+The manifest module checks the declarations when it compiles, and reports every
+problem in one error, "Invalid custom type field declarations found:":
+
+- a `custom_type_fields` entry that isn't `{Module, [field: [type: …]]}`, a
+  second entry for one type, or an entry for a module that isn't a map-like
+  custom type or a NewType over one (checked whether the manifest reaches the
+  type or not);
+- a `typescript_fields/0` result that isn't a non-empty keyword list of field
+  specs, for a map-like type the manifest reaches (through a NewType too: the
+  error then names the NewType and "typescript_fields/0 of" its subtype);
+- a field without `type`, with an unknown or invalid option, declared twice,
+  whose type isn't an Ash type, or whose type isn't scalar;
+- a client name that isn't a TypeScript identifier, or that two fields share.
+
+Money's built-in fields and `composite_types/1` are never errors, so an app that
+compiles on 0.19.3 keeps compiling.
+
+The manifest checks `custom_type_fields` when it compiles, like
+`type_mapping_overrides`: after changing it, recompile (`mix compile --force`)
+to have it checked.
+
+### Moving to 0.20
+
+To move from 0.19 to 0.20 without breaking clients that update later than the
+server (web clients cached in browsers, apps whose server deploys first):
+
+1. **Upgrade to 0.19.4.** Nothing changes for existing clients.
+2. **Declare the fields** of every map-like custom type your clients select:
+   `typescript_fields/0` beside `typescript_type_name/0` for your own types, a
+   `custom_type_fields` entry for third-party types. Money needs nothing, and
+   composite types declare theirs with `composite_types/1`.
+3. **Switch your clients to the sub-field selection**
+   (`{ price: ["currency", "amount"] }`) and deploy them. A sub-field selection
+   returns the same data on 0.19.4 as on 0.20.
+4. **Upgrade the server to 0.20** once no client sends a bare selection of
+   these types any more: on 0.20 that is an error. Only server code changes:
+   - remove `typescript_type_name/0` from every type whose fields you
+     declared, composite types and NewTypes over these types included: 0.20
+     generates their TypeScript type from the fields, and refuses to compile
+     while a type it reaches still exports `typescript_type_name/0`;
+   - drop the `type_mapping_overrides` entries of these types, composite types
+     included (0.20 doesn't read that config);
+   - move each `custom_type_fields` entry to a `map` entry in your manifest
+     module's `custom_types` section:
+
+     ```elixir
+     custom_types do
+       map GeoLib.Coordinates do
+         field :lat, :float, allow_nil?: false
+         field :lng, :float, allow_nil?: false
+         field :recorded_on, :date
+         field :accuracy, :decimal, client_name: "accuracyMeters"
+       end
+     end
+     ```
+
+   See the 0.20 upgrade guide for the rest of the upgrade, including the
+   generated aliases that replace hand-written types such as
+   `CustomTypes.Palette`.
 
 ## Validation Schemas for Custom Types
 

@@ -212,6 +212,12 @@ config :ash_typescript, type_mapping_overrides: [{MyApp.CustomType, "string"}]
 
 See [Custom Types](../advanced/custom-types.md).
 
+#### Error: "Invalid custom type field declarations found:"
+
+**Cause:** A `custom_type_fields` entry or a `typescript_fields/0` result is malformed, a second `custom_type_fields` entry names the same module, an entry names a module that isn't a map-like custom type or a NewType over one, or a declared field's type isn't an Ash type or isn't scalar (a typed map, struct, union, resource or another map-like type), or its client name isn't a TypeScript identifier or is shared by two fields. The error lists each offending type and field.
+
+**Solution:** Fix the listed declaration, or remove it: the type then stays selectable bare only. `custom_type_fields` is checked when the manifest compiles, so recompile (`mix compile --force`) after changing it. See [Declaring Fields](../advanced/custom-types.md#declaring-fields-sub-field-selection).
+
 #### Errors about resources/modules that only exist in another environment
 
 **Cause:** Codegen ran in an environment where those modules (and possibly the manifest config pointing at them) don't compile — common for projects that define test-only resources.

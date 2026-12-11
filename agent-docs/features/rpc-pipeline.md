@@ -145,6 +145,8 @@ Field processing is handled by the `RequestedFieldsProcessor` module (entry poin
    - Tuple → `select_tuple_fields/4`
    - Union → `select_union_fields/5`
    - Array → Recurse with `item_type`
+   - Custom type with declared fields (`CustomTypeFields.declared?/1`), selected by
+     sub-field → `select_custom_type_fields/4` (bare stays a primitive)
    - Primitive → Validate no fields requested
 
 ### Type-Driven Field Selection
@@ -291,6 +293,90 @@ Embedded resources are dispatched through the same `:resource`/`:embedded_resour
 kind branch as regular resources. The returned `{select, load, template}` triple
 carries attribute selection and calculation loads together — there is no special
 dual-nature encoding (the old `{:select, _}` / `{:both, _, _}` tuples are gone).
+
+### Custom Types With Declared Fields (0.19.4)
+
+A map-like custom type with declared fields
+(`AshTypescript.TypeSystem.CustomTypeFields`, see type-system.md) is selected
+like a 0.20 typed map when the request lists sub-fields, and stays a primitive
+when it is selected bare. Bare output is untouched: Money still goes through
+`format_scalar` (atom keys until JSON encoding), a `storage_type :map` type
+through the key-formatting branch, every key included.
+
+**Selection (`FieldSelector`)**:
+
+- `select_fields/5`'s default branch: `[]` → bare (no template); a list on a
+  `CustomTypeFields.declared?/1` type → `select_custom_type_fields/4`; anything
+  else (a non-list included) keeps the primitive error.
+- `select_custom_type_fields/4` resolves each name with
+  `CustomTypeFields.resolve_requested/3` under the **output** formatter, so only
+  client names select (no input-formatter fallback, as in 0.20); atoms are
+  internal names. An unknown name throws `{:unknown_field, f, "map", path}`
+  (`unknown_map_field`), or `{:unknown_field, f, "field_constrained_type", path}`
+  (`unknown_field`, as a typed struct's) when a declared field has an explicit
+  client name, as 0.20 classifies the type; duplicates are checked; a nested
+  selection under a (scalar) sub-field fails as a primitive's
+  (`invalid_field_selection`, thrown by `reject_scalar_selection!/3` without
+  dispatching through `select_fields/5`, since a named type used only in a
+  declared field's spec isn't in the type lookup), and an empty one
+  (`{ amount: [] }`) selects the sub-field, as 0.20's `select_primitive/3`. It
+  returns `{[], [], names}`: the template lists only the selected internal
+  names, never `{name, nested}` pairs.
+- The resource-level nesting guards use `supports_nesting?/3`
+  (`requires_nested_selection?/3` or `CustomTypeFields.declared_or_array?/1`),
+  so attributes, calculations and aggregates accept a sub-field list. A
+  declared-type calculation is loaded by its bare name; the template extracts
+  the sub-fields from the loaded value, as for aggregates.
+- A calculation with arguments returning a declared type (or an array of one)
+  (`process_calculation_with_args/7`): `{ args }` loads `{name, args}` and
+  returns the bare value; `{ args, fields: [...] }` selects the sub-fields
+  through `select_fields/5` (`select_custom_type_fields/4` returns no loads, so
+  the load stays `{name, args}`) and the template extracts them; `fields: []`
+  or a non-list throws `{:requires_field_selection, :calculation, name, path}`
+  (0.20's wording). Load restrictions apply as to any calculation.
+- Fields and members of typed structs, typed maps, tuples and unions go through
+  `select_nested_fields/6`, which rejects an empty list for a declared type
+  (`requires_field_selection`) instead of selecting it bare. The resource level
+  rejects `{ price: [] }` the same way.
+- A generic action returning a declared type (or an array of one) with a
+  non-empty template is extracted in `Pipeline.process_result/2` with
+  `ResultProcessor.extract_value(result, action.returns, [], template, …)`. No
+  `fields`, or `[]`, keeps the old bare path. `fields` stays optional for these
+  actions.
+
+**Extraction (`ResultProcessor.extract_custom_type_value/3`)**, reached from
+`extract_value`'s default branch when the template is non-empty and the type is
+declared:
+
+- the value is read as a map (structs included), a keyword list as a map, a
+  tuple by the declared fields' positions; anything else falls back to
+  `normalize_primitive/1`;
+- each selected field is keyed by its client name
+  (`CustomTypeFields.client_name/2`, output formatter); undeclared keys are
+  dropped;
+- untyped sub-fields (unconstrained `:map`, `:term`, arrays of them, and
+  named types whose definition is one of those) are kept as produced; the others go through `normalize_primitive/1`, so decimals,
+  dates and atoms reach the wire as strings, as 0.20 sends them;
+- the result is wrapped in `%AshTypescript.Rpc.SelectedFields{values: …}`
+  (`lib/ash_typescript/rpc/selected_fields.ex`);
+- in an array of a declared type selected by sub-field, items that were `nil`
+  stay `nil`, as 0.20 keeps them (`extract_array_value/4`); every other array,
+  bare ones of declared types included, still drops `nil` items (0.19.3).
+
+A declared type inside a tuple is reached through the tuple's typed-map
+extraction, which reads element positions from the type, not the template
+(nested entries, `{field, nested_template}`, carry no index), as 0.20 does.
+This also fixed nested typed maps inside tuples, which came back `nil`.
+
+**Why `SelectedFields` exists:** `ValueFormatter`'s branch for map-storage
+custom types formats every key of a bare value, and can't tell a bare value
+from a nested one by its type. A nested value must not be formatted again: its
+keys are already client names (an explicit `"accentColor"` would become
+`"AccentColor"` under `:pascal_case`), and untyped sub-field values must pass
+unchanged. So `ValueFormatter.format/7` has a clause for `%SelectedFields{}`,
+ahead of the `%Ash.Info.Manifest.Type{}` dispatch, that returns `values` as
+they are. A `Jason.Encoder` on the struct (encoding `values`) is a safety net;
+the sub-field selection tests assert that no struct is left in any position.
 
 ### Key Processing Steps
 
@@ -469,7 +555,7 @@ it now reports the first offending path (fail-fast, like every other
 field-processing error) rather than the full list.
 
 **Restricted schema shape (0.18)**: every restricted schema is emitted by
-`build_restricted_schema/4` as
+`build_restricted_schema/5` as
 
 ```ts
 type XSchema = Omit<Base, '__primitiveFields' | 'a' | 'b'> & {
@@ -477,6 +563,11 @@ type XSchema = Omit<Base, '__primitiveFields' | 'a' | 'b'> & {
   // relationship / embedded / union overrides, when any
 };
 ```
+
+When the resource schema has a `__customTypeFields` marker
+(`ResourceSchemas.custom_type_fields_marker?/1`), `'__customTypeFields'` is
+omitted too and rewritten as `Omit<Base["__customTypeFields"], 'a' | 'b'>`, so a
+denied custom-type field can't be selected by sub-field either.
 
 Rewriting `__primitiveFields` is what makes scalar loads (calculations,
 aggregates) restrictable: `LeafFieldSelection<T> = T["__primitiveFields"]`, a
@@ -702,7 +793,8 @@ ValueFormatter.format(
 | **Map/Struct with fields** | `kind in [:struct, :map]` and `Type.has_fields?/1` | Formats using `Type.get_fields/1` |
 | **Tuple / Keyword** | `kind in [:tuple, :keyword]` | Formats using field specs |
 | **Union** | `kind: :union` | Identifies member from `type_info.members`, formats recursively |
-| **Custom type with map storage** | `Ash.Type.storage_type(module) == :map` | Stringifies all keys |
+| **Custom type selected by sub-field** | value is `%AshTypescript.Rpc.SelectedFields{}` | Returns its `values` (keyed and converted by `ResultProcessor`) |
+| **Custom type with map storage** | `Ash.Type.storage_type(module) == :map` | Stringifies all keys (bare selection) |
 | **Arrays** | `kind: :array` | Formats each element with `item_type` |
 | **Relationships** | `%Ash.Info.Manifest.Relationship{}` | `cardinality: :many` maps the list; `:one` formats a single record |
 
@@ -780,6 +872,8 @@ input = %{
   - `field_selector.ex` - **Unified type-driven field selection** (mirrors `ValueFormatter` pattern)
   - `field_selector/validation.ex` - Field validation helpers
 - `lib/ash_typescript/rpc/result_processor.ex` - Template-based result extraction
+- `lib/ash_typescript/rpc/selected_fields.ex` - Wrapper for a custom type's extracted sub-fields (see "Custom Types With Declared Fields")
+- `lib/ash_typescript/type_system/custom_type_fields.ex` - Declared fields of map-like custom types
 - `lib/ash_typescript/rpc/value_formatter.ex` - **Unified type-aware value formatting**
 - `lib/ash_typescript/rpc/input_formatter.ex` - Input formatting (delegates to ValueFormatter)
 - `lib/ash_typescript/rpc/output_formatter.ex` - Output formatting (delegates to ValueFormatter)

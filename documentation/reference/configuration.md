@@ -57,6 +57,9 @@ config :ash_typescript,
   # Type mapping overrides
   type_mapping_overrides: [],
 
+  # Declared fields of map-like custom types you can't modify (sub-field selection)
+  custom_type_fields: [],
+
   # Validation-schema overrides for hand-rolled custom types
   zod_mapping_overrides: [],
   valibot_mapping_overrides: [],
@@ -169,6 +172,7 @@ AshTypescript generates multiple TypeScript files, each with a specific responsi
 | `phoenix_import_path` | `string` | `"phoenix"` | Import path for Phoenix library |
 | `import_into_generated` | `list` | `[]` | List of custom modules to import |
 | `type_mapping_overrides` | `list` | `[]` | Override TypeScript types for Ash types |
+| `custom_type_fields` | `list` | `[]` | Declared fields of map-like custom types you can't modify, so they can be selected by sub-field (see [Custom Type Fields](#custom-type-fields)) |
 | `zod_mapping_overrides` | `list` | `[]` | Override generated Zod schemas for custom Ash types |
 | `valibot_mapping_overrides` | `list` | `[]` | Override generated Valibot schemas for custom Ash types |
 | `zod_import_into_generated` | `list` | `[]` | Extra imports for the generated Zod schema file |
@@ -205,6 +209,47 @@ AshTypescript generates multiple TypeScript files, each with a specific responsi
 | `json_manifest_file` | `string \| nil` | `nil` | Path to generate a machine-readable JSON manifest for third-party integrations |
 | `json_manifest_filename_format` | `:relative \| :absolute \| :basename` | `:relative` | Format of the `filename` field in JSON manifest `files` entries |
 | `policies` | `keyword` | `[]` | `show_policy_breakdowns?: true` includes the Ash policy breakdown in forbidden-error messages (default: plain `"forbidden"`) |
+
+## Custom Type Fields
+
+`custom_type_fields` declares the fields of map-like custom types
+(`storage_type :map`, or composite) that you can't modify, typically ones from a
+dependency. A type with declared fields can be selected by sub-field
+(`{ coords: ["lat", "lng"] }`) as well as bare. The type still needs its bare
+TypeScript type, for example from `type_mapping_overrides`:
+
+```elixir
+config :ash_typescript,
+  type_mapping_overrides: [{GeoLib.Coordinates, "CustomTypes.Coordinates"}],
+  custom_type_fields: [
+    {GeoLib.Coordinates,
+     [
+       lat: [type: :float, allow_nil?: false],
+       lng: [type: :float, allow_nil?: false],
+       accuracy: [type: :decimal, client_name: "accuracyMeters"]
+     ]}
+  ]
+```
+
+Each entry is `{Module, fields}`, one per module. Each field is
+`name: [type: …]`, with `type` (required, an Ash type with scalar values),
+`constraints` (a keyword list), `allow_nil?` (a boolean, default `true`),
+`description` (a string) and `client_name` (a TypeScript identifier; without it
+the `output_field_formatter` names the field). An entry takes precedence over
+the type's `typescript_fields/0`. An entry for a map-like custom type also
+applies to NewTypes over it, and an entry may target such a NewType itself.
+
+The manifest module checks the entries when it compiles, whether the manifest
+reaches the type or not, and fails with "Invalid custom type field declarations
+found:" on a malformed entry or field, a second entry for one module, an entry
+for a module that isn't a map-like custom type or a NewType over one, a field type that isn't an Ash
+type or isn't scalar, and a client name that isn't a TypeScript identifier or
+that two fields share. Since the entries are read at compile time, recompile
+(`mix compile --force`) after changing them to have them checked.
+
+On 0.20, each entry becomes a `map` entry in the manifest module's
+`custom_types` section. See
+[Declaring Fields](../advanced/custom-types.md#declaring-fields-sub-field-selection).
 
 ## Lifecycle Hook Configuration
 

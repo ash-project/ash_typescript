@@ -204,6 +204,112 @@ const todo = await getTodo({
 
 Selecting a composite member as a plain string (`{ metadataReport: ["total", "rows"] }`) is a TypeScript compile error — members holding resources need explicit field selection, exactly like embedded resources elsewhere.
 
+## Map-Like Custom Types (Money and Others)
+
+Since 0.19.4, a map-like custom type with declared fields (see
+[Declaring Fields](../advanced/custom-types.md#declaring-fields-sub-field-selection))
+can be selected bare or by sub-field. `AshMoney.Types.Money` declares its
+fields out of the box (`currency` and `amount`).
+
+```typescript
+// Bare, as before: the whole value, typed with the type's bare TypeScript type
+const bare = await listProducts({ fields: ["id", "price", "palette"] });
+// price: Money | null, palette: CustomTypes.Palette | null
+
+// By sub-field: only the selected declared fields
+const nested = await listProducts({
+  fields: ["id", { price: ["currency", "amount"], palette: ["primary"] }],
+});
+// price: { currency: string; amount: Decimal } | null
+// palette: { primary: string } | null
+```
+
+The result type follows the selection: each selected sub-field is typed from its
+declared type and nullability. `Decimal` is an alias of `string`. Selecting a
+sub-field that isn't declared is a TypeScript error.
+
+**What comes back:**
+
+- A bare selection returns exactly what 0.19.3 returns: every key of the value
+  (Money's `format_options` included).
+- A sub-field selection returns only the selected declared fields, keyed by
+  their client names, with values formatted as 0.20 formats them: decimals as
+  strings (Money's `amount` is `"10.50"`), dates and times as ISO 8601 strings,
+  atoms as strings. Selecting one sub-field returns only that one.
+
+```jsonc
+// fields: ["price"]
+{ "price": { "currency": "USD", "amount": "10.50", "format_options": [] } }
+
+// fields: [{ price: ["currency", "amount"] }]
+{ "price": { "currency": "USD", "amount": "10.50" } }
+```
+
+The sub-field names are the client names the generated TypeScript shows, which
+can differ from the keys of a bare value: a field declared with
+`client_name: "accentColor"` is `accent` in a bare `storage_type :map` value
+and `accentColor` in a sub-field selection.
+
+**Where it works:** the same syntax selects such a type wherever it appears: an
+attribute, a calculation, an aggregate, an array of the type (each element gets
+the selected sub-fields), a field of a typed map or struct, a union member, an
+embedded resource, through relationships, and in typed queries and actions with
+`allowed_loads` / `denied_loads`. A NewType over such a type is selected like
+the type itself. One selection object can mix these keys with relationships and
+other complex fields:
+
+```typescript
+const products = await listProducts({
+  fields: ["id", { price: ["amount"], vendor: ["name"] }],
+});
+```
+
+**Errors:**
+
+- An unknown sub-field (`{ price: ["nope"] }`) is an `unknown_map_field` error,
+  or an `unknown_field` error when one of the type's declared fields has an
+  explicit client name (as in 0.20).
+- An empty sub-field list (`{ price: [] }`) is a `requires_field_selection`
+  error.
+
+### Calculations With Arguments
+
+A calculation with arguments that returns such a type (or an array of it)
+takes an optional `fields` list of sub-fields next to its `args`. Without
+`fields` it returns the bare value as before:
+
+```typescript
+const products = await listProducts({
+  fields: [
+    "id",
+    { priceIn: { args: { currency: "EUR" } } },                       // Money | null
+    { discountedPrice: { args: { percent: 10 }, fields: ["amount"] } }, // { amount: Decimal } | null
+  ],
+});
+```
+
+An empty `fields` list is a `requires_field_selection` error, and unknown
+sub-fields give the same errors as elsewhere.
+
+### Generic Actions
+
+A generic action that returns such a type (or an array of it) takes an optional
+`fields` list of sub-fields. Without `fields`, or with `[]`, it returns the bare
+value as before:
+
+```typescript
+const bare = await quotePrice({});                       // data: Money
+const amount = await quotePrice({ fields: ["amount"] }); // data: { amount: Decimal }
+```
+
+### Moving to 0.20
+
+0.20 accepts only the sub-field selection: a bare selection of such a type is a
+TypeScript error and a `requires_field_selection` error there, and a generic
+action or a calculation with arguments returning one needs `fields`. Switch your clients to the sub-field
+selection while the server runs 0.19.4, then upgrade the server. See
+[Moving to 0.20](../advanced/custom-types.md#moving-to-0-20).
+
 ## Union Types
 
 For union type fields, select fields from specific union members:
