@@ -11,6 +11,19 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.19.4](https://github.com/ash-project/ash_typescript/compare/v0.19.3...v0.19.4) (2026-12-11)
+
+
+
+
+### Features:
+
+* rpc: map-like custom types with declared fields can be selected by sub-field (`{ price: ["currency", "amount"] }`) as well as bare, in every position 0.20 accepts it, calculations with arguments included (`{ args, fields }`). Fields come from the sources 0.20 uses: `typescript_fields/0` on the type, built-in `AshMoney.Types.Money`, and `composite_types/1`, with the new `custom_type_fields` config (for types you don't own) standing in for 0.20's `custom_types` `map` entries. A NewType over such a type inherits its fields, as in 0.20. The nested response equals 0.20.0's; the bare response is unchanged. by [@Torkan](https://github.com/Torkan)
+
+  0.19.4 is the step to take before 0.20: declare the fields, switch your clients to sub-field selection on 0.19.4, then upgrade to 0.20.0 without a client break. See [Declaring Fields](https://hexdocs.pm/ash_typescript/0.19.4/custom-types.html#declaring-fields-sub-field-selection), [Moving to 0.20](https://hexdocs.pm/ash_typescript/0.19.4/custom-types.html#moving-to-0-20), [Map-Like Custom Types](https://hexdocs.pm/ash_typescript/0.19.4/field-selection.html#map-like-custom-types-money-and-others) and [`custom_type_fields`](https://hexdocs.pm/ash_typescript/0.19.4/configuration.html#custom-type-fields).
+
+  Without declaring anything, a 0.19.3 app can see: resource, typed map and union schemas gain a `__customTypeFields` key for fields of Money and of composite types with scalar fields (or of NewTypes over them); generic actions returning Money or a composite type with scalar fields take an optional `fields`, and their `Infer…Result` an optional type parameter; calculations with arguments returning one take an optional `fields` next to `args`, and their schema entries gain a `__subFields` key (an entry that was the bare type, which no selection could reach, for a type with `typescript_type_name/0`, becomes a calculation entry); a compile warning for composite types with non-scalar fields, which stay bare-only; and `typescript_fields/0` is now read and validated, so a malformed one fails compilation. The JSON manifest doesn't list `fields` for those generic actions, so a wrapper that reads it keeps calling them without.
+
 ## [v0.19.3](https://github.com/ash-project/ash_typescript/compare/v0.19.2...v0.19.3) (2026-10-24)
 
 
