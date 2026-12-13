@@ -187,10 +187,21 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   #{formatted_query_opt_field(:args)}: Args;
                   #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[];
                 }
-              : { #{formatted_query_opt_field(:args)}: Args }
+              : NonNullable<ReturnType> extends Array<infer Item>
+                ? NonNullable<Item> extends TypedSchema
+                  ? {
+                      #{formatted_query_opt_field(:args)}: Args;
+                      #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<Item>, F, S>[];
+                    }
+                  : { #{formatted_query_opt_field(:args)}: Args }
+                : { #{formatted_query_opt_field(:args)}: Args }
             : NonNullable<ReturnType> extends TypedSchema
               ? { #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[] }
-              : never
+              : NonNullable<ReturnType> extends Array<infer Item>
+                ? NonNullable<Item> extends TypedSchema
+                  ? { #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<Item>, F, S>[] }
+                  : never
+                : never
           : T[K] extends { __type: "TypedMap" }
             ? NonNullable<T[K]> extends TypedSchema
               ? UnifiedFieldSelection<NonNullable<T[K]>, F, S>[]
@@ -294,7 +305,13 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   ? null extends ReturnType
                     ? InferResult<NonNullable<ReturnType>, Field[K]["#{formatted_query_opt_field(:fields)}"]> | null
                     : InferResult<NonNullable<ReturnType>, Field[K]["#{formatted_query_opt_field(:fields)}"]>
-                  : ReturnType
+                  : NonNullable<ReturnType> extends Array<infer Item>
+                    ? NonNullable<Item> extends TypedSchema
+                      ? null extends ReturnType
+                        ? Array<null extends Item ? InferResult<NonNullable<Item>, Field[K]["#{formatted_query_opt_field(:fields)}"]> | null : InferResult<NonNullable<Item>, Field[K]["#{formatted_query_opt_field(:fields)}"]>> | null
+                        : Array<null extends Item ? InferResult<NonNullable<Item>, Field[K]["#{formatted_query_opt_field(:fields)}"]> | null : InferResult<NonNullable<Item>, Field[K]["#{formatted_query_opt_field(:fields)}"]>>
+                      : ReturnType
+                    : ReturnType
                 : NonNullable<T[K]> extends { __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
                   ? NonNullable<T[K]> extends { __array: true }
                     ? Field[K] extends any[]
