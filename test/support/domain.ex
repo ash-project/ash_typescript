@@ -194,6 +194,19 @@ defmodule AshTypescript.Test.Domain do
         ]
       end
 
+      # Calculations with arguments that return arrays of typed maps and of
+      # embedded resources, selected with `args` and `fields`
+      typed_query :list_todos_array_calculations, :read do
+        ts_fields_const_name "listTodosArrayCalculations"
+        ts_result_type_name "ListTodosArrayCalculationsResult"
+
+        fields [
+          :id,
+          %{scored_tags: %{args: %{multiplier: 2}, fields: [:tag, :score]}},
+          %{metadata_entries: %{args: %{category: "work"}, fields: [:id, :category]}}
+        ]
+      end
+
       # A relationship query envelope in keyword form: a filter through a
       # relationship, a sort and a bare limit/offset slice. Names are atoms:
       # client names (strings) hold only under one output formatter, and the

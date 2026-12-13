@@ -12,6 +12,7 @@ import "./shouldPass/customTypes";
 import "./shouldPass/typeAliases";
 import "./shouldPass/schemaAliases";
 import "./shouldPass/calculations";
+import "./shouldPass/arrayCalculations";
 import "./shouldPass/relationships";
 import "./shouldPass/operations";
 import "./shouldPass/embeddedResources";

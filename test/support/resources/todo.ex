@@ -460,6 +460,31 @@ defmodule AshTypescript.Test.Todo do
                   ]
     end
 
+    # Calculations with arguments that return arrays of typed maps and of
+    # embedded resources. A selection names their fields under `fields`, next
+    # to `args`, and the result is an array of the selected fields.
+    calculate :scored_tags, {:array, :map}, AshTypescript.Test.ScoredTagsCalculation do
+      public? true
+      allow_nil? false
+
+      argument :multiplier, :integer, allow_nil?: false
+
+      constraints items: [
+                    fields: [
+                      tag: [type: :string, allow_nil?: false],
+                      score: [type: :integer, allow_nil?: false]
+                    ]
+                  ]
+    end
+
+    calculate :metadata_entries,
+              {:array, AshTypescript.Test.TodoMetadata},
+              AshTypescript.Test.MetadataEntriesCalculation do
+      public? true
+
+      argument :category, :string, allow_nil?: false
+    end
+
     # Calculation with field?: false should be excluded from generated TypeScript types
     calculate :internal_score, :integer, expr(1) do
       public? true
