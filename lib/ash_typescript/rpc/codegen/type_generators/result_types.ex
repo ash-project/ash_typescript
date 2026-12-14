@@ -102,7 +102,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
             export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields,
+              Fields extends Readonly<#{rpc_action_name_pascal}Fields>,
               MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
             > = (InferResult<#{schema_ref}, Fields> & Pick<#{rpc_action_name_pascal}Metadata, MetadataFields[number]>)#{null_suffix};
             """
@@ -110,7 +110,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             """
             export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields,
+              Fields extends Readonly<#{rpc_action_name_pascal}Fields>,
             > = InferResult<#{schema_ref}, Fields>#{null_suffix};
             """
           end
@@ -177,7 +177,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
               export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
               #{metadata_type}
               export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields,
+                Fields extends Readonly<#{rpc_action_name_pascal}Fields>,
                 MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
               > = Array<InferResult<#{schema_ref}, Fields> & Pick<#{rpc_action_name_pascal}Metadata, MetadataFields[number]>>;
               """
@@ -185,7 +185,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
               """
               export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
               export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields,
+                Fields extends Readonly<#{rpc_action_name_pascal}Fields>,
               > = Array<InferResult<#{schema_ref}, Fields>>;
               """
             end
@@ -213,7 +213,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
             export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+              Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
               MetadataFields extends ReadonlyArray<keyof #{rpc_action_name_pascal}Metadata> = []
             > = InferResult<#{schema_ref}, Fields>;
             """
@@ -222,7 +222,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(schema_ref, rpc_action)}[];
             #{metadata_type}
             export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+              Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
             > = InferResult<#{schema_ref}, Fields>;
             """
           end
@@ -264,7 +264,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
               export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref("#{target_resource_name}ResourceSchema", rpc_action)}[];
 
               export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
+                Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
               > = Array<InferResult<#{target_resource_name}ResourceSchema, Fields>>;
               """
             else
@@ -272,7 +272,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
               export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref("#{target_resource_name}ResourceSchema", rpc_action)}[];
 
               export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
+                Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
               > = InferResult<#{target_resource_name}ResourceSchema, Fields>;
               """
             end
@@ -285,7 +285,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
               export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
               export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
+                Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
               > = Array<InferResult<#{typed_map_schema}, Fields>>;
               """
             else
@@ -293,7 +293,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
               export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
               export type Infer#{rpc_action_name_pascal}Result<
-                Fields extends #{rpc_action_name_pascal}Fields | undefined,
+                Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
               > = InferResult<#{typed_map_schema}, Fields>;
               """
             end
@@ -313,7 +313,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
             export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+              Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
             > = InferResult<#{typed_map_schema}, Fields>;
             """
 
@@ -332,7 +332,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
             export type #{rpc_action_name_pascal}Fields = #{unified_field_selection_ref(typed_map_schema, rpc_action)}[];
 
             export type Infer#{rpc_action_name_pascal}Result<
-              Fields extends #{rpc_action_name_pascal}Fields | undefined,
+              Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined,
             > = Array<InferResult<#{typed_map_schema}, Fields>>;
             """
 
@@ -379,7 +379,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.ResultTypes do
     export type #{rpc_action_name_pascal}Fields = Array<#{sub_field_names}>;
 
     export type Infer#{rpc_action_name_pascal}Result<
-      Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined,
+      Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined = undefined,
     > = InferCustomTypeResult<#{return_type}, #{sub_fields}, Fields>;
     """
   end

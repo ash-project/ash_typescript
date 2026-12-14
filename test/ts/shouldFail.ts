@@ -26,6 +26,7 @@ import "./shouldFail/invalidSort";
 import "./shouldFail/nestedQueryOpts";
 import "./shouldFail/typedControllerResults";
 import "./shouldFail/customTypeSubfields";
+import "./shouldFail/readonlySelections";
 
 // Import Zod schema validation failure tests
 import "./zod/shouldFail/invalidZodUsage";

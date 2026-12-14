@@ -331,7 +331,7 @@ defmodule AshTypescript.Codegen.CustomTypeSubfieldsCodegenTest do
     end
 
     test "the selection and the result take the sub-fields", %{generated: generated} do
-      assert generated =~ "? { args: Args; fields?: Array<keyof SubFields & string> }"
+      assert generated =~ "? { args: Args; fields?: ReadonlyArray<keyof SubFields & string> }"
 
       assert generated =~ "InferCustomTypeResult<ReturnType, SubFields, CalcFields>"
     end
@@ -344,13 +344,13 @@ defmodule AshTypescript.Codegen.CustomTypeSubfieldsCodegenTest do
       assert generated =~
                """
                export type InferQuotePaletteResult<
-                 Fields extends QuotePaletteFields | undefined = undefined,
+                 Fields extends Readonly<QuotePaletteFields> | undefined = undefined,
                > = InferCustomTypeResult<CustomTypes.Palette, #{@palette}, Fields>;
                """
 
       assert generated =~
                """
-               export async function quotePalette<Fields extends QuotePaletteFields | undefined = undefined>(
+               export async function quotePalette<Fields extends Readonly<QuotePaletteFields> | undefined = undefined>(
                  config: {
                  tenant?: string;
                  hookCtx?: ActionHookContext;

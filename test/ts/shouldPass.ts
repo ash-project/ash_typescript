@@ -51,6 +51,7 @@ import "./shouldPass/sortFields";
 import "./shouldPass/nestedQueryOpts";
 import "./shouldPass/hoistedSatisfiesFields";
 import "./shouldPass/customTypeSubfields";
+import "./shouldPass/readonlySelections";
 import "./rpcHooks";
 
 // Import Zod schema validation tests

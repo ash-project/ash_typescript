@@ -128,7 +128,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
               updated_fields = config_fields ++ ["  #{formatted_fields_field()}: Fields;"]
 
               {updated_fields, true,
-               "Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined"}
+               "Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined = undefined"}
 
             {:ok, type, _fields}
             when type in [
@@ -144,7 +144,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
                   ]
 
               {updated_fields, true,
-               "Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined"}
+               "Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined = undefined"}
 
             {:ok, type, _} when type in [:unconstrained_map, :array_of_unconstrained_map] ->
               # Unconstrained maps don't support field selection
@@ -157,13 +157,13 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
         :read ->
           updated_fields = config_fields ++ ["  #{formatted_fields_field()}: Fields;"]
 
-          {updated_fields, true, "Fields extends #{rpc_action_name_pascal}Fields"}
+          {updated_fields, true, "Fields extends Readonly<#{rpc_action_name_pascal}Fields>"}
 
         type when type in [:create, :update] ->
           updated_fields = config_fields ++ ["  #{formatted_fields_field()}?: Fields;"]
 
           {updated_fields, true,
-           "Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined"}
+           "Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined = undefined"}
       end
     else
       {config_fields, false, nil}
@@ -177,7 +177,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
       updated_fields = config_fields ++ ["  #{formatted_fields_field()}?: Fields;"]
 
       {updated_fields, true,
-       "Fields extends #{rpc_action_name_pascal}Fields | undefined = undefined"}
+       "Fields extends Readonly<#{rpc_action_name_pascal}Fields> | undefined = undefined"}
     else
       {config_fields, false, nil}
     end
