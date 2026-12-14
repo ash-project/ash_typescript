@@ -54,7 +54,7 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.TypeBuilders do
 
       config_fields_concrete =
         Enum.map(config_fields, fn field_def ->
-          String.replace(field_def, ": Fields;", ": #{shape.fields_type};")
+          String.replace(field_def, ": Fields;", ": Readonly<#{shape.fields_type}>;")
           |> String.replace(
             ": MetadataFields;",
             ": ReadonlyArray<keyof #{shape.metadata_type}>;"

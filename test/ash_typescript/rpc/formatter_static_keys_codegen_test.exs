@@ -29,7 +29,7 @@ defmodule AshTypescript.Rpc.FormatterStaticKeysCodegenTest do
       assert content =~ ~s(Promise<ListTodosResult<Fields, Config["Page"]>>)
 
       assert content =~
-               ~s(export async function ListTodosChannel<Fields extends ListTodosFields, Page extends ListTodosConfig["Page"] = undefined>)
+               ~s(export async function ListTodosChannel<Fields extends Readonly<ListTodosFields>, Page extends ListTodosConfig["Page"] = undefined>)
 
       refute content =~ ~s(["page"])
     end

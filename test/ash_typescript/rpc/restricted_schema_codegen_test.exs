@@ -901,7 +901,7 @@ defmodule AshTypescript.Rpc.RestrictedSchemaCodegenTest do
   describe "schema integration with InferResult" do
     test "restricted schema works with pagination types", %{generated: generated} do
       assert generated =~
-               ~r/InferListTodosDenyUserResult<[^>]*Fields[^>]*Page[^>]*> = ConditionalPaginatedResultMixed<Page, Array<InferResult<ListTodosDenyUserSchema, Fields>>/
+               ~r/InferListTodosDenyUserResult<\s*Fields extends Readonly<ListTodosDenyUserFields> \| undefined,\s*Page[^>]*> = ConditionalPaginatedResultMixed<Page, Array<InferResult<ListTodosDenyUserSchema, Fields>>/
     end
   end
 end

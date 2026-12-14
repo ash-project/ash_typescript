@@ -45,7 +45,7 @@ defmodule AshTypescript.Codegen.PaginationMetadataTypesTest do
   defp conditional_header(rpc, alias_name) do
     """
     export type Infer#{rpc}Result<
-      Fields extends #{rpc}Fields | undefined,
+      Fields extends Readonly<#{rpc}Fields> | undefined,
       MetadataFields extends ReadonlyArray<keyof #{rpc}Metadata> = [],
       Page extends #{rpc}Config["page"] = undefined
     > = #{alias_name}<Page, Array<InferResult<TaskResourceSchema, Fields> & Pick<#{rpc}Metadata, MetadataFields[number]>>, {
@@ -55,7 +55,7 @@ defmodule AshTypescript.Codegen.PaginationMetadataTypesTest do
   defp required_header(rpc) do
     """
     export type Infer#{rpc}Result<
-      Fields extends #{rpc}Fields,
+      Fields extends Readonly<#{rpc}Fields>,
       MetadataFields extends ReadonlyArray<keyof #{rpc}Metadata> = []
     > = {
     """
@@ -88,10 +88,10 @@ defmodule AshTypescript.Codegen.PaginationMetadataTypesTest do
 
     test "the function takes metadata fields and the page from its config", %{content: content} do
       assert content =~
-               ~s|export type ReadTasksMetadataOffsetResult<Fields extends ReadTasksMetadataOffsetFields, MetadataFields extends ReadonlyArray<keyof ReadTasksMetadataOffsetMetadata> = [], Page extends ReadTasksMetadataOffsetConfig["page"] = undefined> = \| { success: true; data: InferReadTasksMetadataOffsetResult<Fields, MetadataFields, Page>; }|
+               ~s|export type ReadTasksMetadataOffsetResult<Fields extends Readonly<ReadTasksMetadataOffsetFields>, MetadataFields extends ReadonlyArray<keyof ReadTasksMetadataOffsetMetadata> = [], Page extends ReadTasksMetadataOffsetConfig["page"] = undefined> = \| { success: true; data: InferReadTasksMetadataOffsetResult<Fields, MetadataFields, Page>; }|
 
       assert content =~
-               ~s|export async function readTasksMetadataOffset<Fields extends ReadTasksMetadataOffsetFields, Config extends ReadTasksMetadataOffsetConfig = ReadTasksMetadataOffsetConfig>(\n  config: Config & { fields: Fields }\n): Promise<ReadTasksMetadataOffsetResult<Fields, Config["metadataFields"] extends ReadonlyArray<any> ? Config["metadataFields"] : [], Config["page"]>> {|
+               ~s|export async function readTasksMetadataOffset<Fields extends Readonly<ReadTasksMetadataOffsetFields>, Config extends ReadTasksMetadataOffsetConfig = ReadTasksMetadataOffsetConfig>(\n  config: Config & { fields: Fields }\n): Promise<ReadTasksMetadataOffsetResult<Fields, Config["metadataFields"] extends ReadonlyArray<any> ? Config["metadataFields"] : [], Config["page"]>> {|
     end
   end
 
@@ -131,7 +131,7 @@ defmodule AshTypescript.Codegen.PaginationMetadataTypesTest do
   } do
     assert content =~ """
            export type InferGetTaskWithMetadataResult<
-             Fields extends GetTaskWithMetadataFields,
+             Fields extends Readonly<GetTaskWithMetadataFields>,
              MetadataFields extends ReadonlyArray<keyof GetTaskWithMetadataMetadata> = []
            > = (InferResult<TaskResourceSchema, Fields> & Pick<GetTaskWithMetadataMetadata, MetadataFields[number]>);
            """
@@ -140,7 +140,7 @@ defmodule AshTypescript.Codegen.PaginationMetadataTypesTest do
   test "optional offset-only pagination without metadata", %{content: content} do
     assert content =~ """
            export type InferListTodoCommentsOffsetResult<
-             Fields extends ListTodoCommentsOffsetFields | undefined,
+             Fields extends Readonly<ListTodoCommentsOffsetFields> | undefined,
              Page extends ListTodoCommentsOffsetConfig["page"] = undefined
            > = ConditionalPaginatedResult<Page, Array<InferResult<TodoCommentResourceSchema, Fields>>, {
              results: Array<InferResult<TodoCommentResourceSchema, Fields>>;

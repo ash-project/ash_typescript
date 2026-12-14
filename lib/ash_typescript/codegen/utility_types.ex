@@ -64,12 +64,14 @@ defmodule AshTypescript.Codegen.UtilityTypes do
     // undefined: hoisting a selection with `satisfies` widens the array to a
     // union whose object members grow synthetic `?: undefined` siblings, and
     // walking those as real selections would collapse the result to never.
+    // They also drop `readonly` (`-readonly`): selections may be readonly
+    // (`as const`), and the result keys would inherit it.
     // `FieldSelection[FieldIndex] extends infer Sel` re-binds the element to a
     // naked type parameter so widened (non-tuple) selections distribute over
     // their element union instead of falling through to never.
     export type InferUnionFieldValue<
       UnionSchema extends { __type: "Union"; __primitiveFields: any },
-      FieldSelection extends any[],
+      FieldSelection extends readonly any[],
     > = UnionToIntersection<
       {
         [FieldIndex in keyof FieldSelection]: FieldSelection[FieldIndex] extends infer Sel
@@ -79,9 +81,9 @@ defmodule AshTypescript.Codegen.UtilityTypes do
               : never
             : Sel extends Record<string, any>
               ? {
-                  [UnionKey in keyof Sel as Sel[UnionKey] extends undefined ? never : UnionKey]: UnionKey extends keyof UnionSchema
+                  -readonly [UnionKey in keyof Sel as Sel[UnionKey] extends undefined ? never : UnionKey]: UnionKey extends keyof UnionSchema
                     ? NonNullable<UnionSchema[UnionKey]> extends { __array: true; __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
-                      ? Sel[UnionKey] extends any[]
+                      ? Sel[UnionKey] extends readonly any[]
                         ? Array<
                             UnionToIntersection<
                               {
@@ -95,7 +97,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                           > | null
                         : never
                       : NonNullable<UnionSchema[UnionKey]> extends { __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
-                        ? Sel[UnionKey] extends any[]
+                        ? Sel[UnionKey] extends readonly any[]
                           ? UnionToIntersection<
                               {
                                 [FieldIdx in keyof Sel[UnionKey]]: Sel[UnionKey][FieldIdx] extends TypedMapFields
@@ -143,7 +145,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
       F extends boolean = true,
       S extends boolean = true,
     > = {
-      #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<Dest, F, S>[];
+      #{formatted_query_opt_field(:fields)}: readonly UnifiedFieldSelection<Dest, F, S>[];
     } & (F extends true
       ? Meta extends { __filterInput: infer FI }
         ? { #{formatted_query_opt_field(:filter)}?: FI }
@@ -173,9 +175,9 @@ defmodule AshTypescript.Codegen.UtilityTypes do
         ? NonNullable<Resource> extends TypedSchema
           ? T[K] extends { __array: true }
             ?
-                | UnifiedFieldSelection<NonNullable<Resource>, F, S>[]
+                | readonly UnifiedFieldSelection<NonNullable<Resource>, F, S>[]
                 | RelationshipQueryEnvelope<T[K], NonNullable<Resource>, F, S>
-            : UnifiedFieldSelection<NonNullable<Resource>, F, S>[]
+            : readonly UnifiedFieldSelection<NonNullable<Resource>, F, S>[]
           : never
         : T[K] extends {
               __type: "ComplexCalculation";
@@ -185,34 +187,34 @@ defmodule AshTypescript.Codegen.UtilityTypes do
             ? NonNullable<ReturnType> extends TypedSchema
               ? {
                   #{formatted_query_opt_field(:args)}: Args;
-                  #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[];
+                  #{formatted_query_opt_field(:fields)}: readonly UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[];
                 }
               : { #{formatted_query_opt_field(:args)}: Args }
             : NonNullable<ReturnType> extends TypedSchema
-              ? { #{formatted_query_opt_field(:fields)}: UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[] }
+              ? { #{formatted_query_opt_field(:fields)}: readonly UnifiedFieldSelection<NonNullable<ReturnType>, F, S>[] }
               : never
           : T[K] extends { __type: "TypedMap" }
             ? NonNullable<T[K]> extends TypedSchema
-              ? UnifiedFieldSelection<NonNullable<T[K]>, F, S>[]
+              ? readonly UnifiedFieldSelection<NonNullable<T[K]>, F, S>[]
               : never
             : T[K] extends { __type: "Union"; __primitiveFields: infer PrimitiveFields }
               ? T[K] extends { __array: true }
-                ? (PrimitiveFields | {
+                ? readonly (PrimitiveFields | {
                     [UnionKey in keyof Omit<T[K], "__type" | "__primitiveFields" | "__array">]?: NonNullable<T[K][UnionKey]> extends { __type: "TypedMap"; __primitiveFields: any }
-                      ? NonNullable<T[K][UnionKey]>["__primitiveFields"][]
+                      ? readonly NonNullable<T[K][UnionKey]>["__primitiveFields"][]
                       : NonNullable<T[K][UnionKey]> extends TypedSchema
-                        ? UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
+                        ? readonly UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
                         : never;
                   })[]
-                : (PrimitiveFields | {
+                : readonly (PrimitiveFields | {
                     [UnionKey in keyof Omit<T[K], "__type" | "__primitiveFields">]?: NonNullable<T[K][UnionKey]> extends { __type: "TypedMap"; __primitiveFields: any }
-                      ? NonNullable<T[K][UnionKey]>["__primitiveFields"][]
+                      ? readonly NonNullable<T[K][UnionKey]>["__primitiveFields"][]
                       : NonNullable<T[K][UnionKey]> extends TypedSchema
-                        ? UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
+                        ? readonly UnifiedFieldSelection<NonNullable<T[K][UnionKey]>, F, S>[]
                         : never;
                   })[]
                 : NonNullable<T[K]> extends TypedSchema
-                  ? UnifiedFieldSelection<NonNullable<T[K]>, F, S>[]
+                  ? readonly UnifiedFieldSelection<NonNullable<T[K]>, F, S>[]
                   : never;
     };
 
@@ -235,7 +237,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
       __resource: infer Resource;
     }
       ? NonNullable<Resource> extends TypedSchema
-        ? Selection extends UnifiedFieldSelection<NonNullable<Resource>>[] | undefined
+        ? Selection extends readonly UnifiedFieldSelection<NonNullable<Resource>>[] | undefined
           ? M extends { __array: true }
             ? null extends Resource
               ? Array<InferResult<NonNullable<Resource>, Selection>> | null
@@ -246,7 +248,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
           : never
         : never
       : NonNullable<M> extends TypedSchema
-        ? Selection extends UnifiedFieldSelection<NonNullable<M>>[] | undefined
+        ? Selection extends readonly UnifiedFieldSelection<NonNullable<M>>[] | undefined
           ? null extends M
             ? InferResult<NonNullable<M>, Selection> | null
             : InferResult<NonNullable<M>, Selection>
@@ -262,14 +264,14 @@ defmodule AshTypescript.Codegen.UtilityTypes do
         : never
       : Field extends Record<string, any>
         ? {
-            [K in keyof Field as Field[K] extends undefined ? never : K]: K extends keyof T
+            -readonly [K in keyof Field as Field[K] extends undefined ? never : K]: K extends keyof T
               ? T[K] extends {
                   __type: "Relationship";
                   __resource: infer Resource;
                 }
                 ? NonNullable<Resource> extends TypedSchema
                   ? Field[K] extends { #{formatted_query_opt_field(:fields)}: infer NestedFields }
-                    ? NestedFields extends UnifiedFieldSelection<NonNullable<Resource>>[]
+                    ? NestedFields extends readonly UnifiedFieldSelection<NonNullable<Resource>>[]
                       ? Field[K] extends { #{formatted_query_opt_field(:page)}: infer Page }
                         ? T[K] extends { __pagination: infer P extends string }
                           ? NestedPageResult<NonNullable<Resource>, NestedFields, P, Page>
@@ -297,7 +299,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                   : ReturnType
                 : NonNullable<T[K]> extends { __type: "TypedMap"; __primitiveFields: infer TypedMapFields }
                   ? NonNullable<T[K]> extends { __array: true }
-                    ? Field[K] extends any[]
+                    ? Field[K] extends readonly any[]
                       ? null extends T[K]
                         ? Array<
                             UnionToIntersection<
@@ -309,7 +311,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                       : never
                                     : E extends Record<string, any>
                                       ? {
-                                          [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
+                                          -readonly [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
                                               ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
                                             : never;
                                         }
@@ -330,7 +332,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                       : never
                                     : E extends Record<string, any>
                                       ? {
-                                          [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
+                                          -readonly [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
                                               ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
                                             : never;
                                         }
@@ -342,7 +344,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                             >
                           >
                       : never
-                    : Field[K] extends any[]
+                    : Field[K] extends readonly any[]
                       ? null extends T[K]
                         ? UnionToIntersection<
                             {
@@ -353,7 +355,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                     : never
                                   : E extends Record<string, any>
                                     ? {
-                                        [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
+                                        -readonly [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
                                             ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
                                           : never;
                                       }
@@ -372,7 +374,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                                     : never
                                   : E extends Record<string, any>
                                     ? {
-                                        [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
+                                        -readonly [NestedKey in keyof E as E[NestedKey] extends undefined ? never : NestedKey]: NestedKey extends keyof NonNullable<T[K]>
                                             ? InferTypedMapMemberValue<NonNullable<T[K]>[NestedKey], E[NestedKey]>
                                           : never;
                                       }
@@ -385,12 +387,12 @@ defmodule AshTypescript.Codegen.UtilityTypes do
                       : never
                   : T[K] extends { __type: "Union"; __primitiveFields: any }
                     ? T[K] extends { __array: true }
-                      ? Field[K] extends any[]
+                      ? Field[K] extends readonly any[]
                         ? null extends T[K]
                           ? Array<InferUnionFieldValue<T[K], Field[K]>> | null
                           : Array<InferUnionFieldValue<T[K], Field[K]>>
                         : never
-                      : Field[K] extends any[]
+                      : Field[K] extends readonly any[]
                         ? null extends T[K]
                           ? InferUnionFieldValue<T[K], Field[K]> | null
                           : InferUnionFieldValue<T[K], Field[K]>
@@ -406,12 +408,12 @@ defmodule AshTypescript.Codegen.UtilityTypes do
 
     export type InferResult<
       T extends TypedSchema,
-      SelectedFields extends UnifiedFieldSelection<T>[] | undefined,
+      SelectedFields extends readonly UnifiedFieldSelection<T>[] | undefined,
     > = SelectedFields extends undefined
       ? {}
-      : SelectedFields extends []
+      : SelectedFields extends readonly never[]
       ? {}
-      : SelectedFields extends UnifiedFieldSelection<T>[]
+      : SelectedFields extends readonly UnifiedFieldSelection<T>[]
       ? UnionToIntersection<
           {
             [K in keyof SelectedFields]: InferFieldValue<T, SelectedFields[K]>;
@@ -473,7 +475,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
     // Nested relationship pagination results — shaped identically to the
     // top-level page payloads, but generic over the destination schema.
     export type NestedOffsetPageResult<R extends TypedSchema, Fields> = {
-      #{formatted_results_field()}: Fields extends UnifiedFieldSelection<R>[] ? Array<InferResult<R, Fields>> : never;
+      #{formatted_results_field()}: Fields extends readonly UnifiedFieldSelection<R>[] ? Array<InferResult<R, Fields>> : never;
       #{formatted_has_more_field()}: boolean;
       #{formatted_limit_field()}: number;
       #{formatted_offset_field()}: number;
@@ -482,7 +484,7 @@ defmodule AshTypescript.Codegen.UtilityTypes do
     };
 
     export type NestedKeysetPageResult<R extends TypedSchema, Fields> = {
-      #{formatted_results_field()}: Fields extends UnifiedFieldSelection<R>[] ? Array<InferResult<R, Fields>> : never;
+      #{formatted_results_field()}: Fields extends readonly UnifiedFieldSelection<R>[] ? Array<InferResult<R, Fields>> : never;
       #{formatted_has_more_field()}: boolean;
       #{formatted_limit_field()}: number;
       #{formatted_after_field()}: string | null;

@@ -45,7 +45,7 @@ defmodule AshTypescript.FieldFormattingCodegenTest do
       assert String.contains?(typescript_output, "title: string")
       assert String.contains?(typescript_output, "completed: boolean | null")
 
-      assert String.contains?(typescript_output, "fields: UnifiedFieldSelection")
+      assert String.contains?(typescript_output, "fields: readonly UnifiedFieldSelection")
 
       refute String.contains?(typescript_output, "user_name: string")
       refute String.contains?(typescript_output, "user_email: string | null")

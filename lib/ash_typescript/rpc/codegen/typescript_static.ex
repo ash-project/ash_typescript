@@ -344,7 +344,7 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       // Request data
       #{formatted_input_field()}?: Record<string, any> | undefined;
       #{formatted_identity_field()}?: any;
-      #{formatted_fields_field()}?: Array<string | Record<string, any>> | undefined; // Field selection
+      #{formatted_fields_field()}?: ReadonlyArray<string | Record<string, any>> | undefined; // Field selection
       #{formatted_filter_field()}?: Record<string, any> | undefined; // Filter options (for reads)
       #{formatted_sort_field()}?: string | string[] | undefined; // Sort options
       #{formatted_page_field()}?:

@@ -57,7 +57,7 @@ defmodule AshTypescript.Codegen.PaginationTypesTest do
       assert content =~
                """
                export type InferListKeysetRequiredTodosResult<
-                 Fields extends ListKeysetRequiredTodosFields,
+                 Fields extends Readonly<ListKeysetRequiredTodosFields>,
                > = {
                #{@keyset_page}};
                """
@@ -82,7 +82,7 @@ defmodule AshTypescript.Codegen.PaginationTypesTest do
       assert content =~
                """
                export type InferListMixedRequiredTodosResult<
-                 Fields extends ListMixedRequiredTodosFields,
+                 Fields extends Readonly<ListMixedRequiredTodosFields>,
                > = {
                #{@offset_page}} | {
                #{@keyset_page}};

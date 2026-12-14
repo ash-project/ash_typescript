@@ -61,6 +61,7 @@ import "./shouldPass/typedChannelOperations";
 import "./shouldPass/sortFields";
 import "./shouldPass/nestedQueryOpts";
 import "./shouldPass/hoistedSatisfiesFields";
+import "./shouldPass/readonlySelections";
 import "./shouldPass/structuredFilters";
 import "./shouldPass/typedQueryEnvelopes";
 import "./rpcHooks";

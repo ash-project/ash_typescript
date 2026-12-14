@@ -29,7 +29,7 @@ defmodule AshTypescript.Rpc.GenericActionResultTypesTest do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
       assert typescript =~
-               ~r/export async function getSuggestion<Fields extends GetSuggestionFields>\(\n  config: \{\n(?:  .*\n)*?  fields: Fields;\n/
+               ~r/export async function getSuggestion<Fields extends Readonly<GetSuggestionFields>>\(\n  config: \{\n(?:  .*\n)*?  fields: Fields;\n/
     end
 
     test "stay optional for a create action" do
@@ -37,7 +37,7 @@ defmodule AshTypescript.Rpc.GenericActionResultTypesTest do
 
       assert typescript =~
                "export async function createArticleWithOptionalHeroImage<Fields extends " <>
-                 "CreateArticleWithOptionalHeroImageFields | undefined = undefined>("
+                 "Readonly<CreateArticleWithOptionalHeroImageFields> | undefined = undefined>("
     end
   end
 

@@ -41,6 +41,7 @@ import "./shouldFail/typeAliases";
 import "./shouldFail/schemaAliases";
 import "./shouldFail/structuredFilters";
 import "./shouldFail/errorPath";
+import "./shouldFail/readonlySelections";
 
 // Import Zod schema validation failure tests
 import "./zod/shouldFail/invalidZodUsage";

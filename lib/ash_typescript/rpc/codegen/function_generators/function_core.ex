@@ -131,11 +131,11 @@ defmodule AshTypescript.Rpc.Codegen.FunctionGenerators.FunctionCore do
 
       action.type in [:read, :action] ->
         {config_fields ++ ["  #{formatted_fields_field()}: Fields;"], true,
-         "Fields extends #{fields_type}"}
+         "Fields extends Readonly<#{fields_type}>"}
 
       true ->
         {config_fields ++ ["  #{formatted_fields_field()}?: Fields;"], true,
-         "Fields extends #{fields_type} | undefined = undefined"}
+         "Fields extends Readonly<#{fields_type}> | undefined = undefined"}
     end
   end
 

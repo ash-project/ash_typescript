@@ -25,8 +25,10 @@ export const sortDisabled = await listTodosNoSort({
   fields: [
     "id",
     {
+      // With a readonly array in the selection's union, TypeScript reports
+      // this sort value at the relationship key.
+      // @ts-expect-error - sort is not offered when enable_sort? is false
       comments: {
-        // @ts-expect-error - sort is not offered when enable_sort? is false
         sort: "-rating",
         fields: ["id"],
       },
@@ -55,8 +57,9 @@ export const sortUnsortable = await getTodo({
   fields: [
     "id",
     {
+      // Reported at the key, as in Test 2.
+      // @ts-expect-error - relationship is not sortable
       unsortableComments: {
-        // @ts-expect-error - relationship is not sortable
         sort: "-rating",
         fields: ["id"],
       },
@@ -167,9 +170,9 @@ export const pageWithLimit = await getTodo({
   fields: [
     "id",
     {
-      // @ts-expect-error - page and bare limit are mutually exclusive
       comments: {
         page: { limit: 2 },
+        // @ts-expect-error - page and bare limit are mutually exclusive
         limit: 3,
         fields: ["id"],
       },
@@ -183,9 +186,9 @@ export const pageWithOffset = await getTodo({
   fields: [
     "id",
     {
-      // @ts-expect-error - page and bare offset are mutually exclusive
       comments: {
         page: { limit: 2 },
+        // @ts-expect-error - page and bare offset are mutually exclusive
         offset: 1,
         fields: ["id"],
       },

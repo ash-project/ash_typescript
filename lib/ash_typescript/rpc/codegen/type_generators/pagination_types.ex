@@ -79,7 +79,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     if has_metadata do
       """
       export type #{infer_result_type_name}<
-        Fields extends #{fields_type_name},
+        Fields extends Readonly<#{fields_type_name}>,
         MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
       > = {
         #{results_field}: Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>;
@@ -93,7 +93,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     else
       """
       export type #{infer_result_type_name}<
-        Fields extends #{fields_type_name},
+        Fields extends Readonly<#{fields_type_name}>,
       > = {
         #{results_field}: Array<InferResult<#{schema_ref}, Fields>>;
         #{has_more_field}: boolean;
@@ -124,7 +124,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     if has_metadata do
       """
       export type #{infer_result_type_name}<
-        Fields extends #{fields_type_name},
+        Fields extends Readonly<#{fields_type_name}>,
         MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
       > = {
         #{results_field}: Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>;
@@ -141,7 +141,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     else
       """
       export type #{infer_result_type_name}<
-        Fields extends #{fields_type_name},
+        Fields extends Readonly<#{fields_type_name}>,
       > = {
         #{results_field}: Array<InferResult<#{schema_ref}, Fields>>;
         #{has_more_field}: boolean;
@@ -176,7 +176,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     if has_metadata do
       """
       export type #{infer_result_type_name}<
-        Fields extends #{fields_type_name},
+        Fields extends Readonly<#{fields_type_name}>,
         MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = []
       > = {
         #{results_field}: Array<InferResult<#{schema_ref}, Fields> & Pick<#{metadata_type_name}, MetadataFields[number]>>;
@@ -200,7 +200,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
     else
       """
       export type #{infer_result_type_name}<
-        Fields extends #{fields_type_name},
+        Fields extends Readonly<#{fields_type_name}>,
       > = {
         #{results_field}: Array<InferResult<#{schema_ref}, Fields>>;
         #{has_more_field}: boolean;
@@ -278,7 +278,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
 
           """
           export type #{infer_result_type_name}<
-            Fields extends #{fields_type_name} | undefined,
+            Fields extends Readonly<#{fields_type_name}> | undefined,
             MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = [],
             Page extends #{config_type_name}["#{formatted_page_field()}"] = undefined
           > = ConditionalPaginatedResultMixed<Page, #{array_type}, #{offset_type}, #{keyset_type}>;
@@ -294,7 +294,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
 
           """
           export type #{infer_result_type_name}<
-            Fields extends #{fields_type_name} | undefined,
+            Fields extends Readonly<#{fields_type_name}> | undefined,
             MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = [],
             Page extends #{config_type_name}["#{formatted_page_field()}"] = undefined
           > = ConditionalPaginatedResult<Page, #{array_type}, #{offset_type}>;
@@ -310,7 +310,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
 
           """
           export type #{infer_result_type_name}<
-            Fields extends #{fields_type_name} | undefined,
+            Fields extends Readonly<#{fields_type_name}> | undefined,
             MetadataFields extends ReadonlyArray<keyof #{metadata_type_name}> = [],
             Page extends #{config_type_name}["#{formatted_page_field()}"] = undefined
           > = ConditionalPaginatedResult<Page, #{array_type}, #{keyset_type}>;
@@ -337,7 +337,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
 
           """
           export type #{infer_result_type_name}<
-            Fields extends #{fields_type_name} | undefined,
+            Fields extends Readonly<#{fields_type_name}> | undefined,
             Page extends #{config_type_name}["#{formatted_page_field()}"] = undefined
           > = ConditionalPaginatedResultMixed<Page, #{array_type}, #{offset_type}, #{keyset_type}>;
           """
@@ -352,7 +352,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
 
           """
           export type #{infer_result_type_name}<
-            Fields extends #{fields_type_name} | undefined,
+            Fields extends Readonly<#{fields_type_name}> | undefined,
             Page extends #{config_type_name}["#{formatted_page_field()}"] = undefined
           > = ConditionalPaginatedResult<Page, #{array_type}, #{offset_type}>;
           """
@@ -367,7 +367,7 @@ defmodule AshTypescript.Rpc.Codegen.TypeGenerators.PaginationTypes do
 
           """
           export type #{infer_result_type_name}<
-            Fields extends #{fields_type_name} | undefined,
+            Fields extends Readonly<#{fields_type_name}> | undefined,
             Page extends #{config_type_name}["#{formatted_page_field()}"] = undefined
           > = ConditionalPaginatedResult<Page, #{array_type}, #{keyset_type}>;
           """
