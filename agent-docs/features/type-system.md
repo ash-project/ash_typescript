@@ -361,13 +361,13 @@ shape).
 - `CustomTypeFieldMap<T>` / `CustomTypeFieldKeys<T>`: the marker and its keys
   (`never` without one);
 - `CustomTypeSubfield<T, K>`: the sub-field names of key `K`;
-- `CustomTypeFieldSelection<T>`: `{ [K]?: CustomTypeSubfield<T, K>[] }`, or
+- `CustomTypeFieldSelection<T>`: `{ [K]?: readonly CustomTypeSubfield<T, K>[] }`, or
   `never` without a marker;
 - `InferCustomTypeValue<FieldType, SubFields, Selection>`: an object of the
   selected sub-fields (an array of them for an array field), nullable as the
   field is;
 - `InferCustomTypeResult<ReturnType, SubFields, Fields>`: a generic action's
-  result, the bare `ReturnType` when `Fields` is `undefined` or `never[]`;
+  result, the bare `ReturnType` when `Fields` is `undefined` or an empty list;
 - `InferTypedMapEntry<Map, Key, Selection>`: one selected member of a typed
   map, declared type or not.
 
@@ -393,9 +393,27 @@ are complex fields: `ResourceSchemas` emits them as
 `{ __type: "ComplexCalculation"; __returnType: …; __args: …; __subFields: {…} }`
 (never the bare `typescript_type_name/0` shortcut `spec_type_name/1` gives
 other complex fields, which would leave such a calculation unselectable).
-`ComplexFieldSelection` offers `{ args: Args; fields?: Array<keyof SubFields &
-string> }` and `InferFieldValue` infers `InferCustomTypeResult<ReturnType,
-SubFields, F>` from the entry's `fields` (the bare type without it).
+`ComplexFieldSelection` offers `{ args: Args; fields?: ReadonlyArray<keyof
+SubFields & string> }` and `InferFieldValue` infers
+`InferCustomTypeResult<ReturnType, SubFields, F>` from the entry's `fields` (the
+bare type without it).
+
+**Readonly selections.** Every selection list type is a readonly array
+(`readonly UnifiedFieldSelection<T>[]`, `readonly CustomTypeSubfield<T, K>[]`,
+the envelope's `fields`, union lists), and every conditional that inspects a
+selection matches the readonly form (`extends readonly any[]`, `extends
+readonly UnifiedFieldSelection<T>[]`), so `as const` constants nest anywhere.
+Mapped types that walk a selection object strip its modifiers (`-readonly [K in
+keyof Field as …]`), or result keys would come out `readonly`. An empty
+selection, `readonly []` or the `never[]` that `fields: []` infers, matches
+`extends readonly never[]` and infers `{}`. The exported `<Action>Fields`
+aliases stay mutable (code may `push` onto them); action functions,
+`Infer<Action>Result`, the pagination results and `<Action>Config` take
+`Readonly<<Action>Fields>`, and `ActionConfig.fields` is a `ReadonlyArray`. With
+a readonly array in the union, some envelope errors are reported at the
+relationship key instead of the offending property:
+`shouldFail/nestedQueryOpts.ts`. 0.20.1 has the same types. Tests:
+`shouldPass/readonlySelections.ts`, `shouldFail/readonlySelections.ts`.
 
 Runtime selection and extraction: rpc-pipeline.md, "Custom Types With Declared
 Fields".
