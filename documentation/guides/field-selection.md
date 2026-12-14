@@ -348,7 +348,7 @@ async function fetchTodoDetail(id: string) {
 
 ### Reusable Field Definitions
 
-Use `satisfies` with the generated fields type — it keeps the array mutable (as the RPC functions require) while preserving narrow result inference:
+Use `satisfies` with the generated fields type to check a selection where it is declared while keeping narrow result inference:
 
 ```typescript
 import { listTodos, type ListTodosFields } from './ash_rpc';
@@ -372,6 +372,18 @@ const TodoFields = {
 
 // Usage
 const todos = await listTodos({ fields: TodoFields.withUser });
+```
+
+Selections also accept readonly arrays, so an `as const` constant works on its own: pass it as `fields`, spread it, or nest it inside another selection. It is checked where it is used rather than where it is declared:
+
+```typescript
+const USER_FIELDS = ["id", "name"] as const;
+const PRICE_FIELDS = ["id", { price: ["currency", "amount"] }] as const;
+
+const products = await listProducts({ fields: [...PRICE_FIELDS, "name"] });
+const todos = await listTodos({
+  fields: ["id", { user: USER_FIELDS }, { comments: ["id", { user: USER_FIELDS }] }],
+});
 ```
 
 ### Conditional Field Selection

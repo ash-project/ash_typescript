@@ -11,6 +11,12 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.20.1](https://github.com/ash-project/ash_typescript/compare/v0.20.0...v0.20.1) (unreleased)
+
+### Features:
+
+* codegen: field selections accept readonly arrays, so a selection kept in an `as const` constant can be passed as `fields`, spread, or nested inside another selection without `satisfies` (`const PRICE_FIELDS = ["id", { price: ["currency", "amount"] }] as const`). Every selection list takes them: relationships and their query envelopes, embedded resources, typed maps and declared custom types (Money's sub-fields included), union members, and calculation and generic action fields. Results infer as for the equivalent mutable selection, and only TypeScript types change. The same holds in 0.19.4, so a readonly selection that compiles there still compiles after the upgrade. The exported `…Fields` aliases stay mutable; action functions, `Infer…Result` types and `…Config` types take `Readonly<…Fields>`, and `ActionConfig.fields` (seen by request hooks) is a `ReadonlyArray`. An empty selection (`fields: []`) now infers records without fields (`{}`) instead of `unknown`; the server still rejects an empty top-level list with `empty_fields_array`. by [@Torkan](https://github.com/Torkan)
+
 ## [v0.20.0](https://github.com/ash-project/ash_typescript/compare/v0.19.3...v0.20.0) (2026-12-10)
 
 ### Breaking Changes:

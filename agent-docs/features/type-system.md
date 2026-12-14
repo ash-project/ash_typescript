@@ -24,6 +24,23 @@ Also generated there (not listed above): `InferUnionFieldValue`, `InferTypedMapM
 
 These types work together to provide compile-time type safety for field selections, ensuring only valid fields can be selected and the correct result types are inferred.
 
+**Readonly selections.** Every selection list type is a readonly array
+(`readonly UnifiedFieldSelection<T>[]`, the envelope's `fields`, union lists),
+and every conditional that inspects a selection matches the readonly form
+(`extends readonly any[]`, `extends readonly UnifiedFieldSelection<T>[]`), so
+`as const` constants nest anywhere. Mapped types that walk a selection object
+strip its modifiers (`-readonly [K in keyof Field as …]`), or result keys would
+come out `readonly`. An empty selection, `readonly []` or the `never[]` that
+`fields: []` infers, matches `extends readonly never[]` and infers `{}`. The
+exported `<Action>Fields` aliases stay mutable (code may `push` onto them);
+action functions, `Infer<Action>Result`, the pagination results and
+`<Action>Config` take `Readonly<<Action>Fields>`, and `ActionConfig.fields` is
+a `ReadonlyArray`. With a readonly array in the union, some envelope errors are
+reported at another position than with a mutable one (the relationship key, or
+the offending key): `shouldFail/nestedQueryOpts.ts`. 0.19.4 has the same
+types. Tests: `shouldPass/readonlySelections.ts`,
+`shouldFail/readonlySelections.ts`.
+
 ## Unified Schema Architecture
 
 **Single ResourceSchema per resource** with metadata-driven type inference:
