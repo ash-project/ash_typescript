@@ -11,7 +11,7 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
-## [v0.20.1](https://github.com/ash-project/ash_typescript/compare/v0.20.0...v0.20.1) (unreleased)
+## [v0.20.1](https://github.com/ash-project/ash_typescript/compare/v0.20.0...v0.20.1) (2026-12-15)
 
 ### Features:
 
