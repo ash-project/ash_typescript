@@ -227,7 +227,7 @@ export interface ActionConfig {
   // Request data
   input?: Record<string, any>;
   identity?: any;
-  fields?: Array<string | Record<string, any>>; // Field selection
+  fields?: ReadonlyArray<string | Record<string, any>>; // Field selection
   filter?: Record<string, any>; // Filter options (for reads)
   sort?: string | string[]; // Sort options
   page?:
