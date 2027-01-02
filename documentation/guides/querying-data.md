@@ -355,7 +355,7 @@ const johnsTodos = await listTodos({
 The server casts each operator's value to the field's type, as Ash casts
 filter values: `"2"` on an integer field is `2`, a date string a date, and an
 enum value its atom. A value the type can't cast is `invalid_filter_value` at
-the operator, with `details.expected` "A value of the field's type": a
+the operator: a
 non-numeric string for an integer field, a list or object for a string field, a
 value that isn't in the enum. A filter statement that is a boolean, string, number or
 `null` (the filter itself, a list entry, or an `and`/`or`/`not` operand) is

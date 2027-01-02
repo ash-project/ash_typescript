@@ -21,6 +21,10 @@ Generate type-safe TypeScript clients directly from your Elixir Ash resources, e
 
 ## Breaking Changes
 
+### 0.21.0
+
+0.21 moves the settings for how much detail RPC errors carry into RPC profiles, hides developer text from clients by default, and, over HTTP, answers an action that raises with an error status (usually 500). Regenerate the client when you upgrade. See [Upgrading to v0.21](documentation/upgrading/upgrading-to-0.21.md) for every change and the migration steps.
+
 ### 0.20.0
 
 0.20 moves the RPC runtime to the AshRpc package and changes several APIs and config keys. See [Upgrading to v0.20](documentation/upgrading/upgrading-to-0.20.md) for every change and the migration steps.
@@ -294,6 +298,7 @@ const newTodo = await createTodo({
 
 ### Upgrading
 
+- **[Upgrading to v0.21](documentation/upgrading/upgrading-to-0.21.md)** - Every change in 0.21 and how to migrate
 - **[Upgrading to v0.20](documentation/upgrading/upgrading-to-0.20.md)** - Every change in 0.20 and how to migrate
 
 ## Core Concepts

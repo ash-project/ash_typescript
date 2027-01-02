@@ -116,10 +116,7 @@ config :ash_typescript,
 
   # Machine-readable JSON manifest (for third-party integrations)
   json_manifest_file: nil,
-  json_manifest_filename_format: :relative,
-
-  # Error output
-  policies: [show_policy_breakdowns?: false]
+  json_manifest_filename_format: :relative
 ```
 
 Codegen also reads one Ash setting: `config :ash, default_page_type` (`:offset` by default). On an action that supports both offset and keyset pagination, a page with only `limit` is typed as that page type, as Ash returns it. Codegen reads it when it runs, so set it in `config/config.exs`, not only in `config/runtime.exs`. See [Querying Data](../guides/querying-data.md#keyset-cursor-based-pagination).
@@ -188,7 +185,7 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `typed_controller_hook_context_type` | `string` | `"Record<string, any>"` | TypeScript type for typed controller hook context |
 | `typed_controller_import_into_generated` | `list(map)` | `[]` | Custom imports for generated routes file |
 | `typed_controller_error_handler` | `mfa \| module \| nil` | `nil` | Custom error transformation handler |
-| `typed_controller_show_raised_errors` | `boolean` | `false` | Show exception messages and unexpected handler return values in 500 responses |
+| `typed_controller_show_raised_errors` | `boolean` | `false` | Send the messages of exceptions, including what a handler returned instead of a conn. For development only |
 | `always_regenerate` | `boolean` | `false` | With `--dev --check` (dev plug), write files directly instead of raising `PendingCodegen` |
 | `not_found_error?` | `boolean` | `true` | Global default: `true` returns error on not found, `false` returns null (compile-time) |
 | `add_ash_internals_to_jsdoc` | `boolean` | `false` | Show Ash resource/action details in JSDoc |
@@ -197,7 +194,6 @@ Without `output_file` (a project with only typed controllers or typed channels),
 | `add_ash_internals_to_manifest` | `boolean` | `false` | Show Ash details in manifest |
 | `json_manifest_file` | `string \| nil` | `nil` | Path to generate a machine-readable JSON manifest for third-party integrations (see [JSON Manifest](../features/developer-experience.md#json-manifest)) |
 | `json_manifest_filename_format` | `:relative \| :absolute \| :basename` | `:relative` | Format of the `filename` field in JSON manifest `files` entries |
-| `policies` | `keyword` | `[]` | `show_policy_breakdowns?: true` includes the Ash policy breakdown in forbidden-error messages (default: plain `"forbidden"`) |
 
 ## Lifecycle Hook Configuration
 
@@ -241,7 +237,41 @@ By default the module walks `Ash.Info.domains(otp_app)` to find every domain wit
 
 There is no input formatter: request keys must be the client names `output_field_formatter` produces (see [Automatic Field Formatting](../advanced/field-name-mapping.md#automatic-field-formatting)). `config :ash_typescript, input_field_formatter: ...` isn't read; compiling the manifest warns while it is set.
 
-The runtime RPC endpoint is served by `AshTypescript.RpcProfile`, the `AshRpc.Profile` that points the `AshRpc` runtime at this manifest. Use it with `AshRpc.Plug.run/2` / `AshRpc.Plug.validate/2` in your controller, `use AshRpc.Channel, profile: AshTypescript.RpcProfile` in a channel, or `AshRpc.run_action/4` / `AshRpc.validate_action/4` directly.
+An RPC endpoint runs with a profile. `AshTypescript.RpcProfile` is the default one, the `AshRpc.Profile` that points the `AshRpc` runtime at this manifest. Use it with `AshRpc.Plug.run/2` / `AshRpc.Plug.validate/2` in your controller, `use AshRpc.Channel, profile: AshTypescript.RpcProfile` in a channel, or `AshRpc.run_action/4` / `AshRpc.validate_action/4` directly.
+
+### Your own profile
+
+The settings of an RPC endpoint, such as how much detail its errors carry, are callbacks of its profile. To change one, define a profile with `use AshTypescript.RpcProfile`. It behaves like `AshTypescript.RpcProfile` in every callback you don't override, and an override can call `super`. The installer creates this one, which sends error details only in development (see [Showing Error Details in Development](../guides/error-handling.md#showing-error-details-in-development)):
+
+```elixir
+# lib/my_app/rpc_profile.ex
+defmodule MyApp.RpcProfile do
+  use AshTypescript.RpcProfile
+
+  # Only on in config/dev.exs
+  @debug_errors? Application.compile_env(:my_app, :rpc_debug_errors?, false)
+
+  @impl AshRpc.Profile
+  def show_error_details?, do: @debug_errors?
+
+  @impl AshRpc.Profile
+  def show_policy_breakdowns?, do: @debug_errors?
+
+  @impl AshRpc.Profile
+  def show_raised_errors?, do: @debug_errors?
+end
+
+# config/dev.exs
+config :my_app, rpc_debug_errors?: true
+```
+
+Name it on the manifest module, where `AshTypescript.run_typed_query/4` finds it, and pass it in place of `AshTypescript.RpcProfile` to `AshRpc.Plug`, `AshRpc.Channel` and `AshRpc.run_action/4`:
+
+```elixir
+use AshTypescript.Manifest, otp_app: :my_app, rpc_profile: MyApp.RpcProfile
+```
+
+An app can have several profiles, for example one for an admin endpoint that shows more. Each controller and channel names the one it runs with, and the manifest module names one for typed queries; `run_typed_query/4`'s `profile:` option overrides the manifest's. The callbacks are documented in `AshRpc.Profile`. `config :ash_typescript, policies: ...` isn't read; compiling the manifest warns while it is set.
 
 ### Typed controllers and typed channels
 
@@ -498,7 +528,7 @@ config :ash_typescript,
 | `typed_controller_hook_context_type` | `string` | `"Record<string, any>"` | TypeScript type for hook context |
 | `typed_controller_import_into_generated` | `list(map)` | `[]` | Custom imports (`%{import_name: "Name", file: "assets/js/path.ts"}`) |
 | `typed_controller_error_handler` | `mfa \| module \| nil` | `nil` | Custom error transformation handler |
-| `typed_controller_show_raised_errors` | `boolean` | `false` | Show exception messages and unexpected handler return values in 500 responses |
+| `typed_controller_show_raised_errors` | `boolean` | `false` | Send the messages of exceptions, including what a handler returned instead of a conn. For development only |
 
 See [Typed Controllers](../guides/typed-controllers.md) for complete documentation.
 

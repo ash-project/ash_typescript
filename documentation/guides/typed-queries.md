@@ -158,8 +158,10 @@ end
   the configured ones.
 - `conn`: a `Plug.Conn`, a `Phoenix.Socket` or an `AshRpc.Context`, the source
   of the actor, tenant and context.
-- `opts`: `manifest:` runs against the given manifest instead of the
-  configured one.
+- `opts`: `profile:` runs it with another `AshRpc.Profile` than the manifest
+  module's `rpc_profile:` (see
+  [Your own profile](../reference/configuration.md#your-own-profile)), and
+  `manifest:` runs against the given manifest instead of the profile's.
 
 Typed queries only run server-side. A typed query isn't an RPC action, so a
 client request can't name it. A name that isn't a typed query returns a

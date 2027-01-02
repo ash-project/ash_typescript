@@ -29,7 +29,7 @@ This approach provides:
 - **Predictable control flow** - Every server response, errors included, becomes `{ success, ... }` instead of a thrown exception
 - **Rich error information** - Structured errors with field paths and metadata
 
-A request that gets no response at all still rejects: the generated functions don't catch what `fetch` throws (offline, DNS or CORS failures, an aborted `signal`), nor a response body that isn't JSON. Wrap calls in `try`/`catch` where that matters. A response with a non-2xx status (a 403 from a missing CSRF token, a 500) becomes a `network_error`.
+A request that gets no response at all still rejects: the generated functions don't catch what `fetch` throws (offline, DNS or CORS failures, an aborted `signal`), nor a response body that isn't JSON. Wrap calls in `try`/`catch` where that matters. A response with a non-2xx status (a 403 from a missing CSRF token, a proxy's 502) becomes a `network_error`, unless its body is an RPC failure: when an action raises, the server answers with an error status (usually 500) and an RPC failure, whose errors you get like any other.
 
 ## Error Structure
 
@@ -77,11 +77,14 @@ if (!result.success) {
 }
 ```
 
-Other unexpected failures — a plain exception such as `RuntimeError`, an error
-string or tuple your action returns (`{:error, "boom"}`), a plain map, a struct
-that isn't an exception, or a term inside a Reactor step error —
-come back as `unknown_error` ("Something went wrong") without an `errorId`.
-Their details are withheld too.
+Other unexpected failures are sent and logged the same way: a plain exception
+such as `RuntimeError`, an error string or tuple your action returns
+(`{:error, "boom"}`), a plain map, a struct that isn't an exception, or a term
+inside a Reactor step error. Over HTTP, an exception is answered with an error
+status (usually 500), an error the action returns with 200. With
+`show_raised_errors?/0` on in the endpoint's
+[RPC profile](#showing-error-details-in-development), they are `unknown_error`
+with the exception's own message and no `errorId`.
 
 Validation errors don't carry an `errorId` — they're fully described by `type`,
 `message` and `fields`, and nothing was withheld. To give every error an ID,
@@ -104,22 +107,22 @@ implement the protocol for your own error types and set one yourself.
 | `unknown_field` | A field, sort or filter name that isn't a client name of the resource, or a field that isn't accessible |
 | `unknown_input` | An input key (at any depth) that isn't a client name of the action's inputs or of the value's type |
 | `unknown_filter_operator` | A filter operator the field doesn't support (`vars.operator`) |
-| `invalid_filter_value` | A filter value the field's type can't cast (`details.expected`), at the operator's path |
+| `invalid_filter_value` | A filter value the field's type can't cast, at the operator's path |
 | `invalid_filter` | A filter statement that isn't an object of fields (a boolean, string, number or `null`), at its path |
 | `invalid_field_selection` | A selection the value can't take, such as a calculation selected in an aggregate's value or under a field of a typed map or struct (`vars.fieldType` `"aggregate"` / `"typed value"`, `vars.field`) |
-| `action_not_found` | The request names no RPC action the server knows: usually a stale client, so regenerate it (`details.hint`) |
+| `action_not_found` | The request names no RPC action the server knows: usually a stale client, so regenerate it |
 | `missing_identity` | An update or destroy call without an `identity` (`details.expectedKeys`) |
 | `missing_required_input` | A `getBy` call without all of its fields (`fields` lists the missing ones) |
 | `get_by_not_supported` | A `getBy` sent to an action that has no `get_by` |
 | `tenant_required` | The resource is multitenant and the request has no tenant |
 | `invalid_page` / `invalid_keyset` | A `page` the action can't take, or a keyset cursor (`after` / `before`) that doesn't decode |
 | `filter_not_supported` / `sort_not_supported` / `pagination_not_supported` | A `filter`, `sort` or `page` the action can't take: disabled with `enable_filter?` / `enable_sort?` (`details.reason: "disabled"`), or not a list read or without pagination (`"unsupported"`); see [Querying Data](querying-data.md) |
-| `pagination_required` | `page: false` on an action whose pagination is required (`details.hint`, `details.suggestion`); see [Querying Data](querying-data.md) |
+| `pagination_required` | `page: false` on an action whose pagination is required; see [Querying Data](querying-data.md) |
 | `invalid_sort` / `unsortable_field` | A `sort` that isn't a string or a list of strings, or a field that can't be sorted on (`vars.field`) |
 | `unknown_metadata_fields` | A `metadataFields` entry that isn't a metadata field the action exposes (misses in `fields`, allowed names in `details.allowedFields`) |
-| `unknown_error` | Unexpected error |
+| `unknown_error` | Unexpected error, sent with its own message because `show_raised_errors?/0` is on in the endpoint's RPC profile (otherwise `internal_error`) |
 | `internal_error` | Error details withheld; see `errorId` in the server log |
-| `network_error` | The HTTP response wasn't 2xx (built by the generated client; `vars.statusCode`, `vars.statusText`) |
+| `network_error` | The HTTP response wasn't 2xx and its body wasn't an RPC failure (built by the generated client; `vars.statusCode`, `vars.statusText`) |
 | `authentication_failed` | Sign-in failed (requires `ash_authentication`) |
 | `invalid_token` | Token was missing, expired or revoked (requires `ash_authentication`) |
 
@@ -131,8 +134,28 @@ exceptions never occur in the first place.
 
 The table isn't complete: the union errors (`requires_field_selection`,
 `invalid_union_input`, `unknown_union_field`) are in
-[Union Types](../advanced/union-types.md). Request errors a stale client can
-cause carry `details.hint`.
+[Union Types](../advanced/union-types.md).
+
+## Showing Error Details in Development
+
+By default, errors leave out text meant for developers. An
+[RPC profile of your own](../reference/configuration.md#your-own-profile) can
+send it, which helps in development:
+
+| Callback | When `true` |
+|----------|-------------|
+| `show_error_details?/0` | Adds text for developers: `details.hint` on request errors a stale client can cause, `details.suggestion` and `details.expected`. Some of Ash's own messages are sent as they are, instead of a fixed one such as `"Not found"` |
+| `show_policy_breakdowns?/0` | `forbidden` errors carry Ash's policy breakdown as their `message` |
+| `show_raised_errors?/0` | Errors whose details are otherwise withheld (`internal_error`) carry the exception's own message: a crash or an error that isn't an Ash error is `unknown_error`, and another error without an `AshRpc.Error` implementation has its exception's name as `type` |
+
+No other error's `type`, `fields` or `path` depends on them. The installer
+creates a profile that turns all three on with one key, set only in
+`config/dev.exs`:
+
+```elixir
+# config/dev.exs
+config :my_app, rpc_debug_errors?: true
+```
 
 ## Basic Error Handling
 
@@ -284,7 +307,7 @@ function getUserMessage(error: AshRpcError): string {
 
 ## Retry Logic
 
-Implement retry for transient failures. A transient failure shows up two ways: a `network_error` (the server answered with a non-2xx status) or a rejected promise (no response at all), so the helper handles both:
+Implement retry for transient failures. A transient failure shows up two ways: a `network_error` (a non-2xx response that isn't an RPC response, such as a proxy's 502) or a rejected promise (no response at all), so the helper handles both. An action that raised is an `internal_error`. It isn't retried here, since the action may have done part of its work:
 
 ```typescript
 async function withRetry<T extends { success: boolean; errors?: AshRpcError[] }>(
@@ -351,13 +374,13 @@ export async function afterRequest(
   result: any | null,
   config: ActionConfig
 ): Promise<void> {
-  // Handle failed responses
+  // No RPC response: a proxy's error page, a CSRF 403
   if (result === null) {
     console.error(`[RPC] ${actionName} failed:`, response.status);
     return;
   }
 
-  // Handle application errors
+  // Handle RPC errors, also those of an action that raised (status 500)
   if (!result.success) {
     result.errors?.forEach((error: any) => {
       // Log to monitoring service
@@ -428,17 +451,9 @@ defmodule MyApp.Domain do
   typescript_rpc do
     error_handler MyApp.CustomErrorHandler
     # or: error_handler {MyApp.CustomErrorHandler, :handle_error, []}
-    show_raised_errors? false  # true in development to see raised exception details
   end
 end
 ```
-
-With `show_raised_errors? true`, every error of that domain's actions that is
-an exception, validation errors included, is sent as the raw exception: `type`
-is the underscored exception name, `message` is `Exception.message/1`, and
-`fields` and `vars` are empty, so field-level handling stops working. Filter
-values the field's type can't cast keep their `invalid_filter_value` error.
-Use it for debugging only.
 
 A resource can also define `handle_rpc_error(error, context)`. It runs first,
 for that resource's actions, with the same arguments as the domain handler;
@@ -455,14 +470,13 @@ defmodule MyApp.Todo do
 end
 ```
 
-The handlers and `show_raised_errors?` apply to the errors of building and
-running the action, in both `validate_action` and `run_action`: Ash's own
-errors and exceptions (`forbidden`, `not_found`, ...). The default is
-`AshRpc.DefaultErrorHandler`, which returns errors unchanged. They don't see
-the errors the runtime reports while parsing the request (`action_not_found`,
-`unknown_input`, field-selection errors, `load_denied`, ...), nor an exception
-that escapes the action and is caught by the runtime (logged, and returned as a
-generic error). Errors found inside a `filter` or `sort` value do reach them,
+The handlers apply to the errors of building and running the action, in both
+`validate_action` and `run_action`: the errors it returns (`forbidden`,
+`not_found`, ...) and an exception it raises (a plain one arrives as an
+`internal_error`). The default is `AshRpc.DefaultErrorHandler`, which returns
+errors unchanged. They don't see the errors the runtime reports while parsing
+the request (`action_not_found`, `unknown_input`, field-selection errors,
+`load_denied`, ...), nor an exception raised there. Errors found inside a `filter` or `sort` value do reach them,
 because they become Ash errors on the query. Redacting in a handler therefore
 covers the action's own errors and those of `filter` and `sort`, not the
 request-parsing errors.
@@ -478,8 +492,8 @@ The `context` argument is the request's Ash context map: the
 the `context` of an `%AshRpc.Context{}`. The domain isn't in the context; each
 domain's `error_handler` handles that domain's errors.
 
-To include Ash's policy breakdown in `forbidden` error messages (useful in
-development), set `config :ash_typescript, policies: [show_policy_breakdowns?: true]`.
+To see more of an error while developing, such as Ash's policy breakdown, see
+[Showing Error Details in Development](#showing-error-details-in-development).
 
 ## Phoenix Channel Errors
 

@@ -150,7 +150,9 @@ end
 ### Server Endpoints
 
 ```elixir
-# RPC controller: AshRpc.Plug sends the JSON response itself (always HTTP 200)
+# RPC controller: AshRpc.Plug sends the JSON response itself. Errors an action returns are
+# HTTP 200; an exception gets its own status (usually 500), an RPC failure as body, and is reraised.
+# Pass your own profile here if you have one (the installer creates MyApp.RpcProfile)
 defmodule MyAppWeb.AshTypescriptRpcController do
   use MyAppWeb, :controller
 
@@ -182,7 +184,9 @@ end
 | Run an RPC action | `AshRpc.run_action(AshTypescript.RpcProfile, conn_or_socket, params)` (`params` as the client sends them) |
 | Validate | `AshRpc.validate_action(AshTypescript.RpcProfile, conn_or_socket, params)` |
 | No conn or socket (LiveView, job) | pass `%AshRpc.Context{actor: user, tenant: tenant}` as the source |
-| Typed query | `AshTypescript.run_typed_query(:name, %{}, conn)` (`params` required: `:input`, `:page`, `:filter`, `:sort`) |
+| Typed query | `AshTypescript.run_typed_query(:name, %{}, conn)` (`params` required: `:input`, `:page`, `:filter`, `:sort`; runs with the manifest module's `rpc_profile:`, or the `profile:` option) |
+| Your own profile | `use AshTypescript.RpcProfile` in your module, override callbacks (`super` works), pass it in place of `AshTypescript.RpcProfile`, and for typed queries name it on the manifest module (`rpc_profile: MyApp.RpcProfile`). Each endpoint can have its own |
+| More error detail, in development only | `show_error_details?/0`, `show_policy_breakdowns?/0`, `show_raised_errors?/0` return `true` in the endpoint's profile (installer: `config :my_app, rpc_debug_errors?: true` in `dev.exs`) |
 
 All return client-formatted maps (`%{"success" => true, "data" => ...}` / `%{"success" => false, "errors" => [...]}`), never tuples. Actor, tenant and context come from the conn (`Ash.PlugHelpers`) or `socket.assigns[:ash_actor | :ash_tenant | :ash_context]`.
 
@@ -569,7 +573,7 @@ Not exhaustive — see `documentation/reference/configuration.md` for the full k
 ## Commands
 
 ```bash
-mix igniter.install ash_typescript      # Scaffold config, manifest module, RPC controller + routes
+mix igniter.install ash_typescript      # Scaffold config, RPC profile, manifest module, RPC controller + routes
 mix ash_typescript.codegen              # Generate
 mix ash_typescript.codegen --check      # Verify up-to-date (CI)
 mix ash_typescript.codegen --dry-run    # Preview

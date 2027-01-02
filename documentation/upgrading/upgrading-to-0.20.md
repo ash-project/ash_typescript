@@ -86,7 +86,8 @@ end
 ```
 
 `AshRpc.Plug.run/2` and `AshRpc.Plug.validate/2` send the JSON response
-themselves, always with status 200. New installs get this controller from
+themselves, always with status 200 (since [0.21](upgrading-to-0.21.md), an
+action that raises is answered with an error status, usually 500). New installs get this controller from
 `mix igniter.install ash_typescript`. See
 [Create RPC Controller](../getting-started/installation.md#3-create-rpc-controller).
 
@@ -139,7 +140,7 @@ Both return the same client-formatted maps as before. The second argument can
 also be a socket or an `%AshRpc.Context{}` (for LiveViews and background jobs).
 An exception raised while handling a request no longer propagates to the
 caller: it is logged and returned as a generic failure response
-(`unknown_error` for a plain exception). See
+(`internal_error` with an `errorId` for a plain exception). See
 [Calling the Runtime from Elixir](../getting-started/installation.md#calling-the-runtime-from-elixir).
 
 ### Typed queries
@@ -623,7 +624,9 @@ saw before (`forbidden`, `not_found`, ...). Check that your handler handles
 them. They still don't see the errors the runtime reports while parsing the
 request (`action_not_found`, `unknown_input`, field-selection errors, ...), nor
 an exception that escapes the action and is caught by the runtime (logged, and
-returned as a generic error). See
+returned as a generic error). [0.21](upgrading-to-0.21.md) changes this: the
+handler sees those exceptions too, and `show_raised_errors?` moves to the RPC
+profile. See
 [Custom Error Handlers](../guides/error-handling.md#custom-error-handlers).
 
 ### Validation no longer uses AshPhoenix
