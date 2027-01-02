@@ -34,6 +34,10 @@ if Code.ensure_loaded?(Igniter) do
       combination stops the install with an error. If omitted, you'll be asked
       when the framework and bundler support it.
 
+    The installer also creates an RPC profile, `MyApp.RpcProfile`. It sends
+    clients the details of errors only under
+    `config :my_app, rpc_debug_errors?: true`, set in `config/dev.exs`.
+
     The RPC routes are always mounted at `/rpc/run` and `/rpc/validate`.
     `run_endpoint` and `validate_endpoint` only set the URL the generated
     client calls; to serve RPC elsewhere, move the routes in the router too.
@@ -130,6 +134,7 @@ if Code.ensure_loaded?(Igniter) do
         |> Igniter.Project.IgniterConfig.add_extension(Igniter.Extensions.Phoenix)
         |> Igniter.Project.Formatter.import_dep(:ash_typescript)
         |> add_ash_typescript_config()
+        |> create_rpc_profile(app_name)
         |> create_manifest_module(app_name)
         |> create_rpc_controller(web_module)
         |> add_rpc_routes(web_module)
@@ -451,32 +456,82 @@ if Code.ensure_loaded?(Igniter) do
       )
     end
 
-    defp create_manifest_module(igniter, app_name) do
-      manifest_module = Igniter.Project.Module.module_name(igniter, "AshTypescriptManifest")
+    defp rpc_profile_module(igniter),
+      do: Igniter.Project.Module.module_name(igniter, "RpcProfile")
 
-      {exists?, igniter} = Igniter.Project.Module.module_exists(igniter, manifest_module)
+    # A profile of the app's own, with one switch that shows developers what clients
+    # aren't told. An existing profile is the app's: it gets no switch.
+    defp create_rpc_profile(igniter, app_name) do
+      profile_module = rpc_profile_module(igniter)
+      {exists?, igniter} = Igniter.Project.Module.module_exists(igniter, profile_module)
 
       if exists? do
         igniter
       else
+        igniter
+        |> Igniter.Project.Module.create_module(profile_module, """
+        @moduledoc \"\"\"
+        The settings of the RPC endpoints, for the RPC controller and typed queries.
+        See `AshRpc.Profile` for every callback.
+        \"\"\"
+
+        use AshTypescript.RpcProfile
+
+        # Sends clients what an error otherwise leaves out: hints for developers, policy
+        # breakdowns and the messages of exceptions. Only on in config/dev.exs.
+        @debug_errors? Application.compile_env(:#{app_name}, :rpc_debug_errors?, false)
+
+        @impl AshRpc.Profile
+        def show_error_details?, do: @debug_errors?
+
+        @impl AshRpc.Profile
+        def show_policy_breakdowns?, do: @debug_errors?
+
+        @impl AshRpc.Profile
+        def show_raised_errors?, do: @debug_errors?
+        """)
+        |> Igniter.Project.Config.configure_new(
+          "dev.exs",
+          app_name,
+          [:rpc_debug_errors?],
+          true
+        )
+      end
+    end
+
+    defp create_manifest_module(igniter, app_name) do
+      manifest_module = Igniter.Project.Module.module_name(igniter, "AshTypescriptManifest")
+      profile = inspect(rpc_profile_module(igniter))
+
+      {exists?, igniter} = Igniter.Project.Module.module_exists(igniter, manifest_module)
+
+      if exists? do
+        Igniter.add_notice(
+          igniter,
+          "#{inspect(manifest_module)} already exists. Add `rpc_profile: #{profile}` to it, " <>
+            "unless it has one, so typed queries run with that RPC profile, and pass " <>
+            "#{profile} to AshRpc.Plug and AshRpc.Channel where you use them."
+        )
+      else
         Igniter.Project.Module.create_module(
           igniter,
           manifest_module,
-          "use AshTypescript.Manifest, otp_app: :#{app_name}"
+          "use AshTypescript.Manifest, otp_app: :#{app_name}, rpc_profile: #{profile}"
         )
       end
     end
 
     defp create_rpc_controller(igniter, web_module) do
       clean_web_module = web_module |> to_string() |> String.replace_prefix("Elixir.", "")
+      profile = inspect(rpc_profile_module(igniter))
 
       controller_content = """
       defmodule #{clean_web_module}.AshTypescriptRpcController do
         use #{clean_web_module}, :controller
 
-        def run(conn, _params), do: AshRpc.Plug.run(conn, AshTypescript.RpcProfile)
+        def run(conn, _params), do: AshRpc.Plug.run(conn, #{profile})
 
-        def validate(conn, _params), do: AshRpc.Plug.validate(conn, AshTypescript.RpcProfile)
+        def validate(conn, _params), do: AshRpc.Plug.validate(conn, #{profile})
       end
       """
 

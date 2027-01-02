@@ -73,6 +73,7 @@ mix igniter.install ash_typescript --yes
 
 **Always created:**
 - AshTypescript configuration in `config/config.exs` (including the required `manifest` key)
+- RPC profile at `lib/my_app/rpc_profile.ex`, and `config :my_app, rpc_debug_errors?: true` in `config/dev.exs`, which makes it send error details in development
 - Manifest module at `lib/my_app/ash_typescript_manifest.ex`
 - RPC controller at `lib/my_app_web/controllers/ash_typescript_rpc_controller.ex`
 - RPC routes (`/rpc/run` and `/rpc/validate`) in your router
@@ -97,7 +98,7 @@ If you prefer manual setup, add to your `mix.exs`:
 ```elixir
 defp deps do
   [
-    {:ash_typescript, "~> 0.20"}
+    {:ash_typescript, "~> 0.21"}
   ]
 end
 ```
@@ -183,9 +184,11 @@ end
 ```
 
 `AshRpc.Plug.run/2` and `AshRpc.Plug.validate/2` run the request against
-AshTypescript's RPC profile and send the JSON response themselves (always HTTP
-200 — success or failure is in the body). They read actor, tenant and context
-from the conn (`Ash.PlugHelpers`). If you need the response map instead — to
+AshTypescript's RPC profile and send the JSON response themselves. Success or
+failure is in the body: errors an action returns are sent with HTTP 200, and an
+action that raises is answered with an error status (usually 500), after which
+the exception is reraised for Phoenix and your error reporting. They read actor,
+tenant and context from the conn (`Ash.PlugHelpers`). If you need the response map instead — to
 post-process it or render it yourself — call
 `AshRpc.run_action(AshTypescript.RpcProfile, conn, params)` /
 `AshRpc.validate_action(AshTypescript.RpcProfile, conn, params)`. See
@@ -212,6 +215,8 @@ defmodule MyApp.AshTypescriptManifest do
   use AshTypescript.Manifest, otp_app: :my_app
 end
 ```
+
+The installer also creates an RPC profile of your own, `MyApp.RpcProfile`, which shows error details in development. To add it by hand, see [Your own profile](../reference/configuration.md#your-own-profile).
 
 ### 6. Configure AshTypescript
 
@@ -248,7 +253,8 @@ source, the request params (as the client sends them) and options, and return
 the client-formatted response map: `%{"success" => true, "data" => ...}` or
 `%{"success" => false, "errors" => [...]}`. They never return tuples, and an
 exception raised while handling the request is logged and returned as a
-generic failure response (`unknown_error` for a plain exception).
+generic failure response (`internal_error` with an `errorId` for a plain
+exception).
 
 The source supplies the actor, tenant and Ash context:
 

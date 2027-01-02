@@ -152,17 +152,118 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
     refute config =~ "input_field_formatter"
   end
 
-  test "the generated RPC controller uses AshRpc.Plug with AshTypescript.RpcProfile" do
-    igniter =
-      test_project()
-      |> Igniter.compose_task("ash_typescript.install", ["--yes"])
+  test "the generated RPC controller uses AshRpc.Plug with the generated profile" do
+    source = generated_controller()
 
-    path = "lib/test_web/controllers/ash_typescript_rpc_controller.ex"
-    source = igniter.rewrite |> Rewrite.source!(path) |> Rewrite.Source.get(:content)
+    assert source =~ "AshRpc.Plug.run(conn, Test.RpcProfile)"
+    assert source =~ "AshRpc.Plug.validate(conn, Test.RpcProfile)"
+  end
 
-    assert source =~ "AshRpc.Plug.run(conn, AshTypescript.RpcProfile)"
-    assert source =~ "AshRpc.Plug.validate(conn, AshTypescript.RpcProfile)"
-    refute source =~ "AshTypescript.Rpc.run_action"
+  describe "the generated RPC profile" do
+    @profile_path "lib/test/rpc_profile.ex"
+    @manifest_path "lib/test/ash_typescript_manifest.ex"
+
+    defp install_core(files \\ %{}),
+      do: Igniter.compose_task(test_project(files: files), "ash_typescript.install", ["--yes"])
+
+    defp content(igniter, path),
+      do: igniter.rewrite |> Rewrite.source!(path) |> Rewrite.Source.get(:content)
+
+    test "shows internals only under the dev switch" do
+      igniter = install_core()
+
+      assert content(igniter, @profile_path) == """
+             defmodule Test.RpcProfile do
+               @moduledoc \"\"\"
+               The settings of the RPC endpoints, for the RPC controller and typed queries.
+               See `AshRpc.Profile` for every callback.
+               \"\"\"
+
+               use AshTypescript.RpcProfile
+
+               # Sends clients what an error otherwise leaves out: hints for developers, policy
+               # breakdowns and the messages of exceptions. Only on in config/dev.exs.
+               @debug_errors? Application.compile_env(:test, :rpc_debug_errors?, false)
+
+               @impl AshRpc.Profile
+               def show_error_details?, do: @debug_errors?
+
+               @impl AshRpc.Profile
+               def show_policy_breakdowns?, do: @debug_errors?
+
+               @impl AshRpc.Profile
+               def show_raised_errors?, do: @debug_errors?
+             end
+             """
+
+      assert content(igniter, "config/dev.exs") =~ "config :test, rpc_debug_errors?: true"
+
+      for file <- ["config/config.exs", "config/test.exs", "config/prod.exs"] do
+        refute content(igniter, file) =~ "rpc_debug_errors?"
+      end
+    end
+
+    test "compiles, with every setting following the switch" do
+      source = content(install_core(), @profile_path)
+      on_exit(fn -> Application.delete_env(:test, :rpc_debug_errors?) end)
+
+      for {env, expected} <- [{nil, false}, {true, true}] do
+        if env, do: Application.put_env(:test, :rpc_debug_errors?, env)
+        [{profile, _}] = Code.compile_string(source)
+
+        assert profile.show_error_details?() == expected
+        assert profile.show_policy_breakdowns?() == expected
+        assert profile.show_raised_errors?() == expected
+        assert profile.stale_client_hint() == AshTypescript.RpcProfile.stale_client_hint()
+
+        :code.purge(profile)
+        :code.delete(profile)
+      end
+    end
+
+    test "is the manifest module's rpc_profile" do
+      igniter = install_core()
+
+      assert content(igniter, @manifest_path) =~
+               "use AshTypescript.Manifest, otp_app: :test, rpc_profile: Test.RpcProfile"
+
+      refute Enum.any?(igniter.notices, &(&1 =~ "rpc_profile:"))
+    end
+
+    test "an existing manifest module is left alone, and a notice says how to use the profile" do
+      manifest = """
+      defmodule Test.AshTypescriptManifest do
+        use AshTypescript.Manifest, otp_app: :test
+      end
+      """
+
+      igniter = install_core(%{@manifest_path => manifest})
+
+      assert content(igniter, @manifest_path) == manifest
+
+      assert Enum.any?(igniter.notices, fn notice ->
+               notice =~
+                 "Test.AshTypescriptManifest already exists. Add `rpc_profile: Test.RpcProfile` to it"
+             end)
+    end
+
+    test "an existing Test.RpcProfile is kept, and used, without the dev switch" do
+      profile = """
+      defmodule Test.RpcProfile do
+        use AshTypescript.RpcProfile
+      end
+      """
+
+      igniter = install_core(%{@profile_path => profile})
+
+      assert content(igniter, @profile_path) == profile
+      refute content(igniter, "config/config.exs") =~ "rpc_debug_errors?"
+      refute Igniter.exists?(igniter, "config/dev.exs")
+      assert content(igniter, @manifest_path) =~ "rpc_profile: Test.RpcProfile"
+
+      assert content(igniter, "lib/test_web/controllers/ash_typescript_rpc_controller.ex") =~
+               "AshRpc.Plug.run(conn, Test.RpcProfile)"
+    end
   end
 
   test "the generated RPC controller lets AshRpc.Plug send the response" do
@@ -181,7 +282,6 @@ defmodule Mix.Tasks.AshTypescript.InstallTest do
              "#{inspect(module)}.#{function}/#{arity} does not exist"
     end
 
-    assert Code.ensure_loaded?(AshTypescript.RpcProfile)
     refute source =~ "json("
   end
 
