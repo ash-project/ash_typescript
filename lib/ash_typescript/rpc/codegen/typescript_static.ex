@@ -407,6 +407,8 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       return headers;
     }
 
+    #{generate_read_rpc_failure_helper()}
+
     #{action_helper}
 
     #{validation_helper}
@@ -425,6 +427,29 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
     else
       "Record<string, any>"
     end
+  end
+
+  # The server answers an exception with its status (a 500) and the usual failure
+  # as the body. A proxy's or Phoenix's own error page has no such body.
+  defp generate_read_rpc_failure_helper do
+    success_field = format_output_field(:success)
+    errors_field = format_output_field(:errors)
+
+    """
+    /**
+     * Internal helper function that reads the RPC failure in the body of a
+     * non-2xx response. Returns null when the body is anything else.
+     * Reads a clone, so an afterRequest hook can read the response itself.
+     */
+    async function readRpcFailure(response: Response): Promise<any | null> {
+      try {
+        const body = await response.clone().json();
+        return body?.#{success_field} === false && Array.isArray(body.#{errors_field}) ? body : null;
+      } catch {
+        return null;
+      }
+    }
+    """
   end
 
   defp generate_action_rpc_request_helper(endpoint, before_hook, after_hook) do
@@ -523,10 +548,10 @@ defmodule AshTypescript.Rpc.Codegen.TypescriptStatic do
       };
 
       const response = await fetchFunction(#{endpoint}, fetchOptions);
-      const result = response.ok ? await response.json() : null;
+      const result = response.ok ? await response.json() : await readRpcFailure(response);
 
     #{after_hook_code}
-      if (!response.ok) {
+      if (!response.ok && !result) {
         return {
           #{success_field}: false,
           #{errors_field}: [

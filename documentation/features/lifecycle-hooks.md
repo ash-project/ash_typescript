@@ -403,12 +403,12 @@ export function beforeRequest(actionName: string, config: ActionConfig): ActionC
 The `afterRequest` hook runs **after a response is received** (any HTTP status) and is used for side effects. If `fetch` itself rejects (a network failure or an aborted request), the error propagates to the caller and `afterRequest` doesn't run. After the action name, it receives three parameters:
 
 1. `response: Response` - The raw HTTP response object
-2. `result: any | null` - Parsed JSON result (null when `response.ok` is false)
+2. `result: any | null` - The RPC response: the parsed body of a 2xx response, or of a non-2xx response that is an RPC failure. `null` for any other non-2xx response
 3. `config: ActionConfig` - The config used for the request
 
 #### Important: Null Result Handling
 
-The `afterRequest` hook receives `null` as the result parameter when the response is not OK:
+`result` is `null` when the server sent no RPC response, such as a proxy's error page or the 403 of a missing CSRF token. An action that raises is answered with an error status (usually 500) and an RPC failure, so the hook gets its errors, `errorId` included. To tell any non-2xx response apart, check `response.ok`:
 
 ```typescript
 export function afterRequest(
@@ -418,21 +418,23 @@ export function afterRequest(
   config: ActionConfig
 ): void {
   if (result === null) {
-    // Response failed (response.ok === false)
+    // Not an RPC response (response.ok === false)
     console.error('Request failed:', {
       status: response.status,
       statusText: response.statusText,
       url: response.url
     });
   } else {
-    // Response succeeded (response.ok === true)
-    console.log('Request succeeded:', {
-      hasData: !!result.data,
-      success: result.success
+    // An RPC response. response.ok is false when the action raised
+    console.log('RPC response:', {
+      success: result.success,
+      errors: result.errors
     });
   }
 }
 ```
+
+The body of a non-2xx response is parsed from a clone, so the hook can still read `response` itself.
 
 #### Logging All Responses
 

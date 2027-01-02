@@ -47,6 +47,7 @@
     {:test_zod, "mix cmd --cd test/ts npm run testZod", deps: [:test_codegen]},
     {:test_valibot, "mix cmd --cd test/ts npm run testValibot", deps: [:test_codegen]},
     {:test_channel_hooks, "mix cmd --cd test/ts npm run testChannelHooks", deps: [:test_codegen]},
+    {:test_rpc_requests, "mix cmd --cd test/ts npm run testRpcRequests", deps: [:test_codegen]},
     {:test_route_helpers, "mix cmd --cd test/ts npm run testRouteHelpers", deps: [:test_codegen]},
     # The compile-only TS tools don't emit and each runtime one emits into its
     # own `test/ts/build/<name>/`, so they can run in parallel.

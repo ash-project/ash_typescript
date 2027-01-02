@@ -94,13 +94,30 @@ defmodule AshTypescript.Rpc.LifecycleHooksCodegenTest do
       assert typescript =~ "config.customFetch || processedConfig.customFetch || fetch"
     end
 
-    test "includes conditional JSON parsing based on response.ok" do
-      Application.put_env(:ash_typescript, :rpc_action_after_request_hook, "MyHooks.afterAction")
-
+    # Run against real responses in test/ts/runRpcRequestTests.ts.
+    test "the action and validation helpers read a non-2xx response's RPC failure" do
       {:ok, typescript} = AshTypescript.Test.CodegenTestHelper.generate_all_content()
 
-      assert typescript =~ "executeActionRpcRequest"
-      assert typescript =~ "const result = response.ok ? await response.json() : null;"
+      line =
+        "const result = response.ok ? await response.json() : await readRpcFailure(response);"
+
+      assert length(String.split(typescript, line)) == 3
+      assert length(String.split(typescript, "async function readRpcFailure(")) == 2
+    end
+
+    test "the RPC failure is recognised by its formatted keys" do
+      manifest =
+        AshTypescript.Manifest.redecorate(AshTypescript.manifest(),
+          output_formatter: :pascal_case
+        )
+
+      {:ok, typescript} =
+        AshTypescript.Test.CodegenTestHelper.generate_all_content(:ash_typescript,
+          manifest: manifest
+        )
+
+      assert typescript =~
+               "return body?.Success === false && Array.isArray(body.Errors) ? body : null;"
     end
 
     test "uses custom hook context type when configured" do

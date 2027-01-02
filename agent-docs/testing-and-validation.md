@@ -47,6 +47,9 @@ npm run testValibot
 # Execute the generated channel push helpers against a fake channel
 npm run testChannelHooks
 
+# Execute the generated RPC functions against failed responses
+npm run testRpcRequests
+
 # Execute the generated route helpers (query strings, fetch requests)
 npm run testRouteHelpers
 
@@ -74,13 +77,21 @@ Root-level equivalent: `mix test.test_channel_hooks`. Its cases also call
 generated `validate…Channel` functions (result and error replies, `getBy` in
 the payload).
 
+`testRpcRequests` (`runRpcRequestTests.ts`) runs generated RPC and validation
+functions through a `customFetch` that answers with non-2xx responses: an RPC
+failure body is the function's result and the `afterRequest` hook's (`rpcHooks.ts`
+records them in `hookResults`), any other body is a `network_error` and a `null`
+hook result. Run it after touching the request helpers in
+`rpc/codegen/typescript_static.ex`. Root-level equivalent:
+`mix test.test_rpc_requests`.
+
 `testRouteHelpers` (`runRouteHelperTests.ts`) runs the generated GET helper of
 the `search` route: the query string (array arguments as repeated `tags[]`
 pairs) and the request its fetch function makes through `customFetch`.
 Root-level equivalent: `mix test.test_route_helpers`.
 
 The compile-only scripts pass `--noEmit`; each runtime script (`testZod`,
-`testValibot`, `testChannelHooks`, `testRouteHelpers`) emits into its own
+`testValibot`, `testChannelHooks`, `testRpcRequests`, `testRouteHelpers`) emits into its own
 `test/ts/build/<name>/` (gitignored). Keep it that way: `mix check` runs them in
 parallel, and a shared `.js` output let one script load another's ES-module
 build.
@@ -200,6 +211,7 @@ cd test/ts && npm run compileShouldFail # Invalid patterns rejected
 cd test/ts && npm run testZod          # Zod schemas execute against fixtures
 cd test/ts && npm run testValibot      # Valibot schemas execute against fixtures
 cd test/ts && npm run testChannelHooks # Channel push helpers run with channelHooks.ts
+cd test/ts && npm run testRpcRequests  # RPC functions handle failed responses
 cd test/ts && npm run testRouteHelpers # Route helpers build URLs and requests
 mix test.codegen_variants && (cd test/ts && npm run compileVariants) # Non-default settings compile
 mix test.agreement                     # Field-selection types agree with the runtime
@@ -582,6 +594,7 @@ inventing fixtures:
 - [ ] `cd test/ts && npm run testZod` - Zod schemas execute against fixtures
 - [ ] `cd test/ts && npm run testValibot` - Valibot schemas execute against fixtures
 - [ ] `cd test/ts && npm run testChannelHooks` - Channel push helpers run with `channelHooks.ts`
+- [ ] `cd test/ts && npm run testRpcRequests` - RPC functions handle failed responses
 - [ ] `cd test/ts && npm run testRouteHelpers` - Route helpers build URLs and requests
 - [ ] `mix test.codegen_variants` then `cd test/ts && npm run compileVariants` - Codegen variants compile
 - [ ] `mix test.agreement` - Field-selection types agree with the runtime (no unexplained disagreements or stale rules)

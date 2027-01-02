@@ -11,11 +11,16 @@ export interface ActionHookContext {
   enableTiming?: boolean;
   customHeaders?: Record<string, string>;
   startTime?: number;
+  // Set by tests: afterActionRequest records its `result` here, with the
+  // response body it read itself.
+  hookResults?: Array<{ result: any; body: string }>;
 }
 
 export interface ValidationHookContext {
   enableLogging?: boolean;
   validationLevel?: "strict" | "normal";
+  // Set by tests: afterValidationRequest records its `result` here.
+  hookResults?: any[];
 }
 
 // Hook functions use generic types to combine ActionConfig/ValidationConfig (imported from generated)
@@ -74,6 +79,12 @@ export async function afterActionRequest(
     console.log(`[Action Timing] Request took ${duration}ms`);
   }
 
+  if (ctx?.hookResults) {
+    // An ok response's body has been read by the generated code.
+    const body = response.ok ? "" : await response.text();
+    ctx.hookResults.push({ result, body });
+  }
+
   // Could throw here if desired, error boundaries will catch
   if (result && !result.success && result.errors?.length > 0) {
     // throw new Error(`Action failed: ${result.errors[0].message}`);
@@ -116,6 +127,8 @@ export async function afterValidationRequest(
       result: result,
     });
   }
+
+  ctx?.hookResults?.push(result);
 
   if (ctx?.validationLevel === "strict" && result && !result.success) {
     console.warn("[Validation] Strict mode validation failed", result.errors);
