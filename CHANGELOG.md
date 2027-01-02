@@ -11,6 +11,28 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.21.0](https://github.com/ash-project/ash_typescript/compare/v0.20.1...v0.21.0) (2027-01-02)
+
+RPC errors carry no text for developers by default, and over HTTP an action
+that raises is answered with an error status, usually 500. Regenerate the
+client when you upgrade, and see the
+[upgrade guide](documentation/upgrading/upgrading-to-0.21.md) for every change.
+Requires Ash 3.43.3 or later, which fixes several security advisories.
+
+### Breaking Changes:
+
+* typed-controller: reraise 500s after responding and hide cast exception messages by [@Torkan](https://github.com/Torkan)
+
+* codegen: return the errors of a non-2xx RPC failure to callers and hooks by [@Torkan](https://github.com/Torkan)
+
+* rpc: set how much detail errors carry in the RPC profile an endpoint runs with, on ash_rpc 0.5. `config :ash_typescript, policies:` and the domain option `show_raised_errors?` are removed by [@Torkan](https://github.com/Torkan)
+
+
+
+### Features:
+
+* installer: generate an RPC profile with a development switch by [@Torkan](https://github.com/Torkan)
+
 ## [v0.20.1](https://github.com/ash-project/ash_typescript/compare/v0.20.0...v0.20.1) (2026-12-15)
 
 ### Features:
