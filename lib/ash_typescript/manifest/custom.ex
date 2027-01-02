@@ -244,6 +244,18 @@ defmodule AshTypescript.Manifest.Custom do
     end
   end
 
+  @doc """
+  The RPC profile typed queries run with: the manifest module's `rpc_profile:`,
+  else `AshTypescript.RpcProfile`. `nil` source reads the configured manifest.
+  """
+  @spec rpc_profile(module() | Manifest.t() | nil) :: module()
+  def rpc_profile(source \\ nil) do
+    case typed_data(source, :rpc_profile) do
+      profile when is_atom(profile) and not is_nil(profile) -> profile
+      _ -> AshTypescript.RpcProfile
+    end
+  end
+
   # ─────────────────────────────────────────────────────────────────
   # Custom type declarations (manifest-level custom.ash_typescript)
   # ─────────────────────────────────────────────────────────────────

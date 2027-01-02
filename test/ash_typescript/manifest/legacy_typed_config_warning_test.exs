@@ -13,7 +13,8 @@ defmodule AshTypescript.Manifest.LegacyTypedConfigWarningTest do
       :typed_controllers,
       :typed_channels,
       :warn_on_missing_channel_returns,
-      :input_field_formatter
+      :input_field_formatter,
+      :policies
     ])
 
     :ok
@@ -90,7 +91,32 @@ defmodule AshTypescript.Manifest.LegacyTypedConfigWarningTest do
                "ignored. Request keys must now be the client names"
   end
 
+  test "the removed policies key warns that it is no longer read" do
+    Application.put_env(:ash_typescript, :policies, show_policy_breakdowns?: true)
+
+    stderr =
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        Module.create(
+          AshTypescript.Manifest.LegacyTypedConfigWarningTest.Policies,
+          quote do
+            use AshTypescript.Manifest,
+              otp_app: :ash_typescript,
+              domains: [AshTypescript.Test.SecondDomain]
+          end,
+          Macro.Env.location(__ENV__)
+        )
+      end)
+
+    assert stderr =~
+             "config :ash_typescript, :policies is no longer read and is ignored. " <>
+               "Return true from show_policy_breakdowns?/0 in an RPC profile of your own " <>
+               "instead (`use AshTypescript.RpcProfile`). Pass that profile to AshRpc.Plug " <>
+               "and AshRpc.Channel, and for typed queries name it on the manifest module: " <>
+               "use AshTypescript.Manifest, rpc_profile: MyApp.RpcProfile"
+  end
+
   test "no warning when the keys are unset" do
+    Application.delete_env(:ash_typescript, :policies)
     Application.delete_env(:ash_typescript, :typed_controllers)
     Application.delete_env(:ash_typescript, :typed_channels)
     Application.delete_env(:ash_typescript, :warn_on_missing_channel_returns)
@@ -113,5 +139,6 @@ defmodule AshTypescript.Manifest.LegacyTypedConfigWarningTest do
     refute stderr =~ "typed_channels"
     refute stderr =~ "warn_on_missing_channel_returns"
     refute stderr =~ "input_field_formatter"
+    refute stderr =~ ":policies"
   end
 end

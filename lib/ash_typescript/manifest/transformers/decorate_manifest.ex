@@ -25,7 +25,8 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   # and the `typed_channels:` list under `custom.ash_typescript.typed_channels`.
   # The domains the manifest was built from (`domains:`, else the otp_app's)
   # go under `custom.ash_typescript.domains`: codegen reads them from there,
-  # never from the otp_app.
+  # never from the otp_app. So does the `rpc_profile:` module, under
+  # `custom.ash_typescript.rpc_profile`, for `AshTypescript.run_typed_query/4`.
   #
   # ash_rpc's decorator and `TypedRoutes` get the same `custom_type_fields:` closure over those
   # declarations and built-ins (`AshTypescript.CustomTypes.fields_for/3`), and
@@ -105,6 +106,7 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
         |> put_typed_data(%{
           custom_types: custom_types,
           domains: Transformer.get_persisted(dsl_state, :manifest_domains, []),
+          rpc_profile: Transformer.get_persisted(dsl_state, :rpc_profile),
           typed_channels:
             dsl_state |> Transformer.get_persisted(:typed_channels, []) |> Enum.sort()
         })
@@ -176,7 +178,8 @@ defmodule AshTypescript.Manifest.Transformers.DecorateManifest do
   # `Custom.builtin_custom_type/2`, and the manifest module's `typed_channels:`
   # list, read through `Custom.typed_channels/1` (codegen re-runs the verifiers
   # of every listed channel, also one with no stored publication), and the
-  # domains, read through `Custom.domains/1`.
+  # domains, read through `Custom.domains/1`, and the `rpc_profile:` module,
+  # read through `Custom.rpc_profile/1`.
   defp put_typed_data(%Ash.Info.Manifest{} = manifest, data) do
     custom = Map.update(manifest.custom, :ash_typescript, data, &Map.merge(&1, data))
     %Ash.Info.Manifest{manifest | custom: custom}

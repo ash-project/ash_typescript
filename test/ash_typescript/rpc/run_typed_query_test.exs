@@ -306,6 +306,111 @@ defmodule AshTypescript.Rpc.RunTypedQueryTest do
     end
   end
 
+  describe "run_typed_query/4 with profile:" do
+    defmodule HintProfile do
+      use AshTypescript.RpcProfile
+
+      @impl AshRpc.Profile
+      def show_error_details?, do: true
+
+      @impl AshRpc.Profile
+      def stale_client_hint, do: "Regenerate the client."
+    end
+
+    test "runs the typed query with that profile" do
+      assert %{"success" => false, "errors" => [error]} =
+               AshTypescript.run_typed_query(
+                 :list_todos_user_page,
+                 %{input: %{no_such_input: true}},
+                 %Plug.Conn{},
+                 profile: HintProfile
+               )
+
+      assert error["type"] == "unknown_input"
+      assert error["details"]["hint"] == "Regenerate the client."
+    end
+
+    defmodule SnakeCaseProfile do
+      use AshTypescript.RpcProfile
+
+      @impl AshRpc.Profile
+      def manifest,
+        do:
+          AshTypescript.Manifest.redecorate(AshTypescript.manifest(),
+            output_formatter: :snake_case
+          )
+    end
+
+    test "reads the profile's manifest when no manifest: is given" do
+      assert %{"success" => false, "errors" => [error]} =
+               AshTypescript.run_typed_query(:non_existent, %{}, %Plug.Conn{},
+                 profile: SnakeCaseProfile
+               )
+
+      assert error["vars"] == %{"typed_query_name" => "non_existent"}
+    end
+
+    test "uses AshTypescript.RpcProfile without it" do
+      assert %{"success" => false, "errors" => [error]} =
+               AshTypescript.run_typed_query(
+                 :list_todos_user_page,
+                 %{input: %{no_such_input: true}},
+                 %Plug.Conn{}
+               )
+
+      assert error["type"] == "unknown_input"
+      refute Map.has_key?(error["details"], "hint")
+    end
+  end
+
+  describe "run_typed_query/4 with a manifest that has an rpc_profile:" do
+    defmodule OtherHintProfile do
+      use AshTypescript.RpcProfile
+
+      @impl AshRpc.Profile
+      def show_error_details?, do: true
+
+      @impl AshRpc.Profile
+      def stale_client_hint, do: "From the other profile."
+    end
+
+    setup do
+      %{
+        manifest:
+          AshTypescript.Test.InlineManifest.build!(
+            domains: AshTypescript.Manifest.Custom.domains(),
+            rpc_profile: __MODULE__.HintProfile
+          )
+      }
+    end
+
+    defp typed_query_hint(opts) do
+      assert %{"success" => false, "errors" => [error]} =
+               AshTypescript.run_typed_query(
+                 :list_todos_user_page,
+                 %{input: %{no_such_input: true}},
+                 %Plug.Conn{},
+                 opts
+               )
+
+      error["details"]["hint"]
+    end
+
+    test "uses the configured manifest's profile", %{manifest: manifest} do
+      assert AshTypescript.with_manifest(manifest, fn -> typed_query_hint([]) end) ==
+               "Regenerate the client."
+    end
+
+    test "uses the profile of the manifest: option", %{manifest: manifest} do
+      assert typed_query_hint(manifest: manifest) == "Regenerate the client."
+    end
+
+    test "profile: wins over the manifest's", %{manifest: manifest} do
+      assert typed_query_hint(manifest: manifest, profile: OtherHintProfile) ==
+               "From the other profile."
+    end
+  end
+
   describe "the removed typed-query wire param" do
     test "a wire request with only typed_query_action is missing `action`" do
       name = AshTypescript.typed_query_lookup() |> Map.keys() |> hd()

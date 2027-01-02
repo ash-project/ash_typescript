@@ -103,7 +103,7 @@ defmodule AshTypescript.MixProject do
     case System.get_env("ASH_RPC_VERSION") do
       "local" -> [path: "../ash_rpc", override: true]
       "main" -> [github: "ash-project/ash_rpc", branch: "main", override: true]
-      _ -> "~> 0.2.0"
+      _ -> "~> 0.5.0"
     end
   end
 
@@ -155,6 +155,7 @@ defmodule AshTypescript.MixProject do
       skip_undefined_reference_warnings_on: [
         "CHANGELOG.md",
         "documentation/upgrading/upgrading-to-0.20.md",
+        "documentation/upgrading/upgrading-to-0.21.md",
         # Their specs name types of the internal AshTypescript.CustomTypes.
         "t:AshTypescript.Manifest.Custom.type_custom/0",
         "AshTypescript.Manifest.Custom.type_alias_names/1",
@@ -207,6 +208,7 @@ defmodule AshTypescript.MixProject do
         "documentation/reference/troubleshooting.md",
 
         # Upgrading
+        "documentation/upgrading/upgrading-to-0.21.md",
         "documentation/upgrading/upgrading-to-0.20.md",
 
         # DSLs
@@ -257,7 +259,7 @@ defmodule AshTypescript.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:ash, ash_version("~> 3.40 and >= 3.40.1")},
+      {:ash, ash_version("~> 3.43 and >= 3.43.3")},
       {:ash_rpc, ash_rpc_version()},
       {:phoenix, "~> 1.7"},
       {:ash_postgres, "~> 2.0", only: [:dev, :test]},
@@ -294,6 +296,7 @@ defmodule AshTypescript.MixProject do
       "test.test_zod": "cmd cd test/ts && npm run testZod",
       "test.test_valibot": "cmd cd test/ts && npm run testValibot",
       "test.test_channel_hooks": "cmd cd test/ts && npm run testChannelHooks",
+      "test.test_rpc_requests": "cmd cd test/ts && npm run testRpcRequests",
       "test.test_route_helpers": "cmd cd test/ts && npm run testRouteHelpers",
       tidewave:
         "run --no-halt -e 'port = String.to_integer(System.get_env(\"TIDEWAVE_PORT\") || \"4012\"); Agent.start(fn -> Bandit.start_link(plug: Tidewave, port: port) end)'",

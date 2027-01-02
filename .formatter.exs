@@ -58,7 +58,6 @@ spark_locals_without_parens = [
   scalar: 3,
   see: 1,
   show_metadata: 1,
-  show_raised_errors?: 1,
   topic: 1,
   ts_alias: 1,
   ts_fields_const_name: 1,

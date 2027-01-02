@@ -281,21 +281,12 @@ defmodule AshTypescript.Rpc do
     # or
     error_handler MyApp.CustomErrorHandler
     ```
-
-    Set `show_raised_errors?` to true in development to see full error details, and keep
-    it false in production for security.
     """,
     schema: [
       error_handler: [
         type: {:or, [:mfa, :module]},
         doc: "An MFA or module that implements error handling for RPC operations.",
         default: {AshRpc.DefaultErrorHandler, :handle_error, []}
-      ],
-      show_raised_errors?: [
-        type: :boolean,
-        default: false,
-        doc:
-          "Send every error of this domain's actions as the raw exception (underscored exception name as `type`, `Exception.message/1`, empty `fields` and `vars`), validation errors included. Filter values the field's type can't cast keep their `invalid_filter_value` error. For debugging only."
       ],
       namespace: [
         type: :string,

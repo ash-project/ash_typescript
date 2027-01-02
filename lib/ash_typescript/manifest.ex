@@ -27,7 +27,8 @@ defmodule AshTypescript.Manifest do
   (`Ash.Info.domains(otp_app)`). `typed_controllers` and `typed_channels`
   (default `[]`) are the only source of typed controllers and typed channels:
   a module missing from them gets no generated code. `domains` replaces the
-  walk with an explicit list. All options are listed below; see also the
+  walk with an explicit list. `rpc_profile` names the
+  RPC profile typed queries run with. All options are listed below; see also the
   [Manifest Module section of the configuration reference](configuration.md#manifest-module-required).
 
   When the same resource appears in multiple domains' `typescript_rpc` blocks
@@ -77,6 +78,12 @@ defmodule AshTypescript.Manifest do
         default: [],
         doc:
           "Typed channel modules (`use AshTypescript.TypedChannel`) whose declared events the manifest stores. The only source of typed channels."
+      ],
+      rpc_profile: [
+        type: :atom,
+        default: nil,
+        doc:
+          "The RPC profile `AshTypescript.run_typed_query/4` runs with, unless it gets a `profile:` option: one of your own (`use AshTypescript.RpcProfile`), or `AshTypescript.RpcProfile` when nil. RPC controllers and channels name the profile they run with themselves."
       ]
     ]
 
@@ -90,6 +97,7 @@ defmodule AshTypescript.Manifest do
       @persist {:domains, unquote(opts[:domains])}
       @persist {:typed_controllers, unquote(typed_controllers)}
       @persist {:typed_channels, unquote(typed_channels)}
+      @persist {:rpc_profile, unquote(opts[:rpc_profile])}
       # AshTypescript.RpcMappingSource reads these while the manifest compiles;
       # tracking them recompiles the manifest when the config changes.
       _ = Application.compile_env(:ash_typescript, :output_field_formatter, :camel_case)
@@ -165,7 +173,12 @@ defmodule AshTypescript.Manifest do
     input_field_formatter:
       "Request keys must now be the client names `output_field_formatter` produces, " <>
         "matched exactly. Remove the setting, and if it differed from " <>
-        "`output_field_formatter`, update clients to send the generated names."
+        "`output_field_formatter`, update clients to send the generated names.",
+    policies:
+      "Return true from show_policy_breakdowns?/0 in an RPC profile of your own instead " <>
+        "(`use AshTypescript.RpcProfile`). Pass that profile to AshRpc.Plug and " <>
+        "AshRpc.Channel, and for typed queries name it on the manifest module: " <>
+        "use AshTypescript.Manifest, rpc_profile: MyApp.RpcProfile"
   ]
 
   defp warn_on_legacy_config do

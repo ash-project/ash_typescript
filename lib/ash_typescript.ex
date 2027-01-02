@@ -69,8 +69,9 @@ defmodule AshTypescript do
   # Gets the afterRequest hook function name for RPC actions from application configuration.
   #
   # This hook is called after the HTTP request completes for run actions, regardless of
-  # success or failure. The hook receives the Response object, parsed result (or nil if
-  # response.ok is false), config, and hookCtx. Used for logging, telemetry, timing, etc.
+  # success or failure. The hook receives the Response object, parsed result (or null if
+  # a non-2xx response isn't an RPC failure), config, and hookCtx. Used for logging,
+  # telemetry, timing, etc.
   #
   # ## Configuration
   #
@@ -105,8 +106,9 @@ defmodule AshTypescript do
   # Gets the afterRequest hook function name for RPC validations from application configuration.
   #
   # This hook is called after the HTTP request completes for validation actions, regardless
-  # of success or failure. The hook receives the Response object, parsed result (or nil if
-  # response.ok is false), config, and hookCtx. Used for logging, telemetry, timing, etc.
+  # of success or failure. The hook receives the Response object, parsed result (or null
+  # if a non-2xx response isn't an RPC failure), config, and hookCtx. Used for logging,
+  # telemetry, timing, etc.
   #
   # ## Configuration
   #
@@ -877,7 +879,9 @@ defmodule AshTypescript do
     * `conn` is a `Plug.Conn`, a `Phoenix.Socket` or an `AshRpc.Context`: the
       source of the actor, tenant and context.
     * `opts` accepts `manifest:`, to run against that manifest instead of the
-      configured one.
+      profile's, and `profile:`, the `AshRpc.Profile` to run it with. It
+      defaults to the manifest module's `rpc_profile:`, else
+      `AshTypescript.RpcProfile` (see "Your own profile" there).
 
   Returns a client-formatted map, never a tuple: `%{"success" => true,
   "data" => data}`, or `%{"success" => false, "errors" => errors}`, with the
@@ -892,12 +896,17 @@ defmodule AshTypescript do
   """
   @spec run_typed_query(atom(), map(), AshRpc.source(), keyword()) :: map()
   def run_typed_query(typed_query_name, params, conn, opts \\ []) do
-    manifest = Keyword.get_lazy(opts, :manifest, &manifest/0)
+    profile =
+      Keyword.get_lazy(opts, :profile, fn ->
+        AshTypescript.Manifest.Custom.rpc_profile(opts[:manifest])
+      end)
+
+    manifest = Keyword.get_lazy(opts, :manifest, &profile.manifest/0)
 
     case AshTypescript.Manifest.Custom.typed_query_entrypoint(manifest, typed_query_name) do
       nil ->
         AshRpc.failure_response(
-          AshTypescript.RpcProfile,
+          profile,
           [typed_query_not_found(typed_query_name)],
           manifest: manifest
         )
@@ -915,7 +924,7 @@ defmodule AshTypescript do
             end
           end)
 
-        AshRpc.run_action(AshTypescript.RpcProfile, conn, wire_params,
+        AshRpc.run_action(profile, conn, wire_params,
           manifest: manifest,
           entrypoint: entrypoint
         )

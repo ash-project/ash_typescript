@@ -183,8 +183,11 @@ server-side call. It is never a wire action.
 
 - **Running it.** `AshTypescript.run_typed_query(name, params, conn, opts \\ [])` builds
   `%{"fields" => entrypoint.preset_fields}`, copies `params[:input | :page | :filter | :sort]`
-  under their wire keys, and calls `AshRpc.run_action(AshTypescript.RpcProfile, conn,
-  wire_params, manifest: …, entrypoint: entrypoint)`. ash_rpc itself never reads
+  under their wire keys, and calls `AshRpc.run_action(profile, conn, wire_params,
+  manifest: …, entrypoint: entrypoint)`, with the `profile:` option (by default the
+  manifest module's `rpc_profile:`, read with `Custom.rpc_profile/1`, else
+  `AshTypescript.RpcProfile`) and the `manifest:` option (the profile's `manifest/0` by
+  default). ash_rpc itself never reads
   `preset_fields`; only `run_typed_query/4` does.
 - **Off the wire.** `entrypoint/1` returns `nil` for typed queries, so they're absent
   from `custom.ash_rpc`'s entrypoints. A wire request without `action` gets
@@ -205,9 +208,17 @@ server-side call. It is never a wire action.
 |---|---|
 | `manifest/0` | `AshTypescript.manifest()` |
 | `error_handler/1` | The domain's `typescript_rpc` `error_handler`, falling back to `{AshRpc.DefaultErrorHandler, :handle_error, []}`. `nil` for a `nil` domain (before the entrypoint is resolved) |
-| `show_raised_errors?/1` | `AshTypescript.Rpc.Info.typescript_rpc_show_raised_errors?/1`; `false` for a `nil` domain |
-| `show_policy_breakdowns?/0` | `config :ash_typescript, policies: [show_policy_breakdowns?: true]` (default `false`) |
 | `stale_client_hint/0` | The "regenerate the TypeScript file" hint added to errors a stale client can cause |
+| `action_not_found_suggestion/0` | "Check that the action is properly configured in your domain's rpc block" |
+| `show_error_details?/0`, `show_policy_breakdowns?/0`, `show_raised_errors?/0` | `AshRpc.Profile`'s defaults (`false`). An app turns them on in a profile of its own, never through config |
+| `rescue_exceptions?/0` | `AshRpc.Profile`'s default (`true`) |
+
+`use AshTypescript.RpcProfile` gives an app's own profile all of these: it declares
+`@behaviour AshRpc.Profile` and defines each callback in
+`AshRpc.Profile.behaviour_info(:callbacks)` as a `defdelegate` to
+`AshTypescript.RpcProfile`, all overridable (`super` reaches the delegate). Being read
+from the behaviour, a callback a new ash_rpc adds is delegated too, provided
+`AshTypescript.RpcProfile` defines it (its `use AshRpc.Profile` does).
 
 ## Load Restrictions (Codegen Side)
 
@@ -410,12 +421,12 @@ These tests check the DSL → Entrypoint conversion, `RpcProfile`, typed queries
 | File | What it pins |
 |---|---|
 | `test/ash_typescript/rpc_mapping_source_test.exs` | `custom.ash_rpc` comes from `RpcMappingSource`; wire entrypoints mirror the `rpc_action` DSL; typed queries are off the wire; non-extended resources aren't exposed; `field_names`, `argument_names` (as the actions' wire input keys), `typescript_field_names/0` and `metadata_field_names` land in `custom.ash_rpc`; `enable_filter?`, `enable_sort?`, `read_action`, `get?`, `not_found_error?`, `identities` and the `show_metadata` normalisation reach the wire entrypoint; `AshTypescript.Manifest.redecorate/2` keeps the explicit names |
-| `test/ash_typescript/rpc_profile_test.exs` | `manifest/0`, `error_handler/1` (from the DSL; `nil` before resolution), `show_raised_errors?/1` (from the DSL), `show_policy_breakdowns?/0`, `stale_client_hint/0`, `action_not_found_suggestion/0` |
+| `test/ash_typescript/rpc_profile_test.exs` | `manifest/0`, `error_handler/1` (from the DSL; `nil` before resolution), the three settings that reveal more (all `false`), `stale_client_hint/0`, `action_not_found_suggestion/0`; `use AshTypescript.RpcProfile` (every callback agrees with `AshTypescript.RpcProfile`, overrides and `super`) |
 | `test/ash_typescript/with_manifest_test.exs` | `with_manifest/2` scoping and restoration; `CodegenTestHelper` honours `manifest:` |
 | `test/ash_typescript/rpc/entrypoint_resolution_test.exs` | Every `rpc_action` of the DSL is exactly one wire entrypoint (name, resource, action) |
-| `test/ash_typescript/rpc/run_typed_query_test.exs` | `run_typed_query/4`: not-found error with the stale-client hint; passing `input`/`page`/`filter`/`sort`; relationship envelopes in the preset fields; a wire request with the removed `typed_query_action` param gets `missing_required_parameter` |
+| `test/ash_typescript/rpc/run_typed_query_test.exs` | `run_typed_query/4`: not-found error without the stale-client hint; passing `input`/`page`/`filter`/`sort`; relationship envelopes in the preset fields; the `profile:` option (its callbacks, and its `manifest/0` without `manifest:`) and the manifest module's `rpc_profile:` as its default; a wire request with the removed `typed_query_action` param gets `missing_required_parameter` |
 | `test/ash_typescript/rpc/typed_query_client_names_test.exs` | Typed queries written with client-name strings render and run like their internal-name twin (inline manifest) |
-| `test/ash_typescript/rpc/policy_breakdown_config_test.exs` | A policy breakdown in the message when `config :ash_typescript, policies:` enables it |
+| `test/ash_typescript/manifest/rpc_profile_option_test.exs` | `rpc_profile:` on the manifest module and `Custom.rpc_profile/1` |
 | `test/ash_typescript/rpc/domain_error_handler_test.exs` | `RpcProfile.error_handler/1` reads both handler forms from the domain DSL, and an `{M, F, A}` handler changes the errors of the domain's actions |
 | `test/ash_typescript/rpc/restricted_schema_codegen_test.exs` | Restricted `<Action>Schema` codegen |
 | `test/ash_typescript/rpc/restricted_schema_agreement_test.exs` | Restricted schemas agree with the runtime: the TS agreement samples through `Pipeline.parse_request` |

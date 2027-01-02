@@ -21,9 +21,6 @@ error_handler {MyApp.CustomErrorHandler, :handle_error, []}
 error_handler MyApp.CustomErrorHandler
 ```
 
-Set `show_raised_errors?` to true in development to see full error details, and keep
-it false in production for security.
-
 
 ### Nested DSLs
  * [resource](#typescript_rpc-resource)
@@ -39,7 +36,6 @@ it false in production for security.
 | Name | Type | Default | Docs |
 |------|------|---------|------|
 | [`error_handler`](#typescript_rpc-error_handler){: #typescript_rpc-error_handler } | `mfa \| module` | `{AshRpc.DefaultErrorHandler, :handle_error, []}` | An MFA or module that implements error handling for RPC operations. |
-| [`show_raised_errors?`](#typescript_rpc-show_raised_errors?){: #typescript_rpc-show_raised_errors? } | `boolean` | `false` | Send every error of this domain's actions as the raw exception (underscored exception name as `type`, `Exception.message/1`, empty `fields` and `vars`), validation errors included. Filter values the field's type can't cast keep their `invalid_filter_value` error. For debugging only. |
 | [`namespace`](#typescript_rpc-namespace){: #typescript_rpc-namespace } | `String.t` |  | Default namespace for all resources in this domain (see `namespace` on `rpc_action`). |
 
 
