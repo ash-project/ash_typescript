@@ -8,7 +8,7 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
   use ExUnit.Case, async: false
 
   @moduletag :ash_typescript
-  # Raised exceptions are logged; keep them out of the test output.
+  # Some exceptions are logged; keep them out of the test output.
   @moduletag :capture_log
 
   # Snapshot the global config this module mutates so it cannot leak into
@@ -172,6 +172,10 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     def run(_conn, _params), do: :not_a_conn
   end
 
+  defmodule PickyError do
+    defexception message: "is not a code", vars: [secret: "s3cret"]
+  end
+
   # A scalar whose `apply_constraints/2` answers in every shape Ash lets a type
   # answer, so the handler's normalization of each one is reachable.
   defmodule PickyCode do
@@ -195,17 +199,24 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     @impl true
     def apply_constraints("bare-error", _), do: :error
     def apply_constraints("no-reasons", _), do: {:error, []}
-    def apply_constraints("exception", _), do: {:error, ArgumentError.exception("is not a code")}
+
+    def apply_constraints("exception", _),
+      do: {:error, %AshTypescript.TypedController.RequestHandlerTest.PickyError{}}
+
     def apply_constraints("opaque", _), do: {:error, :not_a_code}
     def apply_constraints(_, _), do: :ok
   end
 
-  defmodule LogForwarder do
-    def log(event, %{config: %{pid: pid}}), do: send(pid, {:logged, event})
+  defmodule RaisingErrorHandler do
+    def handle(_error, _context), do: raise(ArgumentError, "the error handler is broken")
   end
 
   defmodule GoneError do
     defexception message: "the thing is gone", plug_status: 410
+  end
+
+  defmodule UnavailableError do
+    defexception message: "the thing is down", plug_status: 503
   end
 
   # A status Plug has no reason phrase for.
@@ -253,6 +264,12 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       get :gone do
         run fn _conn, _params ->
           raise AshTypescript.TypedController.RequestHandlerTest.GoneError
+        end
+      end
+
+      get :unavailable do
+        run fn _conn, _params ->
+          raise AshTypescript.TypedController.RequestHandlerTest.UnavailableError
         end
       end
 
@@ -347,6 +364,21 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     do: request(AshTypescript.Test.Session, action, body: params)
 
   defp call(source_module, action, params), do: request(source_module, action, body: params)
+
+  # A 500 is reraised once its response is sent. Returns that response, as the
+  # Plug test adapter reports it, with the exception and its stacktrace.
+  defp crash(fun) do
+    {exception, stacktrace} =
+      try do
+        fun.()
+        nil
+      rescue
+        exception -> {exception, __STACKTRACE__}
+      end || flunk("expected the request to raise")
+
+    assert_received {ref, {status, _headers, body}} when is_reference(ref)
+    {%{status: status, resp_body: body}, exception, stacktrace}
+  end
 
   defp json_body(conn) do
     conn.resp_body |> Jason.decode!()
@@ -676,10 +708,12 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     test "raises (and so fails the request) on a route without returns" do
       put_env(:typed_controller_show_raised_errors, true)
 
-      conn = call(FormattingSession, :reply_without_returns, %{})
+      {response, exception, _} =
+        crash(fn -> call(FormattingSession, :reply_without_returns, %{}) end)
 
-      assert conn.status == 500
-      assert conn.resp_body =~ "does not declare `returns`"
+      assert response.status == 500
+      assert response.resp_body =~ "does not declare `returns`"
+      assert Exception.message(exception) =~ "does not declare `returns`"
     end
   end
 
@@ -884,13 +918,16 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       put_env(:typed_controller_show_raised_errors, false)
       default = AshTypescript.manifest(AshTypescript.Test.Manifest)
 
-      conn = request(FormattingSession, :echo, manifest: default)
-      assert conn.status == 500
-      assert hd(json_body(conn)["errors"])["message"] == "Internal server error"
+      {response, exception, _} =
+        crash(fn -> request(FormattingSession, :echo, manifest: default) end)
+
+      assert response.status == 500
+      assert hd(json_body(response)["errors"])["message"] == "Internal server error"
+      assert Exception.message(exception) =~ "`typed_controllers:` option"
 
       put_env(:typed_controller_show_raised_errors, true)
-      conn = request(FormattingSession, :echo, manifest: default)
-      assert hd(json_body(conn)["errors"])["message"] =~ "`typed_controllers:` option"
+      {response, _, _} = crash(fn -> request(FormattingSession, :echo, manifest: default) end)
+      assert hd(json_body(response)["errors"])["message"] =~ "`typed_controllers:` option"
     end
   end
 
@@ -943,24 +980,20 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       assert conn.resp_body == "module handler: ada"
     end
 
-    test "a module handler returning a non-conn is a 500" do
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          conn = call(HandlerSession, :non_conn_module_handler, %{})
+    test "a module handler returning a non-conn is a 500, raised after the response" do
+      {response, exception, _} =
+        crash(fn -> call(HandlerSession, :non_conn_module_handler, %{}) end)
 
-          assert conn.status == 500
+      assert response.status == 500
 
-          assert %{
-                   "errors" => [
-                     %{"type" => "internal_error", "message" => "Internal server error"}
-                   ]
-                 } =
-                   json_body(conn)
-        end)
+      assert [%{"type" => "internal_error", "message" => "Internal server error"}] =
+               json_body(response)["errors"]
 
-      assert log =~
-               "#{inspect(HandlerSession)} route :non_conn_module_handler: " <>
-                 "Route handler must return %Plug.Conn{}, got: :not_a_conn"
+      assert exception == %RuntimeError{
+               message:
+                 "#{inspect(HandlerSession)} route :non_conn_module_handler: " <>
+                   "Route handler must return %Plug.Conn{}, got: :not_a_conn"
+             }
     end
   end
 
@@ -1008,8 +1041,34 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
                |> Map.fetch!("errors")
     end
 
-    test "an exception reports its message" do
-      assert [%{"type" => "invalid_argument", "message" => "is not a code", "fields" => ["code"]}] =
+    # Like a 500, an exception's own text can carry internals.
+    test "an exception makes the argument invalid, without its message and vars" do
+      put_env(:typed_controller_show_raised_errors, false)
+
+      assert [
+               %{
+                 "type" => "invalid_argument",
+                 "message" => "is invalid",
+                 "vars" => %{"field" => "code"},
+                 "fields" => ["code"]
+               }
+             ] =
+               call(HandlerSession, :picky, %{"code" => "exception"})
+               |> json_body()
+               |> Map.fetch!("errors")
+    end
+
+    test "an exception reports its message and vars when show_raised_errors is true" do
+      put_env(:typed_controller_show_raised_errors, true)
+
+      assert [
+               %{
+                 "type" => "invalid_argument",
+                 "message" => "is not a code",
+                 "vars" => %{"field" => "code", "secret" => "s3cret"},
+                 "fields" => ["code"]
+               }
+             ] =
                call(HandlerSession, :picky, %{"code" => "exception"})
                |> json_body()
                |> Map.fetch!("errors")
@@ -1129,15 +1188,15 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
       assert echoed(conn).fun == 3
     end
 
-    test "a function default whose result doesn't cast or meet the constraints is a 500, logged" do
+    test "a function default whose result doesn't cast or meet the constraints is a 500, raised" do
       for {route, detail} <- [bad_fun_default: "\"many\"", constrained_fun_default: "10"] do
-        {conn, log} =
-          ExUnit.CaptureLog.with_log(fn -> request(HandlerSession, route, query: %{}) end)
+        {response, exception, _} =
+          crash(fn -> request(HandlerSession, route, query: %{}) end)
 
-        assert conn.status == 500
-        assert hd(json_body(conn)["errors"])["message"] == "Internal server error"
+        assert response.status == 500
+        assert hd(json_body(response)["errors"])["message"] == "Internal server error"
 
-        assert log =~
+        assert Exception.message(exception) =~
                  "The default of argument :n of route #{inspect(route)} " <>
                    "(AshTypescript.TypedController.RequestHandlerTest.HandlerSession) returned " <>
                    "#{detail}, which"
@@ -1298,32 +1357,54 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     test "returns generic message when show_raised_errors is false (default)" do
       Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, false)
 
-      conn = call(:raise_error, %{})
+      {response, _, _} = crash(fn -> call(:raise_error, %{}) end)
 
-      assert conn.status == 500
-      body = json_body(conn)
-      error = hd(body["errors"])
+      assert response.status == 500
+      error = hd(json_body(response)["errors"])
       assert error["message"] == "Internal server error"
     end
 
-    test "a raised exception is logged with its stacktrace and crash_reason" do
-      :ok = :logger.add_handler(:route_crash_forwarder, LogForwarder, %{config: %{pid: self()}})
-      on_exit(fn -> :logger.remove_handler(:route_crash_forwarder) end)
+    # Whatever catches the exception logs it, so it isn't logged here too.
+    test "a raised exception is reraised with its stacktrace, and not logged" do
+      {{_response, exception, stacktrace}, log} =
+        ExUnit.CaptureLog.with_log(fn -> crash(fn -> call(:raise_error, %{}) end) end)
 
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          assert call(:raise_error, %{}).status == 500
+      assert exception == %RuntimeError{message: "test error for show_raised_errors"}
+
+      assert Exception.format_stacktrace(stacktrace) =~ "test/support/resources/session.ex:"
+      assert log == ""
+    end
+
+    test "an exception with another status above 499 answers it, and is reraised" do
+      {response, exception, _} =
+        crash(fn -> request(HandlerSession, :unavailable, query: %{}) end)
+
+      assert response.status == 503
+
+      assert [%{"type" => "internal_error", "message" => "Internal server error"}] =
+               json_body(response)["errors"]
+
+      assert Exception.message(exception) == "the thing is down"
+    end
+
+    # The exception isn't logged here, so it must not be lost when its response
+    # can't be sent.
+    test "the exception is reraised when the error handler raises too, which is logged" do
+      put_env(:typed_controller_error_handler, {__MODULE__.RaisingErrorHandler, :handle, []})
+
+      {exception, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          assert_raise RuntimeError, fn -> call(:raise_error, %{}) end
         end)
 
-      assert log =~ "[error] AshTypescript.Test.Session route :raise_error raised"
-      assert log =~ "** (RuntimeError) test error for show_raised_errors"
-      assert log =~ "test/support/resources/session.ex:"
+      assert Exception.message(exception) == "test error for show_raised_errors"
+      refute_received {_ref, {_status, _headers, _body}}
 
-      assert_received {:logged,
-                       %{
-                         level: :error,
-                         meta: %{crash_reason: {%RuntimeError{}, [_ | _]}}
-                       }}
+      assert log =~
+               "[error] AshTypescript.Test.Session route :raise_error: " <>
+                 "sending its error response failed"
+
+      assert log =~ "** (ArgumentError) the error handler is broken"
     end
 
     # A 4xx exception's message can carry internals (`Ecto.NoResultsError`
@@ -1396,11 +1477,10 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     test "returns actual message when show_raised_errors is true" do
       Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, true)
 
-      conn = call(:raise_error, %{})
+      {response, _, _} = crash(fn -> call(:raise_error, %{}) end)
 
-      assert conn.status == 500
-      body = json_body(conn)
-      error = hd(body["errors"])
+      assert response.status == 500
+      error = hd(json_body(response)["errors"])
       assert error["message"] == "test error for show_raised_errors"
     end
 
@@ -1409,31 +1489,26 @@ defmodule AshTypescript.TypedController.RequestHandlerTest do
     test "unexpected handler return is not echoed when show_raised_errors is false (CVE-3218)" do
       Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, false)
 
-      {conn, log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          call(BadReturnSession, :bad_return, %{})
-        end)
+      {response, exception, _} =
+        crash(fn -> call(BadReturnSession, :bad_return, %{}) end)
 
-      assert conn.status == 500
-      error = conn |> json_body() |> Map.fetch!("errors") |> hd()
+      assert response.status == 500
+      error = response |> json_body() |> Map.fetch!("errors") |> hd()
       assert error["message"] == "Internal server error"
-      refute conn.resp_body =~ "SECRETHASH"
+      refute response.resp_body =~ "SECRETHASH"
 
       # The diagnostic still reaches the developer server-side.
-      assert log =~ "Route handler must return %Plug.Conn{}"
-      assert log =~ "SECRETHASH"
+      assert Exception.message(exception) =~ "Route handler must return %Plug.Conn{}"
+      assert Exception.message(exception) =~ "SECRETHASH"
     end
 
     test "unexpected handler return is detailed when show_raised_errors is true" do
       Application.put_env(:ash_typescript, :typed_controller_show_raised_errors, true)
 
-      {conn, _log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          call(BadReturnSession, :bad_return, %{})
-        end)
+      {response, _, _} = crash(fn -> call(BadReturnSession, :bad_return, %{}) end)
 
-      assert conn.status == 500
-      error = conn |> json_body() |> Map.fetch!("errors") |> hd()
+      assert response.status == 500
+      error = response |> json_body() |> Map.fetch!("errors") |> hd()
       assert error["message"] =~ "Route handler must return %Plug.Conn{}"
       assert error["message"] =~ "SECRETHASH"
     end

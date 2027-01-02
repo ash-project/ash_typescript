@@ -57,12 +57,17 @@ defmodule AshTypescript.TypedController.RequestHandler do
 
   A raised exception is answered with `Plug.Exception.status/1`. Below 500 the
   error's `type` is named after the status (`"not_found"`) and its message is
-  the exception's. A 500 (any other exception, or a handler that doesn't return
-  a `%Plug.Conn{}`) is logged as an error and has one `internal_error`, whose
-  message is "Internal server error" unless
-  `config :ash_typescript, typed_controller_show_raised_errors: true`. Every
-  error passes through `typed_controller_error_handler` when one is configured
-  (it can rewrite an error, or drop it by returning `nil`).
+  the status's reason phrase. A 500 (any other exception, or a handler that
+  doesn't return a `%Plug.Conn{}`) has one `internal_error` with the message
+  "Internal server error", and the exception is reraised once the response is
+  sent, so the app's error reporting (`Plug.ErrorHandler`, Phoenix,
+  `Sentry.PlugCapture`) sees it. It isn't logged here: whatever catches it logs
+  it. An argument whose type returns an exception as its error is an
+  `invalid_argument` that "is invalid". With
+  `config :ash_typescript, typed_controller_show_raised_errors: true`, all three
+  send the exception's message instead. Every error passes through
+  `typed_controller_error_handler` when one is configured (it can rewrite an
+  error, or drop it by returning `nil`).
   """
 
   import Plug.Conn
@@ -116,34 +121,38 @@ defmodule AshTypescript.TypedController.RequestHandler do
   # Answered with the exception's `Plug.Exception.status/1`, as Phoenix would.
   # Below 500 the exception is the answer (a `plug_status: 404` "not found"):
   # it is logged at debug and the client gets the status's reason phrase. A 500
-  # is a bug: it is logged as an error with its stacktrace and `crash_reason`.
-  # Either way the exception's message, which can carry internals (the query of
-  # an `Ecto.NoResultsError`), is sent only under
+  # is a bug: it is reraised once its response is sent, and whatever catches it
+  # logs it. Either way the exception's message, which can carry internals (the
+  # query of an `Ecto.NoResultsError`), is sent only under
   # `typed_controller_show_raised_errors`.
   defp send_exception(conn, exception, stacktrace, context) do
     status = Plug.Exception.status(exception)
-    show_message? = AshTypescript.typed_controller_show_raised_errors?()
 
-    log_message = fn ->
-      "#{route_label(context)} raised\n" <> Exception.format(:error, exception, stacktrace)
-    end
+    message =
+      if AshTypescript.typed_controller_show_raised_errors?(), do: Exception.message(exception)
 
     if status < 500 do
-      Logger.debug(log_message)
-      message = if show_message?, do: Exception.message(exception)
+      Logger.debug(fn ->
+        "#{route_label(context)} raised\n" <> Exception.format(:error, exception, stacktrace)
+      end)
+
       send_errors(conn, status, [status_error(status, message)], context)
     else
-      # `crash_reason` is the metadata key Logger's handlers read for a crash.
-      # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
-      Logger.error(log_message, crash_reason: {exception, stacktrace})
-
-      error_msg =
-        if show_message?,
-          do: Exception.message(exception),
-          else: "Internal server error"
-
-      send_errors(conn, status, [internal_error(error_msg)], context)
+      send_internal_error(conn, status, message, context)
+      reraise exception, stacktrace
     end
+  end
+
+  # Nothing has logged the exception this answers, so a failure here (a broken
+  # `typed_controller_error_handler`) is logged and doesn't replace it.
+  defp send_internal_error(conn, status, message, context) do
+    send_errors(conn, status, [internal_error(message || "Internal server error")], context)
+  rescue
+    e ->
+      Logger.error(
+        "#{route_label(context)}: sending its error response failed\n" <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
   end
 
   defp route_label(context),
@@ -447,40 +456,28 @@ defmodule AshTypescript.TypedController.RequestHandler do
     end
   end
 
+  # An exception's message and vars can carry internals, like a raised one's.
   defp normalize_cast_errors(error) when is_exception(error) do
-    [{Exception.message(error), Map.new(Map.get(error, :vars) || [])}]
+    if AshTypescript.typed_controller_show_raised_errors?(),
+      do: [{Exception.message(error), Map.new(Map.get(error, :vars) || [])}],
+      else: [{"is invalid", %{}}]
   end
 
   defp normalize_cast_errors(_error), do: [{"is invalid", %{}}]
 
-  defp dispatch(conn, handler, input, context) when is_function(handler, 2) do
-    case handler.(conn, input) do
-      %Plug.Conn{} = conn -> conn
-      other -> unexpected_return(conn, other, context)
-    end
-  end
+  defp dispatch(conn, handler, input, context) when is_function(handler, 2),
+    do: handler.(conn, input) |> check_return!(context)
 
-  defp dispatch(conn, handler, input, context) when is_atom(handler) do
-    case handler.run(conn, input) do
-      %Plug.Conn{} = conn -> conn
-      other -> unexpected_return(conn, other, context)
-    end
-  end
+  defp dispatch(conn, handler, input, context) when is_atom(handler),
+    do: handler.run(conn, input) |> check_return!(context)
 
-  # The detailed message is gated like raised exceptions above: the returned
-  # term is internal application data (e.g. an {:error, struct} fallthrough),
-  # so echoing it to the client by default would leak whatever it carries.
-  defp unexpected_return(conn, value, context) do
-    detail = "Route handler must return %Plug.Conn{}, got: #{inspect(value, limit: 50)}"
+  # A handler's bug, so it is raised: `handle/4` answers it as a 500, without the
+  # returned term, which is internal application data (an {:error, struct}).
+  defp check_return!(%Plug.Conn{} = conn, _context), do: conn
 
-    Logger.error("#{route_label(context)}: #{detail}")
-
-    error_msg =
-      if AshTypescript.typed_controller_show_raised_errors?(),
-        do: detail,
-        else: "Internal server error"
-
-    send_errors(conn, 500, [internal_error(error_msg)], context)
+  defp check_return!(other, context) do
+    raise "#{route_label(context)}: Route handler must return %Plug.Conn{}, " <>
+            "got: #{inspect(other, limit: 50)}"
   end
 
   defp maybe_apply_error_handler(errors, context) do

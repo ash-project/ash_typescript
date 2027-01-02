@@ -117,11 +117,11 @@ structs, enums) are collected into `manifest.types` when the manifest builds, so
 are decorated like RPC types. Resources are never collected: arguments and `returns`
 are plain data.
 
-Handlers **must** return `%Plug.Conn{}` — the request handler returns a 500 JSON error if they return anything else.
+Handlers **must** return `%Plug.Conn{}` — for anything else the request handler raises, which is a 500 like any other exception.
 
 **Error transformation:** When `typed_controller_error_handler` is configured, errors are passed through the handler before being sent to the client. The handler is called for both 422 validation errors and 500 server errors. Returning `nil` from the handler suppresses that error.
 
-**Exception handling:** The entire handler is wrapped in a `rescue` block, answered with `Plug.Exception.status/1`. Below 500 the response has that status and a `type` named after the status (`Plug.Conn.Status.reason_atom/1`), logged at debug. A 500 is logged as an error (`Exception.format/3`, `crash_reason` metadata). The exception's message is sent only when `typed_controller_show_raised_errors` is `true`, since it can carry internals (an `Ecto.NoResultsError` holds its query); otherwise a 4xx carries the status's reason phrase (`"Not Found"`) and a 500 a generic "Internal server error".
+**Exception handling:** The entire handler is wrapped in a `rescue` block, answered with `Plug.Exception.status/1`. Below 500 the response has that status and a `type` named after the status (`Plug.Conn.Status.reason_atom/1`), logged at debug. A 500 (or higher) is sent and then reraised with its stacktrace, like `AshRpc.Plug` does, so the web server and the app's error reporting see it; the request handler doesn't log it. A failure to send that response (a raising `typed_controller_error_handler`) is logged, and the original exception is still reraised. Tests use `assert_error_sent` or `assert_raise`. The exception's message is sent only when `typed_controller_show_raised_errors` is `true`, since it can carry internals (an `Ecto.NoResultsError` holds its query); otherwise a 4xx carries the status's reason phrase (`"Not Found"`) and a 500 a generic "Internal server error". The same setting gates the message and `vars` of an exception an argument's type returns as its error (`normalize_cast_errors/1`); otherwise that 422 says "is invalid".
 
 ### Routes in the Manifest
 
@@ -726,7 +726,7 @@ Context map: `%{route: route_name, source_module: source_module}`
 
 Returning `nil` from the handler suppresses that error from the response.
 
-`typed_controller_show_raised_errors` controls whether unhandled exceptions show the real message (`true`) or a generic "Internal server error" (`false`, default).
+`typed_controller_show_raised_errors` controls whether exceptions show the real message (`true`) or a generic one (`false`, default): "Internal server error" in a 500, the reason phrase in a 4xx, "is invalid" for a failed cast.
 
 **Implementation**: `RequestHandler.maybe_apply_error_handler/2`
 
@@ -781,7 +781,7 @@ The manifest module's `typed_controllers:` lists all modules using `AshTypescrip
 | `typed_controller_hook_context_type` | `string` | `"Record<string, any>"` | TypeScript type for hook context |
 | `typed_controller_import_into_generated` | `list(map)` | `[]` | Custom imports (`%{import_name: _, file: _}`) |
 | `typed_controller_error_handler` | `mfa \| module \| nil` | `nil` | Custom error transformation handler |
-| `typed_controller_show_raised_errors` | `boolean` | `false` | Show exception messages in 500 responses |
+| `typed_controller_show_raised_errors` | `boolean` | `false` | Send the messages of exceptions. For development only |
 
 ### Mix Task Integration
 

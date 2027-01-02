@@ -326,7 +326,7 @@ When a request hits a typed controller route, AshTypescript automatically:
 2. **Strips** Phoenix internal params (`_format`, `action`, `controller`, params starting with `_`). An argument named by one of them (its client name, or its raw name, which path segments use) would never be received, so it fails the manifest compile ("has arguments the request handler never receives")
 3. **Extracts** only declared arguments (undeclared params are dropped)
 4. **Validates** required arguments (`allow_nil?: false` and no `default`) — missing args produce 422 errors; an omitted argument with a `default` gets the default, while a sent `null` stays `nil` (a 422 on a non-nilable argument)
-5. **Formats and casts** values. Nested keys are converted per the argument's type, as for RPC action inputs: nested keys must be the client names of their type (`typescript_field_names` mappings included; any other key is an `unknown_input` 422 whose `path` locates it), and untyped maps are passed through as sent. Values are then cast with `Ash.Type.cast_input/3`, and invalid values produce 422 errors
+5. **Formats and casts** values. Nested keys are converted per the argument's type, as for RPC action inputs: nested keys must be the client names of their type (`typescript_field_names` mappings included; any other key is an `unknown_input` 422 whose `path` locates it), and untyped maps are passed through as sent. Values are then cast with `Ash.Type.cast_input/3`, and invalid values produce 422 errors. When a type returns an exception as its error, the 422 says `"is invalid"`, without the exception's message unless `typed_controller_show_raised_errors` is on
 6. **Applies constraints** using `Ash.Type.apply_constraints/3` — violations (e.g. `min_length`, `match`, `min`/`max`) produce 422 errors. This follows Ash string semantics: strings are trimmed by default (`trim?: true`), and `""` on a nilable string is normalized to `nil` (on an `allow_nil?: false` string, default or not, it produces a 422 "is required")
 7. **Dispatches** to the handler with atom-keyed params
 
@@ -375,8 +375,10 @@ messages. See [Message Interpolation](error-handling.md#message-interpolation).
 
 **500 Internal Server Error** (handler doesn't return `%Plug.Conn{}`, the
 handler raised, or the controller isn't listed in the manifest module's
-`typed_controllers:` option). A raised exception is logged as an error with its
-stacktrace (and `crash_reason` metadata). With
+`typed_controllers:` option). Once the response is sent, the exception is
+reraised, so Phoenix and your error reporting (`Plug.ErrorHandler`,
+`Sentry.PlugCapture`) see it. AshTypescript doesn't log it itself. In tests,
+use `assert_error_sent 500, fn -> ... end`. With
 `typed_controller_show_raised_errors: true` (otherwise `message` is
 `"Internal server error"`):
 
@@ -385,7 +387,7 @@ stacktrace (and `crash_reason` metadata). With
   "errors": [
     {
       "type": "internal_error",
-      "message": "Route handler must return %Plug.Conn{}, got: {:ok, \"result\"}",
+      "message": "MyApp.Session route :login: Route handler must return %Plug.Conn{}, got: {:ok, \"result\"}",
       "shortMessage": "Internal error",
       "vars": {},
       "fields": [],
@@ -397,8 +399,8 @@ stacktrace (and `crash_reason` metadata). With
 
 An exception whose `Plug.Exception.status/1` is below 500 (one with a
 `plug_status: 404` field, like `Ecto.NoResultsError`) answers that status
-instead, with a `type` named after the status (`"not_found"`), and is logged at
-debug level. Like a 500, its `message` is the exception's message only with
+instead, with a `type` named after the status (`"not_found"`). It is logged at
+debug level and not reraised. Like a 500, its `message` is the exception's message only with
 `typed_controller_show_raised_errors: true`, since that message can carry
 internals (an `Ecto.NoResultsError` holds its query). Otherwise `message` is
 the status's reason phrase (`"Not Found"`). To send a specific message with a
@@ -1112,7 +1114,7 @@ config :ash_typescript,
   typed_controller_show_raised_errors: true
 ```
 
-When enabled, 500 responses include the real exception message (or the inspected handler return value) instead of the generic one. **Do not enable in production.** Raised exceptions (with their stacktraces) and unexpected handler return values are always logged server-side regardless of this setting.
+When enabled, error responses include the exception's own message (or the inspected handler return value) instead of the generic one: in 500s, in the 4xx of an exception with its own status, and in the 422 of an argument whose type returns an exception as its error. **Do not enable in production.** An exception answered with a 500 or higher is reraised whatever this setting is, so your error reporting sees it.
 
 ## Configuration Reference
 
@@ -1128,7 +1130,7 @@ When enabled, 500 responses include the real exception message (or the inspected
 | `typed_controller_hook_context_type` | string | `"Record<string, any>"` | TypeScript type for hook context |
 | `typed_controller_import_into_generated` | list of maps | `[]` | Custom imports for generated file |
 | `typed_controller_error_handler` | MFA tuple, module, or nil | `nil` | Custom error transformation handler |
-| `typed_controller_show_raised_errors` | boolean | `false` | Show exception messages and unexpected handler return values in 500 responses |
+| `typed_controller_show_raised_errors` | boolean | `false` | Send the messages of exceptions, including what a handler returned instead of a conn. For development only |
 | `enable_controller_namespace_files` | boolean | `false` | Generate separate files for namespaced routes |
 | `controller_namespace_output_dir` | string or nil | `nil` | Directory for namespace files (defaults to `routes_output_file` dir) |
 
